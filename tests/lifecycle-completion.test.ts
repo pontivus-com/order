@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { StageCompletionSchema, type ArtifactRef, type Run, type RunEvent, type StageCompletion, type WorkItem } from "../src/core/contracts.ts";
-import { transitionWorkItem } from "../src/core/lifecycle.ts";
+import { evaluateStageCompletion, transitionWorkItem } from "../src/core/lifecycle.ts";
 import { stageDecisionIsAdmitted, stageReturnIsAdmitted, type StageDecisionInput } from "../src/core/stage-admission.ts";
 import { prospectiveR1CompletionsForSchema } from "../src/core/work-item-source.ts";
 
@@ -15,7 +15,7 @@ const time = "2026-12-16T00:00:00.000Z";
 const r1Outcomes = ["CONFIRMED", "DISPROVEN", "DUPLICATE", "ALREADY_SATISFIED", "INVESTIGATION_COMPLETE", "AUDIT_COMPLETE"] as const;
 const reached = ["R1", "R2", "DESIGN", "PLAN", "R3"] as const;
 
-const work = (stage: WorkItem["stage"], schemaId: WorkItem["schemaId"] = "change-v2"): WorkItem => ({
+const work = (stage: WorkItem["stage"], schemaId: WorkItem["schemaId"] = "change-v3"): WorkItem => ({
   id: workId, projectId: "project", repositoryRoot: "/tmp/order-project", title: "Targeted lifecycle", origin: "operator",
   schemaId, sourcePath: `docs/order/work-items/${workId}/work-request.md`, sourceSha256: hash, derivedFromWorkItemId: null,
   stage, status: stage === "COMPLETE" ? "COMPLETE" : "ACTIVE", outcome: stage === "COMPLETE" ? "CANDIDATE_DONE" : null,
@@ -39,7 +39,7 @@ const facts = (schemaId: WorkItem["schemaId"], completion: StageCompletion): Sta
     { id: finalId, runId, sequence: 3, occurredAt: time, event: { tag: "AGENT_MESSAGE_FINAL", text: "Review this outcome.", evidence: [] } },
   ];
   return { workItem, run, runs: [run], events, artifacts: [artifact], currentArtifactRefId: artifactId, completion,
-    expectedRunEventSequence: 3, draftInput: { workItemId: workId, stage: completion.stage, runs: [run], events }, reachedStages: reached };
+    expectedRunEventSequence: 3, draftInput: { decisions: [], workItemId: workId, stage: completion.stage, runs: [run], events }, reachedStages: reached };
 };
 
 type CompletionKey<C extends StageCompletion = StageCompletion> = C extends StageCompletion ? `${C["stage"]}:${C["outcome"]}` : never;
@@ -62,20 +62,20 @@ const completions = {
 } satisfies Record<CompletionKey, CompletionCase>;
 
 const completionCases: readonly CompletionCase[] = Object.values(completions);
-for (const [title, completion, stage, status, outcome, schemaId = "change-v2"] of completionCases) test(title, () => {
+for (const [title, completion, stage, status, outcome, schemaId = "change-v3"] of completionCases) test(title, () => {
   const input = work(completion.stage, schemaId);
   const before = structuredClone(input);
-  expect(transitionWorkItem(input, { tag: "STAGE_COMPLETED", completion }, r1Outcomes)).toEqual({ stage, status, outcome });
+  expect(evaluateStageCompletion(input, completion, r1Outcomes)).toEqual({ stage, status, outcome });
   expect(input).toEqual(before);
 });
 
 test("LC-K01 current Change and Defect accept only CONFIRMED", () => {
-  for (const schema of ["change-v1", "change-v2", "defect-v1", "defect-v2"] as const) {
+  for (const schema of ["change-v3", "defect-v3"] as const) {
     expect(prospectiveR1CompletionsForSchema(schema)).toEqual(["CONFIRMED"]);
     for (const outcome of r1Outcomes) {
       const input = facts(schema, { stage: "R1", outcome });
       const before = structuredClone(input);
-      expect(stageDecisionIsAdmitted(input, { tag: "ACCEPT", outcomeEventId: outcomeId, target: { tag: "ARTIFACT", artifactRefId: artifactId } })).toBe(outcome === "CONFIRMED");
+      expect(stageDecisionIsAdmitted(input, { tag: "ACCEPT", completion: { stage: "R1", outcome }, target: { tag: "ARTIFACT", artifactRefId: artifactId } })).toBe(outcome === "CONFIRMED");
       expect(StageCompletionSchema.parse({ stage: "R1", outcome })).toEqual({ stage: "R1", outcome });
       expect(input).toEqual(before);
     }
@@ -84,15 +84,15 @@ test("LC-K01 current Change and Defect accept only CONFIRMED", () => {
 
 test("LC-K02 Investigation and Audit keep their exact terminal sets", () => {
   const policies = [
-    [["investigation-v1", "investigation-v2"], ["INVESTIGATION_COMPLETE", "DUPLICATE", "ALREADY_SATISFIED"]],
-    [["audit-v1", "audit-v2"], ["AUDIT_COMPLETE", "DUPLICATE", "ALREADY_SATISFIED"]],
+    ["investigation-v2", ["INVESTIGATION_COMPLETE", "DUPLICATE", "ALREADY_SATISFIED"]],
+    ["audit-v2", ["AUDIT_COMPLETE", "DUPLICATE", "ALREADY_SATISFIED"]],
   ] as const;
-  for (const [schemas, expected] of policies) for (const schema of schemas) {
+  for (const [schema, expected] of policies) {
     expect(prospectiveR1CompletionsForSchema(schema)).toEqual(expected);
     for (const outcome of r1Outcomes) {
       const input = facts(schema, { stage: "R1", outcome });
       const before = structuredClone(input);
-      expect(stageDecisionIsAdmitted(input, { tag: "ACCEPT", outcomeEventId: outcomeId, target: { tag: "ARTIFACT", artifactRefId: artifactId } })).toBe((expected as readonly string[]).includes(outcome));
+      expect(stageDecisionIsAdmitted(input, { tag: "ACCEPT", completion: { stage: "R1", outcome }, target: { tag: "ARTIFACT", artifactRefId: artifactId } })).toBe((expected as readonly string[]).includes(outcome));
       expect(input).toEqual(before);
     }
   }
@@ -102,13 +102,13 @@ test("LC-K03 absent or excluding R1 allowance refuses completion", () => {
   const input = work("R1");
   const before = structuredClone(input);
   for (const allowance of [null, ["DUPLICATE"]] as const) {
-    expect(() => transitionWorkItem(input, { tag: "STAGE_COMPLETED", completion: { stage: "R1", outcome: "CONFIRMED" } }, allowance)).toThrow();
+    expect(() => transitionWorkItem(input, { tag: "HUMAN_STAGE_ACCEPTED", completion: { stage: "R1", outcome: "CONFIRMED" } }, allowance)).toThrow();
     expect(input).toEqual(before);
   }
 });
 
 test("LC-S02 Return targets preserve strict reach and terminal ownership", () => {
-  const base = facts("change-v2", { stage: "R3", outcome: "READY_FOR_SIGNOFF" });
+  const base = facts("change-v3", { stage: "R3", outcome: "READY_FOR_SIGNOFF" });
   const run: Run = { ...base.runs[0]!, status: "COMPLETED", endedAt: time };
   const events: RunEvent[] = [{ id: startId, runId, sequence: 1, occurredAt: time, event: { tag: "STAGE_STARTED", stage: "R3", mode: "INTERACTIVE", contextHash: hash } },
     { id: finalId, runId, sequence: 2, occurredAt: time, event: { tag: "AGENT_MESSAGE_FINAL", text: "Advice only; the human chooses Return.", evidence: [] } }];

@@ -31,9 +31,9 @@ const fixture = async () => {
   const database = new Database(":memory:"); initializeSchema(database);
   const config = writeOrderConfig(state, { version: 5, repositoryRoots: [project], projectReferences: [] });
   const runtime = createCoordinatorRuntime(database, state, {}, config); fixtures.push({ root, runtime });
-  const item = await createWorkItemFromSource(runtime, { projectId: "fixture", schemaId: "change-v2", title: "Governance", concernIds: [] });
+  const item = await createWorkItemFromSource(runtime, { projectId: "fixture", schemaId: "change-v3", title: "Governance", concernIds: [] });
   const researchPath = `docs/order/work-items/${item.id}/research.md`;
-  writeFileSync(join(project, researchPath), stageTemplateForSchema("change-v2", "R1")!);
+  writeFileSync(join(project, researchPath), stageTemplateForSchema("change-v3", "R1")!);
   const output = await currentFileArtifact(runtime, item, researchPath, "R1", null);
   const context = (await resolveStageContextState(runtime, item, "R1", true, output)).context;
   const research = RunSchema.parse({ id: `run_${randomUUID()}`, workItemId: item.id, executionTaskId: null, stage: "R1", mode: "INTERACTIVE", role: "STAGE",
@@ -56,7 +56,7 @@ const fixture = async () => {
 test("LC-P09 governance adoption stays separate from stage acceptance", async () => {
   const { runtime, item, run } = await fixture(), database = runtime.database;
   const lifecycle = appendRunEvent(runtime, run.id, { tag: "ARTIFACT_PROPOSAL_CREATED", role: "R2", authorityLayer: null,
-    targetPath: `docs/order/work-items/${item.id}/requirements.md`, baseSha256: null, unifiedDiff: "--- /dev/null\n+++ b/unused\n@@ -0,0 +1 @@\n+Unused\n", rationale: "Lifecycle draft", supersedesProposalEventId: null });
+    targetPath: `docs/order/work-items/${item.id}/requirements.md`, baseSha256: null, content: "Unused\n", rationale: "Lifecycle draft", supersedesProposalEventId: null });
   appendRunEvent(runtime, run.id, { tag: "AGENT_MESSAGE_FINAL", text: "Review lifecycle draft", evidence: [] });
   const before = loadRunEvents(database, run.id);
   await expect(adoptArtifactProposal(runtime, lifecycle.id)).rejects.toThrow("lifecycle publication requires the exact current stage ACCEPT");
@@ -64,7 +64,7 @@ test("LC-P09 governance adoption stays separate from stage acceptance", async ()
   rejectArtifactProposal(runtime, lifecycle.id);
   appendRunEvent(runtime, run.id, { tag: "HUMAN_INPUT_RECEIVED", requestEventId: null, text: "Propose the separate authority update" });
   const proposal = appendRunEvent(runtime, run.id, { tag: "ARTIFACT_PROPOSAL_CREATED", role: "GOVERNANCE", authorityLayer: "P2", targetPath: "requirements.md",
-    baseSha256: sha256Text("# Requirements\nOld\n"), unifiedDiff: "--- a/requirements.md\n+++ b/requirements.md\n@@ -1,2 +1,2 @@\n # Requirements\n-Old\n+Reviewed\n", rationale: "Reviewed requirements", supersedesProposalEventId: null });
+    baseSha256: sha256Text("# Requirements\nOld\n"), content: "# Requirements\nReviewed\n", rationale: "Reviewed requirements", supersedesProposalEventId: null });
   appendRunEvent(runtime, run.id, { tag: "AGENT_MESSAGE_FINAL", text: "Review authority change separately", evidence: [] });
   const artifact = await adoptArtifactProposal(runtime, proposal.id);
   expect(readFileSync(join(item.repositoryRoot, "requirements.md"), "utf8")).toBe("# Requirements\nReviewed\n");

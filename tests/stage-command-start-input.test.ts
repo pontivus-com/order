@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { stopCoordinatorScheduler } from "../src/daemon/coordinator.ts";
 import { cancelRun } from "../src/daemon/run-control.ts";
 import { createCoordinatorRuntime, type CoordinatorRuntime } from "../src/daemon/runtime.ts";
-import { startStageRun } from "../src/daemon/stage.ts";
+import { startStageRun, submitStageDecision } from "../src/daemon/stage.ts";
 import { createWorkItemFromSource } from "../src/daemon/work-item-source.ts";
 import { readAgentInstructionsState, writeAgentInstructionsExpected } from "../src/shell/agent-instructions-config.ts";
 import { writeOrderConfig } from "../src/shell/config.ts";
@@ -73,19 +73,22 @@ const fixture = async () => {
   }] }) === null) throw new Error("fixture Project instruction CAS failed");
   const network = spyOn(globalThis, "fetch").mockImplementation(Object.assign(externalFetch, { preconnect: () => { throw new Error("Unexpected external preconnect"); } }));
   restoreFetch = () => network.mockRestore();
-  const item = await createWorkItemFromSource(runtime, { projectId: "fixture", schemaId: "change-v2", title: "Start once", concernIds: [] });
+  const item = await createWorkItemFromSource(runtime, { projectId: "fixture", schemaId: "change-v3", title: "Start once", concernIds: [] });
   return { runtime, item };
 };
 
 test("LC-P01 public Start consumes IDEA entry once", async () => {
   const { runtime, item } = await fixture();
   expect(item.stage).toBe("IDEA");
-  const admitted = await startStageRun(runtime, item.id, { mode: "INTERACTIVE" });
+  const command = { expectedStage: "IDEA", expectedApprovalId: null, expectedDecisionSequence: 0, expectedSourceSha256: item.sourceSha256, expectedRunId: null, expectedRunEventSequence: 0, decision: { tag: "START_RESEARCH" } } as const;
+  const receipt = await submitStageDecision(runtime, item.id, command);
+  const admitted = loadRunsForWorkItem(runtime.database, item.id)[0]!;
   expect(admitted).toMatchObject({ workItemId: item.id, stage: "R1", status: "RUNNING", attempt: 1 });
   const before = loadRunEvents(runtime.database, admitted.id);
   const started = before.find(({ event }) => event.tag === "STAGE_STARTED");
-  expect(started?.event).toMatchObject({ tag: "STAGE_STARTED", stage: "R1", initialEntry: true, entryEventId: started?.id });
+  expect(started?.event).toMatchObject({ tag: "STAGE_STARTED", stage: "R1", initialEntry: true, humanDecisionId: receipt.id });
   const retained = loadRun(runtime.database, admitted.id);
+  await expect(submitStageDecision(runtime, item.id, command)).rejects.toThrow();
   await expect(startStageRun(runtime, item.id, { mode: "INTERACTIVE" })).rejects.toThrow();
   expect(loadRunsForWorkItem(runtime.database, item.id)).toEqual([retained]);
   expect(loadRunEvents(runtime.database, admitted.id).filter(({ event }) => event.tag === "STAGE_STARTED")).toEqual([expect.objectContaining({ id: started?.id })]);

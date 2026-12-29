@@ -37,7 +37,7 @@ const fixture = (extra: readonly RunEventPayload[], linkedHold = false, status: 
   const workItemId = `work_${randomUUID()}`;
   const item = WorkItemSchema.parse({
     id: workItemId, projectId: "fixture", repositoryRoot: root, title: "Cancel fixture", origin: "CREATED",
-    schemaId: "change-v2", sourcePath: `docs/order/work-items/${workItemId}/work-request.md`, sourceSha256: hash, derivedFromWorkItemId: null,
+    schemaId: "change-v3", sourcePath: `docs/order/work-items/${workItemId}/work-request.md`, sourceSha256: hash, derivedFromWorkItemId: null,
     stage: "R1", status, outcome: null, concernIds: [], archived: false, createdAt: time,
   });
   const run = RunSchema.parse({
@@ -50,7 +50,7 @@ const fixture = (extra: readonly RunEventPayload[], linkedHold = false, status: 
   const targetPath = `docs/order/work-items/${item.id}/research.md`;
   const draft: RunEventPayload = {
     tag: "ARTIFACT_PROPOSAL_CREATED", role: "R1", authorityLayer: null, targetPath, baseSha256: null,
-    unifiedDiff: `--- /dev/null\n+++ b/${targetPath}\n@@ -0,0 +1 @@\n+Research\n`, rationale: "Proposed research", supersedesProposalEventId: null,
+    content: "Research\n", rationale: "Proposed research", supersedesProposalEventId: null,
   };
   const prepared = extra.map((payload): RunEventPayload => payload.tag === "STAGE_SAVE_REQUESTED"
     ? { ...payload, expectedRunId: run.id, expectedRunEventSequence: 3, discardProposalEventId: id(2) } : payload);

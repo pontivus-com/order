@@ -25,7 +25,7 @@ const cases = [
 const seedAcceptedR3Upstream = async (runtime: CoordinatorRuntime, item: WorkItem) => {
   const stages = [["R1", "research.md", "CONFIRMED"], ["R2", "requirements.md", "ACCEPTED"], ["DESIGN", "solution-design.md", "ACCEPTED"], ["PLAN", "implementation-plan.md", "ACCEPTED"]] as const;
   for (const [stage, name, outcome] of stages) {
-    const path = `docs/order/work-items/${item.id}/${name}`, template = stageTemplateForSchema("change-v2", stage)!;
+    const path = `docs/order/work-items/${item.id}/${name}`, template = stageTemplateForSchema("change-v3", stage)!;
     const content = stage === "R2" ? template.replace("|  |  |  |", "| Reviewed requirement | REFERENCE | FR-01 |") : stage === "PLAN" ? template + "\n```order-tasks\n{\"version\":1,\"tasks\":[]}\n```\n" : template;
     writeFileSync(join(item.repositoryRoot, path), content);
     const artifact = await currentFileArtifact(runtime, item, path, stage, null);
@@ -43,12 +43,12 @@ const fixture = async (stage: (typeof cases)[number][0], name: string, r2Row = "
   if (Bun.spawnSync(["git", "-C", project, "-c", "core.hooksPath=/dev/null", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "fixture"]).exitCode !== 0) throw new Error("fixture baseline failed");
   const database = new Database(":memory:"); initializeSchema(database);
   const runtime = createCoordinatorRuntime(database, state, { PATH: process.env.PATH }, { version: 5, repositoryRoots: [project], projectReferences: [] }); fixtures.push({ root, runtime });
-  const item = await createWorkItemFromSource(runtime, { projectId: "fixture", schemaId: "change-v2", title: "Human-authored package", concernIds: [] });
+  const item = await createWorkItemFromSource(runtime, { projectId: "fixture", schemaId: "change-v3", title: "Human-authored package", concernIds: [] });
   updateWorkItemLifecycle(database, item.id, { stage, status: "ACTIVE", outcome: null });
   if (stage === "R3") await seedAcceptedR3Upstream(runtime, item);
   const targetPath = `docs/order/work-items/${item.id}/${name}`;
-  const template = stageTemplateForSchema("change-v2", stage)!;
-  writeFileSync(join(project, targetPath), stage === "R2" ? template.replace("|  |  |  |", r2Row) : template);
+  const template = stageTemplateForSchema("change-v3", stage)!;
+  writeFileSync(join(project, targetPath), stage === "R2" ? template.replace("|  |  |  |", r2Row) : stage === "R3" ? template.replace(/^## (.+)$/gm, (line, title) => line + "\n\n" + (title === "Findings" ? "No current findings. You can continue the conversation." : "Verified.")) : template);
   const artifact = await currentFileArtifact(runtime, item, targetPath, stage, null);
   const baselineCommit = Bun.spawnSync(["git", "-C", project, "rev-parse", "HEAD"]).stdout.toString().trim();
   const run = RunSchema.parse({ id: `run_${randomUUID()}`, workItemId: item.id, executionTaskId: null, stage, mode: "INTERACTIVE", role: "STAGE", triggerEventId: null,

@@ -1,8 +1,6 @@
 import type { Run, RunId } from "../core/contracts.ts";
 import { executionTaskActionIsAdmitted, nextSignedRunSettlement, nextSignedTaskState } from "../core/execution.ts";
 import {
-  type AdmittedDraftStage,
-  type DraftHeadInput,
   currentUnacceptedDraftHead,
   nextStageRunStatus,
   stageRunCancellationIsAdmitted,
@@ -18,21 +16,9 @@ import {
   applyExecutionBlockDecision,
   markTaskState,
 } from "./execution-settlement.ts";
-import { getRun, listRunEvents, listRuns, stopActiveProvider, updateRun } from "./run.ts";
+import { getRun, listRunEvents, stopActiveProvider, updateRun } from "./run.ts";
 import { type CoordinatorRuntime, withWorkItemOperatorMutation } from "./runtime.ts";
-import { stageContinuationHold } from "./run-history.ts";
-
-// A linked conformance STAGE run's draft chain includes its predecessor run;
-// the single-run default cannot resolve that lineage.
-const stageDraftInputForRun = (runtime: CoordinatorRuntime, run: Run): DraftHeadInput => {
-  const runs = listRuns(runtime, run.workItemId);
-  return {
-    workItemId: run.workItemId,
-    stage: run.stage as AdmittedDraftStage,
-    runs,
-    events: runs.flatMap((value) => listRunEvents(runtime, value.id)),
-  };
-};
+import { draftInputForStageRun, stageContinuationHold } from "./run-history.ts";
 
 const cancelRunUnlocked = async (runtime: CoordinatorRuntime, runId: RunId): Promise<Run> => {
   const run = getRun(runtime, runId);
@@ -47,7 +33,7 @@ const cancelRunUnlocked = async (runtime: CoordinatorRuntime, runId: RunId): Pro
   }
   if (
     run.role === "STAGE" &&
-    !stageRunCancellationIsAdmitted(run, listRunEvents(runtime, run.id), stageDraftInputForRun(runtime, run))
+    !stageRunCancellationIsAdmitted(run, listRunEvents(runtime, run.id), draftInputForStageRun(runtime, run))
   ) {
     throw new TypeError("STAGE Run cancellation is not admitted by current lifecycle custody");
   }
@@ -63,7 +49,7 @@ const cancelRunUnlocked = async (runtime: CoordinatorRuntime, runId: RunId): Pro
       !stageRunCancellationIsAdmitted(
         current,
         listRunEvents(runtime, current.id),
-        stageDraftInputForRun(runtime, current),
+        draftInputForStageRun(runtime, current),
       )
     ) {
       throw new TypeError("STAGE Run cancellation custody changed before commit");
@@ -94,7 +80,7 @@ const cancelRunUnlocked = async (runtime: CoordinatorRuntime, runId: RunId): Pro
     // SQLite transaction as the terminal Run. Publication intent and unfinished
     // accepted conformance have already been refused by the shared core guard.
     if (current.role === "STAGE") {
-      const pending = currentUnacceptedDraftHead(stageDraftInputForRun(runtime, current));
+      const pending = currentUnacceptedDraftHead(draftInputForStageRun(runtime, current));
       if (pending !== null) recordPendingProposalRejection(runtime, pending.proposal);
     }
     // §40.2/§18: an explicit Cancel settles any still-open signed operation

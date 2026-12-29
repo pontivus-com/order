@@ -221,9 +221,9 @@ export const classifyStageInput = (
   run: Run,
   event: RunEvent,
   history: readonly RunEvent[],
-): "ANSWER" | "LINKED_ANSWER" | "DISCUSSION" | "REPAIR_REQUEST" | "REPAIR_CONSENT" | null => {
+): "ANSWER" | "LINKED_ANSWER" | "DISCUSSION" | null => {
   if (event.runId !== run.id || run.role !== "STAGE" || event.event.tag !== "HUMAN_INPUT_RECEIVED") return null;
-  const { requestEventId, text } = event.event;
+  const { requestEventId } = event.event;
   if (requestEventId === null) return "DISCUSSION";
   const own = history.filter((member) => member.runId === run.id);
   const index = own.findIndex((member) => member.id === event.id);
@@ -261,71 +261,7 @@ export const classifyStageInput = (
         return "LINKED_ANSWER";
     }
   }
-  if (run.stage !== "R3" || !text.trim() || text.includes("\0")) return null;
-  if (currentReadinessFinding(run, prior)?.id === requestEventId) {
-    const lastInput = prior.findLastIndex((member) => member.event.tag === "HUMAN_INPUT_RECEIVED");
-    const turn = prior.slice(lastInput + 1);
-    return turn.some((member) => member.event.tag === "AGENT_MESSAGE_FINAL" && member.event.text.trim()) &&
-      !turn.some((member) => member.event.tag === "HUMAN_INPUT_REQUESTED")
-      ? "REPAIR_REQUEST"
-      : null;
-  }
-  const intent = own[index + 1];
-  const finding = currentReadinessFinding(run, prior);
-  if (
-    !finding ||
-    !referenced ||
-    originalRepairFinding(run, prior, referenced)?.id !== finding.id ||
-    prior.findLast((member) => member.event.tag === "ARTIFACT_PROPOSAL_CREATED")?.id !== referenced.id ||
-    prior.some(
-      (member) =>
-        member.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" && member.event.proposalEventId === requestEventId,
-    ) ||
-    history.some(
-      (member) =>
-        member.id !== event.id &&
-        member.event.tag === "HUMAN_INPUT_RECEIVED" &&
-        member.event.requestEventId === requestEventId,
-    ) ||
-    intent?.runId !== run.id ||
-    intent.sequence !== event.sequence + 1 ||
-    intent.event.tag !== "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" ||
-    !("stageDecisionEventId" in intent.event) ||
-    intent.event.stageDecisionEventId !== null ||
-    intent.event.proposalEventId !== requestEventId ||
-    history.some(
-      (member) =>
-        member.id !== intent.id &&
-        member.event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" &&
-        member.event.proposalEventId === requestEventId,
-    )
-  )
-    return null;
-  return "REPAIR_CONSENT";
-};
-
-// Prove the original productive request before applying any current-head restrictions.
-export const originalRepairFinding = (run: Run, history: readonly RunEvent[], proposal: RunEvent) => {
-  if (proposal.runId !== run.id || proposal.event.tag !== "ARTIFACT_PROPOSAL_CREATED" || !("content" in proposal.event))
-    return null;
-  const prior = history.filter((member) => member.runId === run.id && member.sequence < proposal.sequence);
-  const trigger = prior.findLast((member) => member.event.tag === "HUMAN_INPUT_RECEIVED");
-  const finding = currentReadinessFinding(run, prior);
-  if (
-    !finding ||
-    trigger?.event.tag !== "HUMAN_INPUT_RECEIVED" ||
-    trigger.event.requestEventId !== finding.id ||
-    classifyStageInput(run, trigger, prior) !== "REPAIR_REQUEST" ||
-    prior.some((member) => member.sequence > trigger.sequence && member.event.tag === "ARTIFACT_PROPOSAL_CREATED")
-  )
-    return null;
-  const { target } = finding;
-  return proposal.event.role === target.role &&
-    proposal.event.authorityLayer === null &&
-    proposal.event.targetPath === target.repositoryPath &&
-    proposal.event.baseSha256 === target.sha256
-    ? { ...finding, trigger }
-    : null;
+  return null;
 };
 /** Only canonical productive-turn triggers can identify provider evidence. */
 export const isProviderTurnTrigger = (run: Run, event: RunEvent, history: readonly RunEvent[]): boolean =>
@@ -333,9 +269,7 @@ export const isProviderTurnTrigger = (run: Run, event: RunEvent, history: readon
   (run.role === "STAGE"
     ? event.event.tag === "STAGE_STARTED" ||
       (event.event.tag === "HUMAN_INPUT_RECEIVED" &&
-        ["ANSWER", "LINKED_ANSWER", "DISCUSSION", "REPAIR_REQUEST"].includes(
-          classifyStageInput(run, event, history) ?? "",
-        ))
+        ["ANSWER", "LINKED_ANSWER", "DISCUSSION"].includes(classifyStageInput(run, event, history) ?? ""))
     : run.role === "REVIEWER"
       ? event.event.tag === "VALIDATION_PASSED" && event.event.stage === "V3"
       : (event.event.tag === "OBSERVATION_RECORDED" && event.event.title === "EXECUTION_CONTEXT_READY") ||

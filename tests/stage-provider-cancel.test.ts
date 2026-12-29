@@ -7,10 +7,11 @@ import { stageTemplateForSchema } from "../src/core/work-item-source.ts";
 import { stopCoordinatorScheduler } from "../src/daemon/coordinator.ts";
 import { cancelRun } from "../src/daemon/run-control.ts";
 import { createCoordinatorRuntime, type CoordinatorRuntime } from "../src/daemon/runtime.ts";
-import { startStageRun } from "../src/daemon/stage.ts";
+import { startStageRun, submitStageDecision } from "../src/daemon/stage.ts";
 import { createWorkItemFromSource } from "../src/daemon/work-item-source.ts";
 import { readAgentInstructionsState, writeAgentInstructionsExpected } from "../src/shell/agent-instructions-config.ts";
 import { writeOrderConfig } from "../src/shell/config.ts";
+import { sha256Text } from "../src/shell/runtime.ts";
 import { initializeSchema, loadRun, loadRunEvents, loadRunsForWorkItem, loadWorkItem } from "../src/shell/sqlite.ts";
 
 const fixtures: { root: string; runtime: CoordinatorRuntime; restore: () => void }[] = [];
@@ -58,9 +59,9 @@ const fixture = async () => {
       case "POST /api/session/fixture-session/prompt": promptId = (await request.json()).id; idle++; return Response.json({ data: { id: promptId } });
       case "GET /api/session/fixture-session/context": {
         context.entered.resolve(); await context.release.promise;
-        const lines = stageTemplateForSchema("change-v2", "R1")!.trimEnd().split("\n");
+        const template = stageTemplateForSchema("change-v3", "R1")!;
         return Response.json({ data: [{ type: "user", id: promptId }, { type: "assistant", id: `reply-${idle}`, model: { providerID: "fixture", id: "fixture" }, content: [{ type: "text", text: JSON.stringify([
-        { tag: "ARTIFACT_PROPOSAL_CREATED", role: "R1", authorityLayer: null, targetPath, baseSha256: null, unifiedDiff: `--- /dev/null\n+++ b/${targetPath}\n@@ -0,0 +1,${lines.length} @@\n${lines.map(line => `+${line}`).join("\n")}\n`, rationale: "Late Research draft", supersedesProposalEventId: null },
+        { tag: "ARTIFACT_PROPOSAL_CREATED", role: "R1", authorityLayer: null, targetPath, baseSha256: sha256Text(template), content: template + "\nLate Research draft.\n", rationale: "Late Research draft", supersedesProposalEventId: null },
         { tag: "AGENT_MESSAGE_FINAL", text: "Late provider result", evidence: [] },
       ]) }] }] });
       }
@@ -69,9 +70,10 @@ const fixture = async () => {
     }
   }, { preconnect: () => { throw new Error("Unexpected external preconnect"); } }));
   fixtures.push({ root, runtime, restore: () => network.mockRestore() });
-  const item = await createWorkItemFromSource(runtime, { projectId: "fixture", schemaId: "change-v2", title: "Input", concernIds: [] });
+  const item = await createWorkItemFromSource(runtime, { projectId: "fixture", schemaId: "change-v3", title: "Input", concernIds: [] });
   targetPath = `docs/order/work-items/${item.id}/research.md`;
-  const run = await startStageRun(runtime, item.id, { mode: "INTERACTIVE" });
+  await submitStageDecision(runtime, item.id, { expectedStage: "IDEA", expectedApprovalId: null, expectedDecisionSequence: 0, expectedSourceSha256: item.sourceSha256, expectedRunId: null, expectedRunEventSequence: 0, decision: { tag: "START_RESEARCH" } });
+  const run = loadRunsForWorkItem(database, item.id)[0]!;
   return { runtime, run, item };
 };
 

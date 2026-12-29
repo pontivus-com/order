@@ -1,3 +1,4 @@
+import { loadWorkItemDecisions } from "../shell/sqlite.ts";
 import type { Database } from "bun:sqlite";
 import {
   type EffectKey,
@@ -90,6 +91,7 @@ export type CoordinatorRuntime = {
   tickActive: boolean;
   schedulerTimer: ReturnType<typeof setTimeout> | null;
   schedulerStopped: boolean;
+  requestRefill?: () => void;
   infrastructureFault: Error | null;
 };
 
@@ -245,13 +247,23 @@ export const overlappingDurableAdoption = (
           stage: run.stage,
           runs: allRuns,
           events: allEvents,
+          decisions: loadWorkItemDecisions(runtime.database, workItem.id),
         });
         if (decision.tag !== "ADOPTION_IN_PROGRESS" || decision.proposalEventId === exactProposalEventId) continue;
-        const proposal = events.find((event) => event.id === decision.proposalEventId);
+        const proposal = allEvents.find((event) => event.id === decision.proposalEventId);
         if (proposal?.event.tag !== "ARTIFACT_PROPOSAL_CREATED")
           throw new TypeError("unresolved adoption has no exact proposal owner");
-        const target = proposal.event.targetPath;
-        if (paths.some((path) => repositoryPathsOverlap(path, target))) return true;
+        const findingsIntent = allEvents.some(
+          ({ event }) =>
+            event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" &&
+            event.proposalEventId === proposal.id &&
+            "members" in event,
+        );
+        const targets =
+          findingsIntent && proposal.event.assessment
+            ? proposal.event.assessment.edits.map((e) => e.targetPath)
+            : [proposal.event.targetPath];
+        if (paths.some((path) => targets.some((target) => repositoryPathsOverlap(path, target)))) return true;
       }
     }
     return false;

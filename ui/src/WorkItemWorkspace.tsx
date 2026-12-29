@@ -24,6 +24,7 @@ import {
   currentStageContinuationHold,
   admittedReadinessReturnTarget,
   deriveProposalDecision,
+  readinessAssessmentIsCurrent,
   ordinaryStageStartIsAdmitted,
   selectAdmittedAuthorityReconciliation,
   selectAdmittedResumeCommand,
@@ -433,12 +434,7 @@ export const WorkItemWorkspace = ({
   });
   const runEventProofReady = runs.every((run, index) => {
     const query = runEventQueries[index];
-    return (
-      query !== undefined &&
-      query.isSuccess &&
-      query.isFetchedAfterMount &&
-      runEventHistoryIsContiguous(query.data, run.id)
-    );
+    return query?.isSuccess && query.isFetchedAfterMount && runEventHistoryIsContiguous(query.data, run.id);
   });
   const allRunEvents = runEventQueries.flatMap((query) => query.data ?? []);
   const currentRunningTasks = currentExecutionTasks.filter((task) => task.state === "RUNNING");
@@ -521,6 +517,7 @@ export const WorkItemWorkspace = ({
   let semanticCoherence: ReturnType<typeof deriveObservationCoherence> | null = null;
   let stageObservationError: Error | null = null;
   let proposalDecision: ReturnType<typeof deriveProposalDecision> = { tag: "NONE" };
+  let assessmentCurrent = false;
   let currentStageInteraction: ReturnType<typeof stageRunInteraction> | null = null;
   let currentCancellationAdmitted = false;
   let settledWriteFence: ReturnType<typeof currentSettledStageWriteFence> = null;
@@ -568,6 +565,7 @@ export const WorkItemWorkspace = ({
     }
     if (
       currentStageRun !== null &&
+      decisionsReady &&
       !currentStageEventsPending &&
       !currentStageHistoryPending &&
       !mutationRefreshPending &&
@@ -589,6 +587,7 @@ export const WorkItemWorkspace = ({
               workItemId: workItem.id,
               stage: admittedStage,
               runs,
+              decisions,
               events: [...allRunEvents].sort(
                 (left, right) => left.sequence - right.sequence || left.id.localeCompare(right.id),
               ),
@@ -600,6 +599,10 @@ export const WorkItemWorkspace = ({
         draftInput ?? undefined,
       );
       proposalDecision = proposal;
+      if (draftInput?.stage === "R3" && proposal.tag === "PENDING") {
+        const revision = allRunEvents.find((event) => event.id === proposal.proposalEventId);
+        assessmentCurrent = revision !== undefined && readinessAssessmentIsCurrent(draftInput, revision);
+      }
       currentStageInteraction = interaction;
       currentCancellationAdmitted = cancellationAdmitted;
     }
@@ -642,16 +645,7 @@ export const WorkItemWorkspace = ({
     new Set<WorkItem["stage"]>(["IDEA", workItem.stage]),
   );
   const observedReachedStages = reachedHistoryReady
-    ? deriveReachedStages(
-        workItem,
-        runs,
-        allRunEvents,
-        artifacts,
-        qaApprovals,
-        allReviewEvents,
-        decisions,
-        signedArtifacts,
-      )
+    ? deriveReachedStages(workItem, runs, allRunEvents, qaApprovals, allReviewEvents, decisions, signedArtifacts)
     : retainedReachedStages.current;
   const reachedStages = observedReachedStages;
   // A newly mounted Run/Approval query is pending for one poll. Keep the last
@@ -1439,7 +1433,7 @@ export const WorkItemWorkspace = ({
       workItem.stage === "DESIGN" ||
       workItem.stage === "PLAN" ||
       workItem.stage === "R3"
-        ? { workItemId: workItem.id, stage: workItem.stage, runs, events: allRunEvents }
+        ? { workItemId: workItem.id, stage: workItem.stage, runs, decisions, events: allRunEvents }
         : null,
   });
   const sourceCommand = selectAdmittedSourceReconciliation(
@@ -1721,10 +1715,6 @@ export const WorkItemWorkspace = ({
         material: { kind: "STAGE_RUN", runId: material.runId },
       });
     } else if (material.kind === "STAGE_RUN" && selectedStep === workItem.stage && workItem.stage === "R3") {
-      // Clearing the transient R3 Run selection must land on the current
-      // Readiness review. With an owner Run observed, the default material
-      // resolution falls back to STAGE_RUN (current step + current Run), so
-      // select the review explicitly rather than cycling back to the dialogue.
       setExplicitMaterial({ kind: "READINESS_REVIEW" });
     } else {
       setExplicitMaterial(null);
@@ -1957,7 +1947,7 @@ export const WorkItemWorkspace = ({
       <Suspense fallback={null}>
         <StageDecisionRegion
           returnOnly={
-            currentR3Review ||
+            (currentR3Review && !assessmentCurrent) ||
             workItem.stage === "AWAITING_SIGNOFF" ||
             workItem.stage === "EXECUTION" ||
             workItem.stage === "AWAITING_ACCEPTANCE"
@@ -1980,7 +1970,10 @@ export const WorkItemWorkspace = ({
           currentRunId={currentR3ReviewRun?.id ?? null}
           currentAttention={currentAttention}
           suppliedDecisionInput={currentStageDecisionInput}
-          mutationsDisabled={returnDisabled}
+          mutationsDisabled={
+            returnDisabled || (currentR3Review && (workflowMutationsDisabled || activityDraft !== null))
+          }
+          returnMutationsDisabled={returnDisabled}
           onMutationRefresh={refreshWorkbenchMutation}
           onMutationError={reportMutationError}
           defaultReturnTo={
@@ -2435,6 +2428,7 @@ export const WorkItemWorkspace = ({
                 workItemId: workItem.id,
                 stage: "R3",
                 runs,
+                decisions,
                 events: [...allRunEvents].sort(
                   (left, right) => left.sequence - right.sequence || left.id.localeCompare(right.id),
                 ),
@@ -2526,6 +2520,14 @@ export const WorkItemWorkspace = ({
               decisionsReady={decisionsReady && reachedHistoryReady}
               artifacts={inspectionArtifacts}
               currentLifecycleArtifacts={artifacts}
+              proposalDecision={proposalDecision}
+              assessmentCurrent={
+                assessmentCurrent &&
+                runEventProofReady &&
+                artifactsQuery.isSuccess &&
+                authorityConfirmed &&
+                currentness.tag !== "STALE"
+              }
               currentArtifactRefId={workItem.stage === "R3" ? currentStageArtifactRefId : null}
               material={material}
               materialState={selectedStageMaterialState}

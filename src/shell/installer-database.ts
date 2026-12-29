@@ -27,6 +27,7 @@ import {
   type WorkItem,
   type WorkItemId,
   WorkItemIdSchema,
+  WorkItemSchemaIdSchema,
   WorkItemSchema,
   type WorkItemSourcePath,
   WorkItemSourcePathSchema,
@@ -400,6 +401,15 @@ export const inspectDatabaseForInstall = (
     (database) => {
       const version = userVersion(database);
       if (![1, 2, 3, 4, 5, 6, 7].includes(version)) throw new TypeError("unsupported SQLite version " + version);
+      if (version >= 2) {
+        for (const row of database.query("SELECT workItemId, schemaId FROM workItemSources").all()) {
+          const source = recordRow(row);
+          if (!WorkItemSchemaIdSchema.safeParse(source.schemaId).success)
+            throw new TypeError(
+              `WorkItem ${source.workItemId} requires standalone scripts/convert-work-items.ts before installation`,
+            );
+        }
+      }
       if (version === 7) requireV7DecisionSchema(database);
       if (
         version === 1 &&

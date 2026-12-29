@@ -4,7 +4,7 @@ import { selectAdmittedResumeCommand } from "../src/core/stage-admission.ts";
 
 const time = "2026-12-16T00:00:00.000Z", hash = "sha256:" + "0".repeat(64);
 const workItem = WorkItemSchema.parse({
-  id: "work_00000000-0000-4000-8000-000000000001", projectId: "fixture", repositoryRoot: "/tmp/resume-projection", title: "Held request", origin: "CREATED", schemaId: "change-v2",
+  id: "work_00000000-0000-4000-8000-000000000001", projectId: "fixture", repositoryRoot: "/tmp/resume-projection", title: "Held request", origin: "CREATED", schemaId: "change-v3",
   sourcePath: "docs/order/work-items/work_00000000-0000-4000-8000-000000000001/work-request.md", sourceSha256: hash,
   derivedFromWorkItemId: null, stage: "R1", status: "BLOCKED", outcome: null, concernIds: [], archived: false, createdAt: time,
 });

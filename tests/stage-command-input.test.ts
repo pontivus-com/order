@@ -31,7 +31,7 @@ const fixture = async (category: HumanInputCategory | null) => {
   if (Bun.spawnSync(["git", "-C", project, "-c", "core.hooksPath=/dev/null", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "fixture"]).exitCode !== 0) throw new Error("fixture baseline failed");
   const database = new Database(":memory:"); initializeSchema(database);
   const config = writeOrderConfig(state, { version: 5, repositoryRoots: [project], projectReferences: [] });
-  const runtime = createCoordinatorRuntime(database, state, { PATH: process.env.PATH, PONTIVUS_ORDER_OPENCODE_BIN: "/home/vagrant/.opencode/bin/opencode" }, config);
+  const runtime = createCoordinatorRuntime(database, state, { PATH: process.env.PATH, PONTIVUS_ORDER_OPENCODE_BIN: process.env.PONTIVUS_ORDER_OPENCODE_BIN ?? "/home/vagrant/.opencode/bin/opencode" }, config);
   const instructions = readAgentInstructionsState(state);
   if (writeAgentInstructionsExpected(state, instructions.sha256, { ...instructions.configuration, projectSettings: [{ projectId: "fixture", repositoryRoot: project,
     defaultModel: { providerID: "fixture", id: "fixture" }, assignmentOverrides: [], assignmentModels: [], promptOverrides: [], skillOverrides: [],
@@ -61,7 +61,7 @@ const fixture = async (category: HumanInputCategory | null) => {
     }
   }, { preconnect: () => { throw new Error("Unexpected external preconnect"); } }));
   fixtures.push({ root, runtime, restore: () => network.mockRestore() });
-  const item = await createWorkItemFromSource(runtime, { projectId: "fixture", schemaId: "change-v2", title: "Input", concernIds: [] });
+  const item = await createWorkItemFromSource(runtime, { projectId: "fixture", schemaId: "change-v3", title: "Input", concernIds: [] });
   await submitStageDecision(runtime, item.id, { expectedStage: "IDEA", expectedApprovalId: null, expectedDecisionSequence: 0, expectedSourceSha256: item.sourceSha256, expectedRunId: null, expectedRunEventSequence: 0, decision: { tag: "START_RESEARCH" } });
   const run = loadRunsForWorkItem(database, item.id).at(-1);
   if (run === undefined) throw new TypeError("human Research selection did not start its stage Run");

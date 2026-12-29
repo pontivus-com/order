@@ -610,6 +610,25 @@
   min-height: 0;
   min-width: 0;
 }
+.order-workbench-prose {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  text-align: start;
+}
+/* The Markdown table already owns its horizontal scroll region. */
+.order-workbench-prose pre {
+  max-width: 100%;
+  overflow-x: auto;
+  white-space: pre;
+}
+.order-workbench-review-conversation {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--spacing-3);
+}
 .order-workbench-dialogue-reply {
   background-color: var(--color-accent-muted);
 }

@@ -790,6 +790,9 @@ export const startCoordinatorScheduler = async (
   if (runtime.tickActive || previous?.inFlight != null) throw new TypeError("TICK_ALREADY_ACTIVE");
   clearCoordinatorTimer(runtime);
   runtime.schedulerStopped = false;
+  runtime.requestRefill = () => {
+    requestCoalescedRefill(runtime);
+  };
   const state: CoordinatorWake = {
     tick,
     pending: previous?.pending ?? false,
@@ -813,6 +816,7 @@ export const startCoordinatorScheduler = async (
 
 export const stopCoordinatorScheduler = async (runtime: CoordinatorRuntime): Promise<void> => {
   runtime.schedulerStopped = true;
+  delete runtime.requestRefill;
   const state = continuationWake.get(runtime);
   if (state !== undefined) {
     state.paused = true;
@@ -887,7 +891,7 @@ export {
   listRunEvents,
   listRuns,
 } from "./run.ts";
-export { readReferencedEvidence } from "./run-evidence.ts";
+export { readReferencedEvidence } from "./authority.ts";
 export {
   type CoordinatorRuntime,
   createCoordinatorRuntime,

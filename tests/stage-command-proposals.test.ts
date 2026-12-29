@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RunEventSchema, RunSchema, WorkItemSchema, type Run, type RunEventPayload } from "../src/core/contracts.ts";
+import { sha256Text } from "../src/shell/runtime.ts";
 import { rejectArtifactProposal } from "../src/daemon/proposal-publication.ts";
 import { cancelRun } from "../src/daemon/run-control.ts";
 import { createCoordinatorRuntime, type CoordinatorRuntime } from "../src/daemon/runtime.ts";
@@ -27,7 +28,7 @@ const fixture = () => {
   const workItemId = `work_${randomUUID()}`;
   const item = WorkItemSchema.parse({
     id: workItemId, projectId: "fixture", repositoryRoot: root, title: "Reject fixture", origin: "CREATED",
-    schemaId: "change-v2", sourcePath: `docs/order/work-items/${workItemId}/work-request.md`, sourceSha256: hash, derivedFromWorkItemId: null,
+    schemaId: "change-v3", sourcePath: `docs/order/work-items/${workItemId}/work-request.md`, sourceSha256: hash, derivedFromWorkItemId: null,
     stage: "R1", status: "ACTIVE", outcome: null, concernIds: [], archived: false, createdAt: time,
   });
   const run = RunSchema.parse({
@@ -38,9 +39,9 @@ const fixture = () => {
   storeWorkItem(database, item);
   storeRun(database, run);
   const targetPath = `docs/order/work-items/${item.id}/research.md`;
-  const draft: RunEventPayload = {
+  const draft: Extract<RunEventPayload, {tag:"ARTIFACT_PROPOSAL_CREATED"}> = {
     tag: "ARTIFACT_PROPOSAL_CREATED", role: "R1", authorityLayer: null, targetPath, baseSha256: null,
-    unifiedDiff: `--- /dev/null\n+++ b/${targetPath}\n@@ -0,0 +1 @@\n+Research\n`, rationale: "Proposed research", supersedesProposalEventId: null,
+    content: "Research\n", rationale: "Proposed research", supersedesProposalEventId: null,
   };
   return { root, runtime, item, run, draft, targetPath };
 };
@@ -66,7 +67,7 @@ test("LC-P10 Reject discards only the current unaccepted head", async () => {
       storeRun(runtime.database, current);
       event(runtime, current, started);
     }
-    if (variant === "intent") event(runtime, run, { tag: "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED", proposalEventId: proposal.id });
+    if (variant === "intent") event(runtime, run, { tag: "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED", proposalEventId: proposal.id, baseGitMode: null, postimageSha256: sha256Text(draft.content), stageDecisionEventId: null });
     const before = { events: loadRunEvents(runtime.database, run.id), runs: loadRunsForWorkItem(runtime.database, item.id) };
     if (variant === "pending") expect(rejectArtifactProposal(runtime, proposal.id).event).toEqual({ tag: "ARTIFACT_PROPOSAL_DISPOSITIONED", proposalEventId: proposal.id, disposition: "REJECTED", adoptedArtifactRefId: null });
     else {

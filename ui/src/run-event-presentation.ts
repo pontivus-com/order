@@ -83,6 +83,10 @@ export const runEventDisposition = (event: RunEvent, role: RunRole): RunEventDis
       return payload.category === "RETRYING"
         ? chronological(agentActivityCategoryLabel(payload.category), "AGENT", "ISSUES")
         : chronological(agentActivityCategoryLabel(payload.category), "AGENT");
+    case "READINESS_FINDINGS_ACCEPTED":
+      return chronological("Findings accepted", "WORKFLOW");
+    case "HISTORICAL_EVIDENCE":
+      return technicalOnly("Historical evidence");
     case "PROVIDER_DIAGNOSTICS_RECORDED":
       return technicalOnly("Provider diagnostics");
     case "STAGE_STARTED":
@@ -274,7 +278,12 @@ export const runEventPresentation = (
             : payload.summary.replaceAll(payload.resource, activityBasename(payload.resource)),
         tone: payload.category === "RETRYING" ? "warning" : "neutral",
       };
+    case "HISTORICAL_EVIDENCE":
+      return { label: "Historical evidence", detail: "", tone: "neutral" };
+    case "READINESS_FINDINGS_ACCEPTED":
+      return { label: "Findings accepted", detail: "", tone: "neutral" };
     case "ARTIFACT_PROPOSAL_CREATED":
+      if (payload.assessment) return { label: "Readiness assessment", detail: payload.rationale, tone: "neutral" };
       return {
         label: "Document change proposed",
         subject: `${lifecycleArtifactLabel(payload.role)} · ${activityBasename(payload.targetPath)}`,
@@ -294,7 +303,7 @@ export const runEventPresentation = (
       };
     case "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED":
       return {
-        label: "Document adoption requested",
+        label: "members" in payload ? "Applying findings" : "Document adoption requested",
         subject: proposalSubject(payload.proposalEventId),
         detail: "",
         tone: "neutral",

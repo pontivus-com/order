@@ -554,9 +554,7 @@ export const submitStageDecision = async (
   return event;
 };
 
-// An authorized in-place readiness repair is a human decision, not a stage
-// decision. It selects the exact postimage bytes of the R3 advisory target;
-// no provider turn and no owning-stage rerun is performed by this transport.
+// The exact reviewed revision identifies the entire correction set.
 export const submitReadinessRepair = async (
   workItemId: WorkItemId,
   command: ReadinessRepairCommand,
@@ -567,8 +565,15 @@ export const submitReadinessRepair = async (
       mutation("POST", ReadinessRepairCommandSchema.parse(command)),
     ),
   );
-  if (event.event.tag !== "READINESS_REPAIR_RECORDED") {
-    throw new TypeError("readiness repair response is not the recorded repair");
+  if (
+    event.workItemId !== workItemId ||
+    event.sequence !== command.expectedDecisionSequence + 1 ||
+    event.sourceSha256 !== command.expectedSourceSha256 ||
+    event.event.tag !== "READINESS_REPAIR_RECORDED" ||
+    event.event.proposalEventId !== command.proposalEventId ||
+    event.event.revisionSha256 !== command.revisionSha256
+  ) {
+    throw new TypeError("Readiness receipt does not match the accepted revision");
   }
   return event;
 };

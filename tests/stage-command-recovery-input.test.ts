@@ -18,8 +18,7 @@ import { sha256Text } from "../src/shell/runtime.ts";
 import { initializeSchema, loadRun, loadRunEvents, loadWorkItem, updateStoredRun } from "../src/shell/sqlite.ts";
 
 const fixtures: { root: string; runtime: CoordinatorRuntime }[] = [];
-const research = `${stageTemplateForSchema("change-v2", "R1")!.trimEnd()}\n`;
-const patchBody = research.trimEnd().split("\n").map(line => `+${line}`).join("\n");
+const research = `${stageTemplateForSchema("change-v3", "R1")!.trimEnd()}\n`;
 let restoreFetch = () => {};
 let providerTemp = "";
 afterEach(async () => {
@@ -66,7 +65,7 @@ const fixture = async () => {
   }] }) === null) throw new Error("fixture instruction CAS failed");
   const network = spyOn(globalThis, "fetch").mockImplementation(Object.assign(externalFetch, { preconnect: () => { throw new Error("Unexpected external preconnect"); } }));
   restoreFetch = () => network.mockRestore();
-  const item = await createWorkItemFromSource(runtime, { projectId: "fixture", schemaId: "change-v2", title: "Recovery", concernIds: [] });
+  const item = await createWorkItemFromSource(runtime, { projectId: "fixture", schemaId: "change-v3", title: "Recovery", concernIds: [] });
   const initial = await startStageRun(runtime, item.id, { mode: "INTERACTIVE" });
   await cancelRun(runtime, initial.id); await stopCoordinatorScheduler(runtime);
   const terminal = loadRun(database, initial.id)!;
@@ -81,8 +80,8 @@ test("LC-P02 linked Retry retains exact predecessor and binding", async () => {
   const targetPath = `docs/order/work-items/${item.id}/research.md`; writeFileSync(join(item.repositoryRoot, targetPath), research);
   const artifact = await currentFileArtifact(runtime, item, targetPath, "R1", null);
   const proposal = appendRunEvent(runtime, initial.id, { tag: "ARTIFACT_PROPOSAL_CREATED", role: "R1", authorityLayer: null, targetPath,
-    baseSha256: null, unifiedDiff: `--- /dev/null\n+++ b/${targetPath}\n@@ -0,0 +1,${research.trimEnd().split("\n").length} @@\n${patchBody}\n`, rationale: "Research", supersedesProposalEventId: null });
-  appendRunEvent(runtime, initial.id, { tag: "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED", proposalEventId: proposal.id, baseGitMode: null, postimageSha256: sha256Text(research) });
+    baseSha256: null, content: research, rationale: "Research", supersedesProposalEventId: null });
+  appendRunEvent(runtime, initial.id, { tag: "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED", proposalEventId: proposal.id, baseGitMode: null, postimageSha256: sha256Text(research), stageDecisionEventId: null });
   appendRunEvent(runtime, initial.id, { tag: "ARTIFACT_PROPOSAL_DISPOSITIONED", proposalEventId: proposal.id, disposition: "ADOPTED", adoptedArtifactRefId: artifact.id });
   const binding = readInstructionBindingRoot(runtime, predecessor, null), settings = readAgentInstructionsState(runtime.stateRoot);
   expect(writeAgentInstructionsExpected(runtime.stateRoot, settings.sha256, { ...settings.configuration,

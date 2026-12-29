@@ -64,8 +64,8 @@ const fixture = async (variant: Variant) => {
     throw new Error(`Unexpected external request: ${method} ${path}`);
   }, { preconnect: () => { throw new Error("Unexpected external preconnect"); } }));
   fixtures.push({ root, runtime, restore: () => network.mockRestore() });
-  const item = await createWorkItemFromSource(runtime, { projectId: "fixture", schemaId: "change-v2", title: "Human control", concernIds: [] }), targetPath = `docs/order/work-items/${item.id}/research.md`;
-  writeFileSync(join(project, targetPath), stageTemplateForSchema("change-v2", "R1")!); artifactId = (await currentFileArtifact(runtime, item, targetPath, "R1", null)).id;
+  const item = await createWorkItemFromSource(runtime, { projectId: "fixture", schemaId: "change-v3", title: "Human control", concernIds: [] }), targetPath = `docs/order/work-items/${item.id}/research.md`;
+  writeFileSync(join(project, targetPath), stageTemplateForSchema("change-v3", "R1")!); artifactId = (await currentFileArtifact(runtime, item, targetPath, "R1", null)).id;
   if (variant !== "old-consent") await submitStageDecision(runtime, item.id, { expectedStage: "IDEA", expectedApprovalId: null, expectedDecisionSequence: 0, expectedSourceSha256: item.sourceSha256, expectedRunId: null, expectedRunEventSequence: 0, decision: { tag: "START_RESEARCH" } });
   let run: Run | undefined, beforeAssistance = 0;
   if (variant === "old-consent") {

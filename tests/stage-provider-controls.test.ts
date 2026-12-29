@@ -24,7 +24,7 @@ afterEach(async () => {
 });
 
 type Fixture = { runtime: CoordinatorRuntime; item: WorkItem; decision: WorkItemDecision };
-type Batch = readonly RunEventPayload[] | ((item: WorkItem, runtime: CoordinatorRuntime, turn: number) => readonly RunEventPayload[]);
+type Batch = readonly RunEventPayload[] | ((item: WorkItem, runtime: CoordinatorRuntime, turn: number) => readonly (RunEventPayload | ReturnType<typeof draft>)[]);
 function fixture(mode: "BATCH", batch?: Batch): Promise<Fixture & { run: Run }>;
 function fixture(mode: "HOLD" | "LOCAL" | "PROVIDER", batch?: readonly RunEventPayload[]): Promise<Fixture>;
 async function fixture(mode: "BATCH" | "HOLD" | "LOCAL" | "PROVIDER", batch: Batch = []) {
@@ -68,7 +68,7 @@ async function fixture(mode: "BATCH" | "HOLD" | "LOCAL" | "PROVIDER", batch: Bat
     }
   }, { preconnect: () => { throw new Error("Unexpected external preconnect"); } }));
   fixtures.push({ root, runtime, restore: () => network.mockRestore() });
-  item = await createWorkItemFromSource(runtime, { projectId: "fixture", schemaId: "change-v2", title: "Input", concernIds: [] });
+  item = await createWorkItemFromSource(runtime, { projectId: "fixture", schemaId: "change-v3", title: "Input", concernIds: [] });
   const decision = await submitStageDecision(runtime, item.id, { expectedStage: "IDEA", expectedApprovalId: null, expectedDecisionSequence: 0, expectedSourceSha256: item.sourceSha256, expectedRunId: null, expectedRunEventSequence: 0, decision: { tag: "START_RESEARCH" } });
   const run = loadRunsForWorkItem(runtime.database, item.id).at(-1);
   if (mode === "BATCH" && run === undefined) throw new TypeError("human Research entry did not start its Run");
@@ -77,12 +77,12 @@ async function fixture(mode: "BATCH" | "HOLD" | "LOCAL" | "PROVIDER", batch: Bat
 
 const final: RunEventPayload = { tag: "AGENT_MESSAGE_FINAL", text: "Discuss the output", evidence: [] };
 const question: RunEventPayload = { tag: "HUMAN_INPUT_REQUESTED", category: "INFORMATION", question: "Which requirement?" };
-const draft = (item: WorkItem, supersedesProposalEventId?: RunEventId | null): RunEventPayload => {
+const draft = (item: WorkItem, supersedesProposalEventId?: RunEventId | null) => {
   const targetPath = `docs/order/work-items/${item.id}/research.md`;
-  const template = stageTemplateForSchema("change-v2", "R1")!, lines = template.trimEnd().split("\n");
+  const template = stageTemplateForSchema("change-v3", "R1")!;
   return { tag: "ARTIFACT_PROPOSAL_CREATED", role: "R1", authorityLayer: null, targetPath, baseSha256: sha256Text(template),
-    unifiedDiff: `--- a/${targetPath}\n+++ b/${targetPath}\n@@ -${lines.length} +${lines.length},2 @@\n ${lines.at(-1)}\n+Reviewed\n`,
-    rationale: "Review Research", ...(supersedesProposalEventId === undefined ? {} : { supersedesProposalEventId }) };
+    content: template.trimEnd() + "\nReviewed\n",
+    rationale: "Review Research", ...(supersedesProposalEventId === undefined ? {} : { supersedesProposalEventId }) } as const;
 };
 const invalidBatches: readonly (readonly RunEventPayload[])[] = [
   [question, { tag: "STAGE_BLOCKED", reason: "Cannot continue", owningStage: "R1" }],
@@ -91,7 +91,7 @@ const invalidBatches: readonly (readonly RunEventPayload[])[] = [
   [{ tag: "HUMAN_INPUT_RECEIVED", requestEventId: null, text: "Provider cannot author a reply" }, final],
   [{ tag: "STAGE_CONTINUATION_RESUMED", holdEventId: "event_00000000-0000-4000-8000-000000000099" }, final],
   [{ tag: "STAGE_OUTCOME_PROPOSED", completion: { stage: "R2", outcome: "ACCEPTED" } }, final],
-  [{ tag: "ARTIFACT_PROPOSAL_CREATED", role: "R1", authorityLayer: null, targetPath: "foreign.md", baseSha256: null, unifiedDiff: "--- /dev/null\n+++ b/foreign.md\n@@ -0,0 +1 @@\n+Foreign\n", rationale: "Foreign target", supersedesProposalEventId: null }, final],
+  [{ tag: "ARTIFACT_PROPOSAL_CREATED", role: "R1", authorityLayer: null, targetPath: "foreign.md", baseSha256: null, content: "Foreign\n", rationale: "Foreign target", supersedesProposalEventId: null }, final],
 ];
 const rejectBatch = async (batch: Batch) => {
   const { runtime, run, item } = await fixture("BATCH", batch), database = runtime.database, deadline = Date.now() + 5_000;

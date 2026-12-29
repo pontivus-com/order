@@ -531,6 +531,7 @@ type WorkItemDecision = Readonly<{
         decision: HumanStageDecision;
         stageRunEntry?: true; // present only on new preapproval decisions selecting R1/R2/DESIGN/PLAN/R3
       }
+    | { tag: "HISTORICAL_EVIDENCE"; runId: RunId; evidence: readonly EvidenceRef[] } // offline conversion only, nonempty and inert
     | {
         tag: "READINESS_REPAIR_RECORDED"; // §11.2; append-only human repair receipt, never provider-emittable
         proposalEventId: RunEventId;
@@ -598,6 +599,7 @@ type RunEventPayload =
           targetPath: RepositoryPath; baseSha256: Sha256; content: string }[];
       };
     }
+  | { tag: "HISTORICAL_EVIDENCE"; evidence: readonly EvidenceRef[] } // offline conversion only, nonempty and inert
   | {
       tag: "READINESS_FINDINGS_ACCEPTED"; // coordinator only
       proposalEventId: RunEventId;

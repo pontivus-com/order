@@ -1,30 +1,14 @@
 import { Markdown } from "@astryxdesign/core/Markdown";
-import { markdownLanguage } from "@codemirror/lang-markdown";
 import { useMemo } from "react";
+import { pinnedMarkdownBlocks } from "../../src/core/markdown-blocks.ts";
 
 import {
   classifyProposalChangeSegments,
-  type MarkdownBlockParser,
-  type MarkdownStructuralBlock,
   type ProposalChangeRun,
   type ProposalChangeSegment,
   projectDocumentChange,
 } from "./document-change-presentation.ts";
 import { WorkbenchDisclosure } from "./primitives/WorkbenchDisclosure.tsx";
-
-// The pinned public Markdown language parser supplies the exact top-level
-// structural spans of the projected base/postimage text. Only the language
-// parser is imported here: no editor, view, command or state package enters
-// this presentation owner.
-const pinnedMarkdownBlocks: MarkdownBlockParser = (text) => {
-  if (text.length === 0) return [];
-  const blocks: MarkdownStructuralBlock[] = [];
-  const tree = markdownLanguage.parser.parse(text);
-  for (let node = tree.topNode.firstChild; node !== null; node = node.nextSibling) {
-    blocks.push({ from: node.from, to: node.to, type: node.type.name });
-  }
-  return blocks;
-};
 
 const fallbackSegments = (run: ProposalChangeRun): readonly ProposalChangeSegment[] => [
   { kind: run.kind, text: run.text, structural: false },

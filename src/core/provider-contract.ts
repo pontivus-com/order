@@ -217,21 +217,36 @@ const projectRunEventPayloadJsonSchema = (
     }
     return null;
   };
+  const constrainAssessment = (schema: unknown, bases: AdmittedArtifactProposalTuple["editBases"]) => {
+    if (!isJsonSchemaObject(schema)) throw new TypeError("canonical R3 assessment is missing");
+    const edits = schema.properties?.edits;
+    if (!isJsonSchemaObject(edits) || !isJsonSchemaObject(edits.items))
+      throw new TypeError("canonical R3 edit schema is missing");
+    const item = edits.items;
+    const fields = item.properties ?? {};
+    const choices = bases?.map((base) => ({
+      ...item,
+      properties: {
+        ...fields,
+        owner: constField(fields.owner, base.owner, "edit.owner"),
+        artifactRefId: constField(fields.artifactRefId, base.artifactRefId, "edit.artifactRefId"),
+        targetPath: constField(fields.targetPath, base.targetPath, "edit.targetPath"),
+        baseSha256: constField(fields.baseSha256, base.baseSha256, "edit.baseSha256"),
+      },
+    }));
+    return {
+      ...schema,
+      properties: {
+        ...schema.properties,
+        edits: choices?.length ? { ...edits, items: { anyOf: choices } } : { ...edits, maxItems: 0 },
+      },
+    };
+  };
   const projected = branches.flatMap((branch) => {
     const tag = jsonSchemaTag(branch);
     if (!allowed.has(tag ?? "")) return [];
     const properties = branch.properties;
     if (properties === undefined) return [branch];
-    // Historical unifiedDiff CREATED branches (fieldless or superseding) stay
-    // decodable evidence, never current provider output. Only the content
-    // encoding with an explicit head is productive or format-repairable; the
-    // first new draft explicitly carries null.
-    if (
-      tag === "ARTIFACT_PROPOSAL_CREATED" &&
-      (properties.supersedesProposalEventId === undefined || properties.unifiedDiff !== undefined)
-    )
-      return [];
-
     // P6 §25: one correlated tuple per admitted proposal. Expanding the single
     // canonical branch into const-constrained branches keeps role/layer/path/
     // base bound together and prevents a Cartesian product of independent fields.
@@ -239,8 +254,10 @@ const projectRunEventPayloadJsonSchema = (
       if (options.admittedProposalTuples.length === 0) return [];
       return options.admittedProposalTuples.map((tuple) => ({
         ...branch,
+        ...(tuple.role === "R3" ? { required: [...(branch.required ?? []), "assessment"] } : {}),
         properties: {
           ...properties,
+          assessment: tuple.role === "R3" ? constrainAssessment(properties.assessment, tuple.editBases) : false,
           role: constField(properties.role, tuple.role, "role"),
           authorityLayer: constField(properties.authorityLayer, tuple.authorityLayer, "authorityLayer"),
           targetPath: constField(properties.targetPath, tuple.targetPath, "targetPath"),

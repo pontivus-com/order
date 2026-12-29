@@ -6,7 +6,6 @@ import {
   deriveProposalDecision,
   proposalDecisionMatchesPhase,
   proposalEligibilityMatchesCreated,
-  proposalIsCurrentContent,
   type StageRunInteraction,
   stageProposalDecisionIsCurrent,
 } from "../../src/core/stage-admission";
@@ -113,9 +112,6 @@ export const ProposalReview = ({
   const events = eventsQuery.data ?? [];
   const proposalEvent = events.find((event) => event.id === selection.eventId);
   const proposal = proposalEvent?.event.tag === "ARTIFACT_PROPOSAL_CREATED" ? proposalEvent.event : null;
-  // Only the current content encoding has a primary review projection. A
-  // retained patch-encoded event stays immutable history, not a current draft.
-  const currentContentProposal = proposal !== null && proposalIsCurrentContent(proposal) ? proposal : null;
   const targetQuery = useQuery({
     queryKey: workbenchQueryKeys.proposalTarget(selection.eventId),
     queryFn: () => api.readProposalTarget(selection.eventId),
@@ -139,6 +135,7 @@ export const ProposalReview = ({
     }
   }
   const ownsDecision =
+    proposal?.role !== "R3" &&
     currentRunId !== null &&
     stageProposalDecisionIsCurrent(
       workItem,
@@ -236,8 +233,7 @@ export const ProposalReview = ({
   // against the exact pinned base. No model-authored patch syntax is parsed and
   // no read authority is added; a base that could not be read simply leaves the
   // complete proposed document inspectable without claimed change markers.
-  const baseBytes =
-    currentContentProposal === null ? undefined : currentContentProposal.baseSha256 === null ? null : targetQuery.data;
+  const baseBytes = proposal.baseSha256 === null ? null : targetQuery.data;
   const base = baseBytes === undefined || baseBytes === null ? baseBytes : decodeBase(baseBytes);
 
   const adoptionRequested = proposalDecisionMatchesPhase(currentDecision, selection.eventId, "ADOPTION_IN_PROGRESS");
@@ -292,15 +288,7 @@ export const ProposalReview = ({
                     }
                   />
                 ) : null}
-                {currentContentProposal !== null ? (
-                  <DocumentChangeView content={currentContentProposal.content} base={base} />
-                ) : (
-                  <WorkbenchState
-                    kind="empty"
-                    title="Retained patch proposal"
-                    description="This historical proposal remains immutable evidence; it has no current content projection."
-                  />
-                )}
+                <DocumentChangeView content={proposal.content} base={base} />
               </>
             ),
           },

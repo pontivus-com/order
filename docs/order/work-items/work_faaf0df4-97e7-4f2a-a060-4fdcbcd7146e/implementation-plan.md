@@ -74,7 +74,7 @@ Use only the paths in the task block. For external collaboration the coordinator
 | UI specialist | `ui/src/` | Adapt consumers alongside each contract change, then complete Review in step 4. |
 | Conversion specialist | `scripts/convert-work-items.ts`, `src/installer.ts` | Step 5. Isolate old formats in the tool and check readiness in the installer. |
 
-The coordinator runs authorized checks on the integrated change. The current 41 paths cover production and the converter. Before signing, include separately authorized, editable test paths in both `scope` and `changeSurface` for the steps below. Keep the manifest and protected verification material outside builder writes under GW-DOC-CANONICAL-CONTRACTS §37.7. GW-DOC-AGENT-OPERATING-RULES governs test permission.
+The coordinator runs authorized checks on the integrated change. Keep the manifest and protected verification material outside builder writes under GW-DOC-CANONICAL-CONTRACTS §37.7. GW-DOC-AGENT-OPERATING-RULES governs test permission.
 
 ## Required deletions/replacements
 
@@ -92,8 +92,7 @@ Change the delivery pins, R3 proposal and settlement data, receipt link, existin
 
 ### Before signing
 
-- **Verify existing checkpoint support.** Once authorized, run `WF-J01 source-backed browser journey reaches verified completion` in `tests/workflow-browser-journey.test.ts` on the execution baseline. Confirm the builder requests the signed gate, the coordinator records its result and the same Run and session continue. This capability exists in code. Runtime evidence remains open under GW-DOC-CANONICAL-CONTRACTS §37.6.
-- **Resolve the proposed bindings.** Register one focused offline conversion check in `pontivus-order.toml`. Add its ID to `gateIds` and bind it to CR7 (GW-FR-011-VERSIONED-AUTHORING-SCHEMAS) and CR8 (GW-FR-082-REPOSITORY-AND-DOCUMENT-CONTINUITY). Replace the provisional CR8 recovery and UI targets. Neither exercises conversion. Resolve the final scope and gate inputs against the signing baseline.
+Verify checkpoint support on the signing baseline with `WF-J01 source-backed browser journey reaches verified completion` in `tests/workflow-browser-journey.test.ts`. Confirm the builder requests the signed gate, the coordinator records its result and the same Run and session continue under GW-DOC-CANONICAL-CONTRACTS §37.6. Resolve the final scope and gate inputs against that baseline.
 
 ### Behavioral tests alongside implementation
 
@@ -106,7 +105,7 @@ Seven Readiness checks share `repairFixture` in `tests/stage-readiness-repair.te
 | 3 | `r3-rp-settlement`, `r3-rp-recovery` · `tests/stage-publication-recovery.test.ts` | V4–V5. Apply all four findings across shared and distinct targets. Interrupt between writes, retry repeatedly, verify one receipt, preserve unrelated bytes and refuse foreign edits. |
 | 3 | `r3-rp-review`, `r3-rp-approval` · `tests/workflow-r3-signoff-return.test.ts` | V6. Observe one automatic fresh review without starting it from the test. Preserve chat at zero, require explicit Advance and reject stale sign-off. Verify the downstream package. |
 | 4 | `r3-rp-readiness-ui` · `tests/workflow-r3-repair-review.test.ts` | V1–V2. Render both speakers, drafts, legitimate code and six complete descriptions safely. Exercise **Accept findings** once. |
-| 5 | Offline conversion | V7. Compare identities, history, evidence and decisions before and after conversion. Interrupt, resume and repeat. Remove the converter and prove current operation and refusal of retired input. |
+| 5 | `r3-conversion` · `tests/convert-work-items.test.ts` | V7. Compare identities, history, evidence and decisions before and after conversion. Interrupt, resume and repeat. Remove the converter and prove current operation and refusal of retired input. |
 
 Recheck failures at the affected boundary. Verify the exact integrated candidate under GW-DOC-CANONICAL-CONTRACTS §§13, 37–40. Cite shared evidence once per distinct target.
 
@@ -120,35 +119,63 @@ Recheck failures at the affected boundary. Verify the exact integrated candidate
     "objective": "Deliver CR1–CR8 in one candidate with complete displayed-set acceptance, independent reassessment, Markdown conversation and separate conversion of existing WorkItems.",
     "dependsOn": [],
     "scope": [
-      "scripts/convert-work-items.ts", "src/installer.ts",
+      "scripts/convert-work-items.ts", "src/installer.ts", "src/core/authority-selection.ts",
+      "src/daemon/run-evidence.ts",
+      "tests/lifecycle-completion.test.ts", "tests/lifecycle-transition.test.ts", "tests/r2-p3-structure.test.ts",
+      "tests/stage-account-exclusion.test.ts", "tests/stage-account-switch.test.ts",
+      "tests/stage-command-acceptance.test.ts", "tests/stage-command-decisions.test.ts", "tests/stage-command-governance.test.ts",
+      "tests/stage-command-proposals.test.ts", "tests/stage-command-reconcile.test.ts", "tests/stage-command-recovery-input.test.ts",
+      "tests/stage-command-return.test.ts", "tests/stage-command-save.test.ts", "tests/stage-command-start-input.test.ts",
+      "tests/stage-hold-accept.test.ts", "tests/stage-hold-entry.test.ts", "tests/stage-hold-linked.test.ts", "tests/stage-hold-replacement.test.ts",
+      "tests/stage-provider-cancel.test.ts", "tests/stage-provider-conformance.test.ts", "tests/stage-provider-controls.test.ts",
+      "tests/stage-recovery-capture.test.ts", "tests/stage-recovery-ordering.test.ts", "tests/stage-recovery-races.test.ts",
+      "tests/stage-retained-consent.test.ts", "tests/stage-retained-holds.test.ts", "tests/stage-retained-model.test.ts",
+      "tests/stage-retained-recovery.test.ts", "tests/workflow-requirements-retry.test.ts",
       "src/core/canonical.ts", "src/core/contracts.ts", "src/core/execution.ts",
       "src/core/governance.ts", "src/core/markdown-blocks.ts", "src/core/markdown-proposal.ts",
       "src/core/provider-contract.ts", "src/core/stage-admission.ts", "src/core/work-item-source.ts", "src/core/workflow-observation.ts",
       "src/daemon/approval-authority.ts", "src/daemon/authority.ts", "src/daemon/proposal-publication.ts",
-      "src/daemon/run-control.ts", "src/daemon/run-history.ts", "src/daemon/runtime.ts", "src/daemon/server.ts", "src/daemon/stage.ts",
+      "src/daemon/run-control.ts", "src/daemon/run-history.ts", "src/daemon/runtime.ts", "src/daemon/coordinator.ts", "src/daemon/stage.ts",
       "src/daemon/stage-currentness.ts", "src/daemon/stage-feedback.ts", "src/daemon/stage-prompt.ts",
-      "src/daemon/stage-save.ts", "src/daemon/stage-settlement.ts", "src/daemon/work-item-source.ts",
-      "src/shell/proposal-patch.ts", "src/shell/sqlite.ts", "src/shell/work-item-source.ts",
+      "src/daemon/stage-save.ts", "src/daemon/stage-settlement.ts",
+      "src/shell/proposal-patch.ts", "src/shell/installer-database.ts",
       "ui/src/ActivityWorkspace.tsx", "ui/src/DocumentChangeView.tsx", "ui/src/ReadinessWorkspace.tsx",
       "ui/src/WorkItemWorkspace.tsx", "ui/src/WorkItemContext.tsx", "ui/src/RunEventTimeline.tsx",
       "ui/src/http.ts", "ui/src/primitives/WorkbenchDialogue.tsx", "ui/src/run-event-presentation.ts",
-      "ui/src/styles.css", "ui/src/useWorkItemObservation.ts", "ui/src/workbench-presentation.ts"
+      "ui/src/theme.css", "ui/src/useWorkItemObservation.ts", "ui/src/workbench-presentation.ts",
+      "ui/src/PreSignoffStageWorkspace.tsx", "ui/src/ProposalReview.tsx",
+      "tests/stage-command-input.test.ts", "tests/stage-readiness-repair.test.ts", "tests/stage-publication-recovery.test.ts",
+      "tests/workflow-r3-signoff-return.test.ts", "tests/workflow-r3-repair-review.test.ts", "tests/workflow-browser-journey.test.ts", "tests/convert-work-items.test.ts"
     ],
     "exclusions": [],
     "changeSurface": [
-      "scripts/convert-work-items.ts", "src/installer.ts",
+      "scripts/convert-work-items.ts", "src/installer.ts", "src/core/authority-selection.ts",
+      "src/daemon/run-evidence.ts",
+      "tests/lifecycle-completion.test.ts", "tests/lifecycle-transition.test.ts", "tests/r2-p3-structure.test.ts",
+      "tests/stage-account-exclusion.test.ts", "tests/stage-account-switch.test.ts",
+      "tests/stage-command-acceptance.test.ts", "tests/stage-command-decisions.test.ts", "tests/stage-command-governance.test.ts",
+      "tests/stage-command-proposals.test.ts", "tests/stage-command-reconcile.test.ts", "tests/stage-command-recovery-input.test.ts",
+      "tests/stage-command-return.test.ts", "tests/stage-command-save.test.ts", "tests/stage-command-start-input.test.ts",
+      "tests/stage-hold-accept.test.ts", "tests/stage-hold-entry.test.ts", "tests/stage-hold-linked.test.ts", "tests/stage-hold-replacement.test.ts",
+      "tests/stage-provider-cancel.test.ts", "tests/stage-provider-conformance.test.ts", "tests/stage-provider-controls.test.ts",
+      "tests/stage-recovery-capture.test.ts", "tests/stage-recovery-ordering.test.ts", "tests/stage-recovery-races.test.ts",
+      "tests/stage-retained-consent.test.ts", "tests/stage-retained-holds.test.ts", "tests/stage-retained-model.test.ts",
+      "tests/stage-retained-recovery.test.ts", "tests/workflow-requirements-retry.test.ts",
       "src/core/canonical.ts", "src/core/contracts.ts", "src/core/execution.ts",
       "src/core/governance.ts", "src/core/markdown-blocks.ts", "src/core/markdown-proposal.ts",
       "src/core/provider-contract.ts", "src/core/stage-admission.ts", "src/core/work-item-source.ts", "src/core/workflow-observation.ts",
       "src/daemon/approval-authority.ts", "src/daemon/authority.ts", "src/daemon/proposal-publication.ts",
-      "src/daemon/run-control.ts", "src/daemon/run-history.ts", "src/daemon/runtime.ts", "src/daemon/server.ts", "src/daemon/stage.ts",
+      "src/daemon/run-control.ts", "src/daemon/run-history.ts", "src/daemon/runtime.ts", "src/daemon/coordinator.ts", "src/daemon/stage.ts",
       "src/daemon/stage-currentness.ts", "src/daemon/stage-feedback.ts", "src/daemon/stage-prompt.ts",
-      "src/daemon/stage-save.ts", "src/daemon/stage-settlement.ts", "src/daemon/work-item-source.ts",
-      "src/shell/proposal-patch.ts", "src/shell/sqlite.ts", "src/shell/work-item-source.ts",
+      "src/daemon/stage-save.ts", "src/daemon/stage-settlement.ts",
+      "src/shell/proposal-patch.ts", "src/shell/installer-database.ts",
       "ui/src/ActivityWorkspace.tsx", "ui/src/DocumentChangeView.tsx", "ui/src/ReadinessWorkspace.tsx",
       "ui/src/WorkItemWorkspace.tsx", "ui/src/WorkItemContext.tsx", "ui/src/RunEventTimeline.tsx",
       "ui/src/http.ts", "ui/src/primitives/WorkbenchDialogue.tsx", "ui/src/run-event-presentation.ts",
-      "ui/src/styles.css", "ui/src/useWorkItemObservation.ts", "ui/src/workbench-presentation.ts"
+      "ui/src/theme.css", "ui/src/useWorkItemObservation.ts", "ui/src/workbench-presentation.ts",
+      "ui/src/PreSignoffStageWorkspace.tsx", "ui/src/ProposalReview.tsx",
+      "tests/stage-command-input.test.ts", "tests/stage-readiness-repair.test.ts", "tests/stage-publication-recovery.test.ts",
+      "tests/workflow-r3-signoff-return.test.ts", "tests/workflow-r3-repair-review.test.ts", "tests/workflow-browser-journey.test.ts", "tests/convert-work-items.test.ts"
     ],
     "acceptanceRefs": [
       "GW-FR-068-LIVE-SAFE-MARKDOWN-PREVIEW", "GW-FR-221-READINESS-REVIEW-HIERARCHY",
@@ -156,7 +183,7 @@ Recheck failures at the affected boundary. Verify the exact integrated candidate
       "GW-FR-001-GOVERNED-LIFECYCLE", "GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW",
       "GW-FR-011-VERSIONED-AUTHORING-SCHEMAS", "GW-FR-082-REPOSITORY-AND-DOCUMENT-CONTINUITY"
     ],
-    "gateIds": ["dependency-lock","typecheck","build","r3-rp-input","r3-rp-proposal","r3-rp-consent","r3-rp-settlement","r3-rp-recovery","r3-rp-review","r3-rp-approval","r3-rp-readiness-ui"],
+    "gateIds": ["dependency-lock","typecheck","build","r3-rp-input","r3-rp-proposal","r3-rp-consent","r3-rp-settlement","r3-rp-recovery","r3-rp-review","r3-rp-approval","r3-rp-readiness-ui","r3-conversion"],
     "operationIds": [],
     "criterionProofs": [
       {"acceptanceRef":"GW-FR-068-LIVE-SAFE-MARKDOWN-PREVIEW","targets":[{"kind":"GATE","id":"r3-rp-readiness-ui"}]},
@@ -165,8 +192,8 @@ Recheck failures at the affected boundary. Verify the exact integrated candidate
       {"acceptanceRef":"GW-FR-207-PROPOSAL-AUTHORITY-BOUNDARY","targets":[{"kind":"GATE","id":"r3-rp-consent"},{"kind":"GATE","id":"r3-rp-settlement"},{"kind":"GATE","id":"r3-rp-recovery"}]},
       {"acceptanceRef":"GW-FR-001-GOVERNED-LIFECYCLE","targets":[{"kind":"GATE","id":"r3-rp-review"},{"kind":"GATE","id":"r3-rp-approval"}]},
       {"acceptanceRef":"GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW","targets":[{"kind":"GATE","id":"r3-rp-proposal"},{"kind":"GATE","id":"r3-rp-review"}]},
-      {"acceptanceRef":"GW-FR-011-VERSIONED-AUTHORING-SCHEMAS","targets":[{"kind":"GATE","id":"typecheck"},{"kind":"GATE","id":"r3-rp-proposal"}]},
-      {"acceptanceRef":"GW-FR-082-REPOSITORY-AND-DOCUMENT-CONTINUITY","targets":[{"kind":"GATE","id":"r3-rp-recovery"},{"kind":"GATE","id":"r3-rp-readiness-ui"}]}
+      {"acceptanceRef":"GW-FR-011-VERSIONED-AUTHORING-SCHEMAS","targets":[{"kind":"GATE","id":"typecheck"},{"kind":"GATE","id":"r3-rp-proposal"},{"kind":"GATE","id":"r3-conversion"}]},
+      {"acceptanceRef":"GW-FR-082-REPOSITORY-AND-DOCUMENT-CONTINUITY","targets":[{"kind":"GATE","id":"r3-conversion"}]}
     ],
     "authorityRefs": [
       "GW-DOC-SYSTEMS-GOVERNANCE-PYRAMID-V1","GW-DOC-MINIMUM-CHANGE","GW-DOC-AGENT-OPERATING-RULES",

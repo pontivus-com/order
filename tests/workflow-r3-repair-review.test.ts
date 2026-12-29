@@ -4,37 +4,10 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Run } from "../src/core/contracts.ts";
 import { commitDocumentation, getDocumentationGitStatus, pauseCoordinatorScheduler, recoverInterruptedRuns } from "../src/daemon/coordinator.ts";
-import { startStageRun, submitRunInput, submitStageDecision } from "../src/daemon/stage.ts";
+import { submitStageDecision } from "../src/daemon/stage.ts";
 import { loadApprovalsForWorkItem, loadRunEvents, loadWorkItemDecisions } from "../src/shell/sqlite.ts";
 import { reachReadiness, repairFixture } from "./stage-readiness-repair.test.ts";
 import { fixture, journeyReply } from "./workflow-browser-journey.test.ts";
-
-type Fixture = Awaited<ReturnType<typeof repairFixture>>;
-
-const discuss = async (f: Fixture) => {
-  const { page, replies, events } = f, review = page.getByTestId("review-workspace");
-  const request = review.getByRole("button", { name: "Request correction proposal" });
-  replies.override = () => [{ tag: "HUMAN_INPUT_REQUESTED", category: "INFORMATION", question: "Which wording?" }];
-  const send = page.getByRole("button", { name: "Send", exact: true }), answer = page.getByPlaceholder("Answer and continue");
-  await submitRunInput(f.runtime,f.run.id,"Please correct the plan",null); await f.runtime.stageTurnTasks.get(f.run.id);
-  await page.goto(f.origin+"/?workItem="+f.item.id,{waitUntil:"domcontentloaded"});
-  await answer.waitFor({state:"visible"}); await visible(request).toHaveCount(0);
-  expect(events().find(e => e.event.tag === "HUMAN_INPUT_RECEIVED")?.event).toMatchObject({requestEventId:null});
-  delete replies.override;
-  await answer.fill("The last paragraph"); await send.click(); await visible(request).toBeEnabled();
-  await visible(review.getByTestId("review-verdict")).toContainText("Finding requires review");
-  await visible(review).toContainText(/Finding F-1[\s\S]*Current package documents[\s\S]*Readiness attempts/);
-  expect(events().some(e => e.event.tag === "ARTIFACT_PROPOSAL_CREATED")).toBe(false);
-  await request.click(); await review.getByText("Exact repair proposal", {exact:true}).waitFor({state:"visible"});
-  expect(events().findLast(e => e.event.tag === "HUMAN_INPUT_RECEIVED")?.event).toMatchObject({requestEventId:f.finding.id});
-  const path = join(f.item.repositoryRoot,f.target.repositoryPath), drift = f.original+"\nLocal edit\n", before = events();
-  const proposal = before.find(e=>e.event.tag==="ARTIFACT_PROPOSAL_CREATED")!;
-  writeFileSync(path,drift); await page.reload({waitUntil:"domcontentloaded"}); await review.getByRole("textbox",{name:"Justification"}).fill("Fix wording");
-  await visible(review.getByRole("button",{name:"Accept",exact:true})).toBeDisabled();
-  await review.getByRole("button",{name:"Reject",exact:true}).click(); await visible(request).toBeDisabled();
-  expect(events().slice(before.length).map(e=>e.event)).toMatchObject([{tag:"ARTIFACT_PROPOSAL_DISPOSITIONED",disposition:"REJECTED",proposalEventId:proposal.id}]);
-  expect(readFileSync(path,"utf8")).toBe(drift); writeFileSync(path,f.original); await page.reload({waitUntil:"domcontentloaded"}); await request.click();
-};
 
 export const pendingApproval = async (ready?:{f:Awaited<ReturnType<typeof fixture>>,run:Run}) => {
   const f=ready?.f??await fixture(), {runtime,item}=f, db=runtime.database;
@@ -50,30 +23,29 @@ export const pendingApproval = async (ready?:{f:Awaited<ReturnType<typeof fixtur
 };
 
 test("R3-RP-READINESS-UI", async () => {
-  const f = await repairFixture(), { page, item, runtime, events } = f; await discuss(f);
-  const rationale = "  Correct the scope\n  Keep these spaces.  ";
-  await page.getByRole("textbox", {name:"Justification"}).fill(rationale);
-  const before = events(), turns = f.prompts.length, posts: Request[] = [], proposal = before.findLast(e => e.event.tag === "ARTIFACT_PROPOSAL_CREATED")!;
-  page.on("request", req => { if (req.method() === "POST") posts.push(req); });
-  await page.getByRole("button", {name:"Accept", exact:true}).click();
-  await visible(page.getByTestId("review-verdict")).toContainText("Correction applied");
-  const repairs = posts.filter(req => req.url().endsWith(`/api/work-items/${item.id}/readiness-repair`));
-  expect(repairs).toHaveLength(1); expect(posts.filter(req => req.url().endsWith("/input"))).toEqual([]);
-  expect(repairs[0]!.postDataJSON()).toMatchObject({proposalEventId:proposal.id, justification:rationale});
-  const added = events().slice(before.length);
-  expect(added.map(e => e.event.tag)).toEqual(["HUMAN_INPUT_RECEIVED", "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED", "ARTIFACT_PROPOSAL_DISPOSITIONED", "CONFORMANCE_PASSED"]);
-  expect(added[0]?.event).toMatchObject({requestEventId:proposal.id, text:rationale});
-  expect(added[1]?.event).toMatchObject({proposalEventId:proposal.id, stageDecisionEventId:null});
-  const receipts = loadWorkItemDecisions(runtime.database,item.id).filter(d=>d.event.tag==="READINESS_REPAIR_RECORDED");
-  expect(receipts).toHaveLength(1); expect(f.prompts).toHaveLength(turns);
-  expect(receipts[0]!.event).toMatchObject({proposalEventId:proposal.id, consentEventId:added[0]!.id, justification:rationale});
-  const message = { tag: "AGENT_MESSAGE_FINAL", text: "Conflicting messages", evidence: [] };
-  f.replies.override = () => [message, message]; await page.goto("about:blank");
-  const run = await startStageRun(runtime,item.id,{mode:"INTERACTIVE",expectedTerminalRunId:f.run.id});
-  await runtime.stageTurnTasks.get(run.id); await page.goto(f.origin+"/?workItem="+item.id,{waitUntil:"domcontentloaded"}); const review = page.getByTestId("review-workspace");
-  await visible(review.getByTestId("review-verdict")).toContainText("Review failed"); await visible(review).toContainText("MULTIPLE_AGENT_MESSAGES");
-  await visible(page.getByRole("button", {name:"Retry Readiness review"})).toBeEnabled();
-}, 30_000);
+  const f=await repairFixture(6), {page,item,runtime,events}=f;
+  await page.goto(f.origin+"/?workItem="+item.id);
+  const findings=page.getByTestId("readiness-findings"), accept=page.getByRole("button",{name:"Accept findings",exact:true});
+  await visible(findings.getByRole("heading")).toHaveCount(6);
+  for(let i=1;i<=6;i++) await visible(findings.getByText("Description "+i+".",{exact:true})).toHaveCount(1);
+  await visible(accept).toBeEnabled(); await visible(page.getByRole("textbox",{name:"Justification"})).toHaveCount(0);
+  const chat=page.getByTestId("workbench-dialogue-transcript"), input=page.getByPlaceholder("Send a message");
+  await visible(chat.locator("strong").filter({hasText:"Review"}).first()).toBeVisible();
+  await visible(chat.locator("code").filter({hasText:"draft"}).first()).toBeVisible();
+  f.replies.explain=true; await input.fill("**Explain** this `scope`"); await visible(accept).toBeDisabled();
+  await page.getByRole("button",{name:"Send",exact:true}).click();
+  await visible(chat.locator("strong").filter({hasText:"Explain"})).toBeVisible();
+  await visible(chat.locator("code").filter({hasText:"scope"})).toBeVisible();
+  await visible(accept).toBeEnabled(); const command=f.commandFor(), posts:Request[]=[];
+  page.on("request",req=>{if(req.method()==="POST") posts.push(req)});
+  f.replies.explain=false; f.replies.count=0; await accept.click();
+  await visible(findings).toContainText("No current findings. You can continue the conversation.",{timeout:10_000});
+  expect(posts.filter(r=>r.url().endsWith("/readiness-repair")).map(r=>r.postDataJSON())).toEqual([command]);
+  expect(posts.filter(r=>r.url().endsWith("/input"))).toHaveLength(0);
+  expect(events().filter(e=>e.event.tag==="READINESS_FINDINGS_ACCEPTED")).toHaveLength(1);
+  expect(loadWorkItemDecisions(runtime.database,item.id).filter(d=>d.event.tag==="READINESS_REPAIR_RECORDED")).toHaveLength(1);
+  await visible(accept).toHaveCount(0); await visible(input).toBeEnabled();
+}, 45_000);
 
 test("R3-RP-APPROVAL-UI", async () => {
   const f = await pendingApproval(), {page, runtime, item} = f; await page.reload();

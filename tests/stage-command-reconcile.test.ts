@@ -24,15 +24,15 @@ const fixture = async (missing = true, stage: "R1" | "R2" = "R1", restored = fal
   const baselineCommit = Bun.spawnSync(["git", "-C", repositoryRoot, "rev-parse", "HEAD"]).stdout.toString().trim();
   writeFileSync(join(repositoryRoot, "pontivus-order.toml"), 'version = 1\nprojectId = "fixture"\n[authority]\np1 = []\np2 = []\np3 = []\np4 = []\np5 = []\np6 = []\n');
   const sourcePath = `docs/order/work-items/${workId}/work-request.md`, source = join(repositoryRoot, sourcePath);
-  const markdown = renderWorkItemSourceMarkdown({ formatVersion: 1, id: workId, projectId: "fixture", concernIds: [], schemaId: "change-v2" }, "Isolated request");
+  const markdown = renderWorkItemSourceMarkdown({ formatVersion: 1, id: workId, projectId: "fixture", concernIds: [], schemaId: "change-v3" }, "Isolated request");
   mkdirSync(dirname(source), { recursive: true }); writeFileSync(source, markdown);
-  const item = WorkItemSchema.parse({ id: workId, projectId: "fixture", repositoryRoot, title: "Isolated request", origin: "CREATED", schemaId: "change-v2", sourcePath, sourceSha256: sha256Text(markdown), derivedFromWorkItemId: null, stage, status: "ACTIVE", outcome: null, concernIds: [], archived: false, createdAt: "2026-12-16T00:00:00.000Z" });
+  const item = WorkItemSchema.parse({ id: workId, projectId: "fixture", repositoryRoot, title: "Isolated request", origin: "CREATED", schemaId: "change-v3", sourcePath, sourceSha256: sha256Text(markdown), derivedFromWorkItemId: null, stage, status: "ACTIVE", outcome: null, concernIds: [], archived: false, createdAt: "2026-12-16T00:00:00.000Z" });
   storeWorkItem(database, item);
   const runtime = createCoordinatorRuntime(database, join(root, "state"), { PATH: process.env.PATH }, { version: 5, repositoryRoots: [repositoryRoot], projectReferences: [] });
   let run = RunSchema.parse({ id: "run_00000000-0000-4000-8000-000000000001", workItemId: workId, executionTaskId: null, stage, mode: "INTERACTIVE", role: "STAGE", triggerEventId: null,
     status: stage === "R2" ? "RUNNING" : "CANCELLED", attempt: 1, baselineCommit, contextHash: sha256Text("Fixture context"), providerSessionId: null, terminalClassification: null, startedAt: item.createdAt, endedAt: stage === "R2" ? null : item.createdAt });
   if (restored) {
-    const path = `docs/order/work-items/${workId}/research.md`; writeFileSync(join(repositoryRoot, path), stageTemplateForSchema("change-v2", "R1")!);
+    const path = `docs/order/work-items/${workId}/research.md`; writeFileSync(join(repositoryRoot, path), stageTemplateForSchema("change-v3", "R1")!);
     const output = await currentFileArtifact(runtime, item, path, "R1", null), context = (await resolveStageContextState(runtime, item, "R1", true, output)).context;
     const research = RunSchema.parse({ ...run, id: "run_00000000-0000-4000-8000-000000000002", stage: "R1", status: "COMPLETED", endedAt: run.startedAt, contextHash: context.contextHash }); storeRun(database, research);
     const payloads: readonly RunEventPayload[] = [
@@ -72,7 +72,7 @@ test("LC-W05 missing source is diagnostic and cannot start a replacement", async
 test("LC-W04 Save recovery settles exact base or postimage once", async () => {
   for (const variant of ["base", "postimage", "conflict", "wrong-request", "wrong-owner", "wrong-sequence", "unsafe"] as const) {
     const f = await fixture(false, variant === "wrong-sequence" ? "R2" : "R1"), database = f.runtime.database;
-    const postimage = renderWorkItemSourceMarkdown({ formatVersion: 1, id: workId, projectId: "fixture", concernIds: [], schemaId: "change-v2" }, "Recovered request");
+    const postimage = renderWorkItemSourceMarkdown({ formatVersion: 1, id: workId, projectId: "fixture", concernIds: [], schemaId: "change-v3" }, "Recovered request");
     const request = record(database, f.run, { tag: "STAGE_SAVE_REQUESTED", entryEventId: null, owningStage: variant === "wrong-owner" ? "R2" : f.item.stage as "R1" | "R2", target: { tag: "SOURCE" },
       baseSha256: f.item.sourceSha256, postimageSha256: sha256Text(postimage), expectedRunId: variant === "wrong-sequence" ? f.run.id : null, expectedRunEventSequence: variant === "wrong-sequence" ? 1 : 0, discardProposalEventId: null });
     if (variant === "postimage") writeFileSync(f.source, postimage);
@@ -99,7 +99,7 @@ test("LC-W06 authority reconciliation proves its current earlier owner", async (
   for (const variant of ["stale", "restored", "wrong-owner", "accepted", "save"] as const) {
     const f = await fixture(false, "R2", variant === "restored"), database = f.runtime.database;
     const proposal = record(database, f.run, { tag: "ARTIFACT_PROPOSAL_CREATED", targetPath: `docs/order/work-items/${workId}/requirements.md`, baseSha256: null, role: "R2", authorityLayer: null,
-      unifiedDiff: `--- /dev/null\n+++ b/docs/order/work-items/${workId}/requirements.md\n@@ -0,0 +1 @@\n+Requirements\n`, rationale: "Review requirements", supersedesProposalEventId: null });
+      content: "Requirements\n", rationale: "Review requirements", supersedesProposalEventId: null });
     if (variant === "accepted") {
       const outcome = record(database, f.run, { tag: "STAGE_OUTCOME_PROPOSED", completion: { stage: "R2", outcome: "ACCEPTED" } });
       record(database, f.run, { tag: "STAGE_DECISION_RECORDED", owningStage: "R2", decision: { tag: "ACCEPT", outcomeEventId: outcome.id, target: { tag: "PROPOSAL", proposalEventId: proposal.id } } });

@@ -17,23 +17,23 @@ const project = async () => {
   const manifest = await loadValidatedProjectManifest(root);
   return resolveProjectAuthority(manifest, await resolveAuthoritySources(root, manifest));
 };
-const r2 = (owner: string, schema: "change-v2" | "defect-v2" = "change-v2") =>
+const r2 = (owner: string, schema: "change-v3" | "defect-v3" = "change-v3") =>
   stageTemplateForSchema(schema, "R2")!.replace("|  |  |  |", `| Reviewed outcome | REFERENCE | ${owner} |`);
 
-test("R2-P3-STRUCTURE accepts only selected P3 refs without repinning historical v2", async () => {
+test("R2-P3-STRUCTURE accepts selected P3 refs in current delivery schemas", async () => {
   const authority = await project();
-  for (const schema of ["change-v2", "defect-v2"] as const) {
+  for (const schema of ["change-v3", "defect-v3"] as const) {
     const material = r2("FR-01", schema);
     expect(requireCurrentR2Material(schema, material, authority)).toEqual(["FR-01"]);
-    expect(() => validateStageDocumentStructure(schema, "R2", material)).toThrow(/GW-\*/);
+    expect(() => validateStageDocumentStructure(schema, "R2", material)).not.toThrow();
   }
-  expect(requireCurrentR2Material("change-v2", r2("GW-FR-01"), authority)).toEqual(["GW-FR-01"]);
+  expect(requireCurrentR2Material("change-v3", r2("GW-FR-01"), authority)).toEqual(["GW-FR-01"]);
 });
 
 test("R2-P3-STRUCTURE refuses malformed tables and non-P3 owners", async () => {
   const authority = await project(), valid = r2("FR-01"), row = "| Reviewed outcome | REFERENCE | FR-01 |";
   const bad = [
-    stageTemplateForSchema("change-v2", "R2")!,
+    stageTemplateForSchema("change-v3", "R2")!,
     valid.replace("| Requirement | Disposition | Canonical owner |", "| Other | Disposition | Canonical owner |"),
     valid.replace("|---|---|---|", "|--|--|--|"),
     valid.replace(row, "Reviewed outcome | REFERENCE | FR-01 |"),
@@ -46,7 +46,7 @@ test("R2-P3-STRUCTURE refuses malformed tables and non-P3 owners", async () => {
   ];
   for (const material of bad) {
     let failure: unknown = null;
-    try { requireCurrentR2Material("change-v2", material, authority); } catch (error) { failure = error; }
+    try { requireCurrentR2Material("change-v3", material, authority); } catch (error) { failure = error; }
     expect(failure).toMatchObject({ orderCode: "STAGE_AUTHORITY_PRECONDITION" });
   }
 });

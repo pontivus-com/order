@@ -30,11 +30,11 @@ const fixture = (historical = false, mode: "SIGNOFF" | "OPEN" | "QUESTION" | "HE
   const baselineCommit = Bun.spawnSync(["git", "-C", repositoryRoot, "rev-parse", "HEAD"]).stdout.toString().trim();
   writeFileSync(join(repositoryRoot, "pontivus-order.toml"), 'version = 1\nprojectId = "fixture"\n[authority]\np1 = []\np2 = []\np3 = []\np4 = []\np5 = []\np6 = []\n');
   const workItemId = `work_${randomUUID()}`;
-  const source = renderWorkItemSourceMarkdown({ formatVersion: 1, id: workItemId, projectId: "fixture", concernIds: [], schemaId: "change-v2" }, "Signoff Return");
+  const source = renderWorkItemSourceMarkdown({ formatVersion: 1, id: workItemId, projectId: "fixture", concernIds: [], schemaId: "change-v3" }, "Signoff Return");
   mkdirSync(join(repositoryRoot, "docs/order/work-items", workItemId), { recursive: true });
   writeFileSync(join(repositoryRoot, `docs/order/work-items/${workItemId}/work-request.md`), source);
   const item = WorkItemSchema.parse({ id: workItemId, projectId: "fixture", repositoryRoot, title: "Signoff Return", origin: "CREATED",
-    schemaId: "change-v2", sourcePath: `docs/order/work-items/${workItemId}/work-request.md`, sourceSha256: sha256Text(source), derivedFromWorkItemId: null,
+    schemaId: "change-v3", sourcePath: `docs/order/work-items/${workItemId}/work-request.md`, sourceSha256: sha256Text(source), derivedFromWorkItemId: null,
     stage: mode === "SIGNOFF" ? "AWAITING_SIGNOFF" : "R2", status: mode === "HELD" ? "BLOCKED" : "ACTIVE", outcome: null, concernIds: [], archived: false, createdAt: time });
   const run = RunSchema.parse({ id: `run_${randomUUID()}`, workItemId, executionTaskId: null, stage: mode === "SIGNOFF" ? "R3" : "R2", mode: "INTERACTIVE", role: "STAGE",
     triggerEventId: null, status: mode === "SIGNOFF" ? "COMPLETED" : mode === "QUESTION" ? "WAITING_FOR_INPUT" : "RUNNING", attempt: 1, baselineCommit, contextHash: hash, providerSessionId: null,
@@ -49,7 +49,7 @@ const fixture = (historical = false, mode: "SIGNOFF" | "OPEN" | "QUESTION" | "HE
     event(database, run, { tag: "STAGE_COMPLETED", completion: { stage: "R3", outcome: "READY_FOR_SIGNOFF" }, artifactRefIds: [artifact.id] });
     event(database, run, { tag: "CONFORMANCE_PASSED", stage: "R3", contextHash: hash, outputArtifactRefIds: [artifact.id], evidence: [] });
   } else {
-    const proposal = event(database, run, { tag: "ARTIFACT_PROPOSAL_CREATED", targetPath: `docs/order/work-items/${workItemId}/requirements.md`, role: "R2", authorityLayer: null, baseSha256: null, unifiedDiff: `--- /dev/null\n+++ b/docs/order/work-items/${workItemId}/requirements.md\n@@ -0,0 +1 @@\n+Requirements\n`, rationale: "Review requirements", supersedesProposalEventId: null });
+    const proposal = event(database, run, { tag: "ARTIFACT_PROPOSAL_CREATED", targetPath: `docs/order/work-items/${workItemId}/requirements.md`, role: "R2", authorityLayer: null, baseSha256: null, content: "Requirements\n", rationale: "Review requirements", supersedesProposalEventId: null });
     if (mode !== "PROCESSING") {
       const settled = event(database, run, mode === "QUESTION" ? { tag: "HUMAN_INPUT_REQUESTED", category: "INFORMATION", question: "Which requirement?" } : { tag: "AGENT_MESSAGE_FINAL", text: "Review requirements", evidence: [] });
       if (mode === "HELD") event(database, run, { tag: "STAGE_CONTINUATION_HELD", operation: { tag: "LINKED", predecessorRunId: run.id, predecessorEventId: settled.id }, classification: "PRECONDITION_FAILED", detail: "Retained continuation prerequisite", evidence: [] });

@@ -12,7 +12,7 @@ import { initializeSchema, loadArtifactsForWorkItem, loadRunEvents, loadWorkItem
 
 const workId = "work_00000000-0000-4000-8000-000000000001", runId = "run_00000000-0000-4000-8000-000000000001";
 const artifactId = "artifact_00000000-0000-4000-8000-000000000001", time = "2026-12-16T00:00:00.000Z";
-const oldHash = `sha256:${"0".repeat(64)}`, metadata = { formatVersion: 1, id: workId, projectId: "fixture", concernIds: [], schemaId: "change-v2" } as const;
+const oldHash = `sha256:${"0".repeat(64)}`, metadata = { formatVersion: 1, id: workId, projectId: "fixture", concernIds: [], schemaId: "change-v3" } as const;
 const fixtures: { root: string; database: Database }[] = [];
 afterEach(() => { for (const { root, database } of fixtures.splice(0)) { database.close(); rmSync(root, { recursive: true, force: true }); } });
 const fixture = (stage: WorkStage, role: ArtifactRole = "R1", active = false, extra: readonly RunEventPayload[] = [], waiting = false, held = false, noRun = false) => {
@@ -25,7 +25,7 @@ const fixture = (stage: WorkStage, role: ArtifactRole = "R1", active = false, ex
   const sourcePath = `docs/order/work-items/${workId}/work-request.md`, source = join(repositoryRoot, sourcePath);
   const markdown = renderWorkItemSourceMarkdown(metadata, "Isolated request");
   mkdirSync(dirname(source), { recursive: true }); writeFileSync(source, markdown);
-  const item = WorkItemSchema.parse({ id: workId, projectId: "fixture", repositoryRoot, title: "Isolated request", origin: "CREATED", schemaId: "change-v2", sourcePath,
+  const item = WorkItemSchema.parse({ id: workId, projectId: "fixture", repositoryRoot, title: "Isolated request", origin: "CREATED", schemaId: "change-v3", sourcePath,
     sourceSha256: sha256Text(markdown), derivedFromWorkItemId: null, stage, status: stage === "COMPLETE" ? "COMPLETE" : held ? "BLOCKED" : "ACTIVE", outcome: stage === "COMPLETE" ? "CANDIDATE_DONE" : null, concernIds: [], archived: false, createdAt: time });
   storeWorkItem(database, item);
   const run = RunSchema.parse({ id: runId, workItemId: workId, executionTaskId: null, stage: ["R1", "R2", "DESIGN", "PLAN", "R3"].includes(stage) ? stage : "R1",

@@ -19,7 +19,7 @@ const hash = `sha256:${"a".repeat(64)}`, otherHash = `sha256:${"b".repeat(64)}`;
 type History = readonly (readonly RunEventPayload[])[];
 const a: readonly RunEventPayload[] = [
   { tag: "STAGE_STARTED", stage: "R1", mode: "INTERACTIVE", contextHash: hash, entryEventId: entry, initialEntry: true },
-  { tag: "ARTIFACT_PROPOSAL_CREATED", targetPath: `docs/order/work-items/${workId}/research.md`, baseSha256: null, role: "R1", authorityLayer: null, unifiedDiff: `--- /dev/null\n+++ b/docs/order/work-items/${workId}/research.md\n@@ -0,0 +1 @@\n+Research\n`, rationale: "Research outcome", supersedesProposalEventId: null },
+  { tag: "ARTIFACT_PROPOSAL_CREATED", targetPath: `docs/order/work-items/${workId}/research.md`, baseSha256: null, role: "R1", authorityLayer: null, content: "Research\n", rationale: "Research outcome", supersedesProposalEventId: null },
   { tag: "STAGE_OUTCOME_PROPOSED", completion: { stage: "R1", outcome: "CONFIRMED" } },
   { tag: "STAGE_DECISION_RECORDED", owningStage: "R1", decision: { tag: "ACCEPT", outcomeEventId: outcome, target: { tag: "PROPOSAL", proposalEventId: proposal } } },
   { tag: "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED", proposalEventId: proposal, baseGitMode: null, postimageSha256: hash, stageDecisionEventId: decision },
@@ -40,7 +40,7 @@ const secondRoot: readonly RunEventPayload[] = [c[0]!, a[1]!, c[1]!,
   { tag: "ARTIFACT_PROPOSAL_DISPOSITIONED", proposalEventId: secondProposal, disposition: "ADOPTED", adoptedArtifactRefId: otherArtifact },
 ];
 const variants: readonly [string, History][] = [
-  ["missing-intent-decision", [[...a.slice(0, 4), { tag: "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED", proposalEventId: proposal, baseGitMode: null, postimageSha256: hash }, a[5]!], b, c, d]],
+  ["missing-intent-decision", [[...a.slice(0, 4), { tag: "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED", proposalEventId: proposal, baseGitMode: null, postimageSha256: hash, stageDecisionEventId: null }, a[5]!], b, c, d]],
   ["second-publication-root", [a, b, secondRoot, [{ ...d[0]!, acceptedDecisionEventId: secondDecision } as RunEventPayload]]],
   ["different-artifact", [a, b, [c[0]!, c[1]!, { tag: "STAGE_DECISION_RECORDED", owningStage: "R1", decision: { tag: "ACCEPT", outcomeEventId: aliasOutcome, target: { tag: "ARTIFACT", artifactRefId: otherArtifact } } }], d]],
   ["different-outcome", [a, b, [c[0]!, { tag: "STAGE_OUTCOME_PROPOSED", completion: { stage: "R1", outcome: "DISPROVEN" } }, c[2]!], d]],
@@ -60,7 +60,7 @@ afterEach(() => { for (const { root, database } of fixtures.splice(0)) { databas
 const fixture = (histories: History) => {
   const root = mkdtempSync(join(tmpdir(), "order-retained-consent-")), database = new Database(":memory:");
   initializeSchema(database); fixtures.push({ root, database });
-  const item = WorkItemSchema.parse({ id: workId, projectId: "fixture", repositoryRoot: root, title: "Retained consent", origin: "CREATED", schemaId: "change-v2",
+  const item = WorkItemSchema.parse({ id: workId, projectId: "fixture", repositoryRoot: root, title: "Retained consent", origin: "CREATED", schemaId: "change-v3",
     sourcePath: `docs/order/work-items/${workId}/work-request.md`, sourceSha256: hash, derivedFromWorkItemId: null, stage: "R1", status: "ACTIVE", outcome: null, concernIds: [], archived: false, createdAt: time });
   storeWorkItem(database, item);
   storeArtifact(database, ArtifactRefSchema.parse({ id: artifact, workItemId: workId, repositoryPath: `docs/order/work-items/${workId}/research.md`, role: "R1", authorityLayer: null, sha256: hash, gitCommit: null }));

@@ -1342,6 +1342,11 @@ export const runInstaller = async (
   if (predecessor && currentOrderFootprintExists(locations)) {
     predecessorConflict(locations, legacy);
   }
+  const conversionRoot = predecessor ? legacy.stateRoot : locations.stateRoot;
+  if (footprintEntryExists(join(conversionRoot, "work-item-conversion.pending")))
+    fail(
+      `Finish the offline WorkItem conversion with scripts/convert-work-items.ts --state-root ${conversionRoot} --apply before installation`,
+    );
   const historyRoot = predecessor ? legacy.installRoot : locations.installRoot;
   const established =
     completeDeploymentFootprint(
@@ -1706,6 +1711,29 @@ export const runInstaller = async (
       );
       sqliteUpgradeModule.requireInstallerDatabaseCandidates(databaseCustody, databaseCandidates, false);
       process.stdout.write("Order installer — verified additive SQLite v7 human-decision migration\n");
+    }
+    // Use the installed current readers after any layout relocation, before startup.
+    const installedShell = join(locations.installRoot, "app", "src", "shell");
+    const projects = (await import(
+      pathToFileURL(join(installedShell, "project.ts")).href
+    )) as typeof import("./shell/project.ts");
+    const documents = (await import(
+      pathToFileURL(join(installedShell, "work-item-source.ts")).href
+    )) as typeof import("./shell/work-item-source.ts");
+    const seen = new Set<string>();
+    for (const root of configuredSetup.currentConfig.repositoryRoots) {
+      if (!footprintEntryExists(join(root, "pontivus-order.toml"))) continue;
+      const { projectId, workItems } = projects.readProjectManifest(root);
+      const result = documents.scanWorkItemSources(root, projectId, workItems.root);
+      const failure = result.diagnostics[0];
+      if (failure)
+        fail(
+          `${root}/${failure.path}: ${failure.detail}. Check standalone scripts/convert-work-items.ts before installation.`,
+        );
+      for (const { metadata, path } of result.sources) {
+        if (metadata.projectId !== projectId || seen.has(metadata.id)) fail(`Ambiguous WorkItem: ${root}/${path}`);
+        seen.add(metadata.id);
+      }
     }
     step("installing and starting user service");
     activateService(

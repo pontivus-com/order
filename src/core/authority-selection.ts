@@ -145,13 +145,19 @@ const lifecycleV5 = definition(`${lifecycle}-V5`, "P3", [
 ]);
 const technicalV1 = definition(`${technical}-V1`, "P4", sections(9, 10, 11));
 const technicalV2 = definition(`${technical}-V2`, "P4", [...sections(9, 10, 11), sub("35.2"), sub("35.3")]);
-const technicalV3 = definition(`${technical}-V3`, "P4", [
+const technicalSelections = [
   ...sections(12),
   p("Authority-array order and filesystem order"),
   p("The selected \x60authority.p1\x60–\x60authority.p6\x60 sources"),
+];
+const technicalV3 = definition(`${technical}-V3`, "P4", [
+  ...technicalSelections,
   p("The pure resolved projection must preserve enough ref/source identity"),
 ]);
-const technicalV4 = definition(`${technical}-V4`, "P4", technicalV3.include);
+const technicalV4 = definition(`${technical}-V4`, "P4", [
+  ...technicalSelections,
+  p("The pure resolved projection preserves ref and source identity"),
+]);
 const contractsV1 = definition(`${contracts}-V1`, "P6", sections(7, 13, 14), [
   oldTaskLookup,
   oldRefLookup,
@@ -178,6 +184,7 @@ const signedExecutionRef = "GW-SPEC-ORDER-SIGNED-EXECUTION";
 const candidateAcceptanceRef = "GW-SPEC-ORDER-CANDIDATE-ACCEPTANCE";
 const currentContracts = (include: readonly Selector[], exclude: readonly Selector[] = []) =>
   definition(`${contracts}-V4`, "P6", include, exclude);
+const lifecycleHeader = p("- For each current lifecycle template use");
 const sourceBinding = currentContracts([
   p("Absence of \x60orderSource\x60 preserves"),
   p("- optional \x60refs\x60:"),
@@ -187,7 +194,7 @@ const sourceBinding = currentContracts([
   oldDependencies,
   p("- canonical documentation concern references"),
   p("- explicit stage/task refs resolve"),
-  p("- current-v2 lifecycle Markdown uses"),
+  lifecycleHeader,
   p("- a referenced source becomes material"),
 ]);
 const authorityDecisions = currentContracts([sub("37.1"), sub("37.2")], [p("The projection is a functional result")]);
@@ -219,10 +226,17 @@ const currentConcerns = [sourceBinding, authorityDecisions, productiveAdmission,
 const contractsV3 = definition(
   `${contracts}-V3`,
   "P6",
-  currentConcerns.flatMap((value) => value.include),
+  currentConcerns
+    .flatMap((value) => value.include)
+    .map((s) => (s === lifecycleHeader ? p("- current-v2 lifecycle Markdown uses") : s)),
   currentConcerns.flatMap((value) => value.exclude),
 );
-const contractsV4 = definition(`${contracts}-V4`, "P6", [...contractsV3.include, sub("11.1")], contractsV3.exclude);
+const contractsV4 = definition(
+  `${contracts}-V4`,
+  "P6",
+  [...currentConcerns.flatMap((value) => value.include), sub("11.1"), sub("11.2")],
+  contractsV3.exclude,
+);
 
 const documentsV1 = definition(`${documents}-V1`, "P3", sections(3, 4, 5, 6, 7, 9));
 const disposition = h("### GW-FR-096-LIFECYCLE-AUTHORITY-DISPOSITION");

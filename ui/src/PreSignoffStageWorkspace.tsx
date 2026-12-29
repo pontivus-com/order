@@ -372,6 +372,7 @@ export const PreSignoffStageWorkspace = ({
               workItemId: workItem.id,
               stage,
               runs,
+              decisions,
               events: [...runEvents].sort(
                 (left, right) => left.sequence - right.sequence || left.id.localeCompare(right.id),
               ),

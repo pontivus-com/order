@@ -1,6 +1,14 @@
 import { keepPreviousData, useQueries, useQuery } from "@tanstack/react-query";
 
-import type { Approval, WorkItem } from "../../src/core/contracts.ts";
+import { canonicalUtf8 } from "../../src/core/canonical.ts";
+import {
+  type Approval,
+  type ArtifactRef,
+  type RunEvent,
+  Sha256Schema,
+  type WorkItem,
+} from "../../src/core/contracts.ts";
+import { currentLifecycleOutput } from "../../src/core/stage-admission.ts";
 import { isPreSignoffStage } from "../../src/core/governance.ts";
 import * as api from "./http.ts";
 import { workbenchQueryKeys } from "./query-keys.ts";
@@ -117,6 +125,62 @@ export const useWorkItemCoreObservation = (workItem: WorkItem, selectedStep: Wor
     diagnosticsQuery,
     signoffPackageQuery,
     packageHash,
+  };
+};
+
+const reviewedDigest = async (bytes: Uint8Array) => {
+  const hash = await crypto.subtle.digest("SHA-256", bytes.slice());
+  return Sha256Schema.parse(
+    `sha256:${[...new Uint8Array(hash)].map((byte) => byte.toString(16).padStart(2, "0")).join("")}`,
+  );
+};
+
+// Scope each read to the immutable proposal. Never substitute the R3 document
+// for a member base, or previous-query data for a replacement assessment.
+export const useReadinessRevision = (
+  workItemId: WorkItem["id"],
+  revision: RunEvent | undefined,
+  currentArtifacts: readonly ArtifactRef[],
+) => {
+  const proposal =
+    revision?.event.tag === "ARTIFACT_PROPOSAL_CREATED" && revision.event.role === "R3" ? revision.event : null;
+  const edits = proposal?.assessment?.edits ?? [];
+  const digest = useQuery({
+    queryKey: ["readinessRevision", workItemId, revision?.id],
+    enabled: proposal?.assessment?.result === "FINDINGS",
+    queryFn: () => reviewedDigest(canonicalUtf8(proposal)),
+    staleTime: Infinity,
+    retry: false,
+  });
+  const bases = useQueries({
+    queries: edits.map((edit) => ({
+      queryKey: [...workbenchQueryKeys.artifactContent(edit.artifactRefId), revision?.id, edit.baseSha256],
+      queryFn: async () => {
+        const bytes = await api.readArtifactContent(edit.artifactRefId);
+        if ((await reviewedDigest(bytes)) !== edit.baseSha256) throw new Error("The reviewed document has changed.");
+        return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+      },
+      retry: false,
+    })),
+  });
+  const current =
+    edits.length > 0 &&
+    edits.every((edit, index) => {
+      const member = currentLifecycleOutput(workItemId, edit.owner, currentArtifacts);
+      return (
+        member?.id === edit.artifactRefId &&
+        member.repositoryPath === edit.targetPath &&
+        member.sha256 === edit.baseSha256 &&
+        bases[index]?.isSuccess &&
+        bases[index]?.isFetchedAfterMount
+      );
+    });
+  return {
+    proposal,
+    bases,
+    revisionSha256: current && digest.isSuccess ? digest.data : null,
+    error: digest.error ?? bases.find((base) => base.isError)?.error,
+    pending: digest.isLoading || bases.some((base) => base.isLoading),
   };
 };
 

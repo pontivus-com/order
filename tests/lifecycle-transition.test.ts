@@ -34,7 +34,7 @@ const completions = [
 const item = (state: State): WorkItem => {
   const [stage, status] = state.split("/");
   return WorkItemSchema.parse({
-    id: "work_00000000-0000-4000-8000-000000000001", projectId: "lifecycle", repositoryRoot: "/tmp/lifecycle", title: "Lifecycle", origin: "CREATED", schemaId: "change-v2",
+    id: "work_00000000-0000-4000-8000-000000000001", projectId: "lifecycle", repositoryRoot: "/tmp/lifecycle", title: "Lifecycle", origin: "CREATED", schemaId: "change-v3",
     sourcePath: "docs/order/work-items/work_00000000-0000-4000-8000-000000000001/work-request.md", sourceSha256: "sha256:" + "0".repeat(64),
     derivedFromWorkItemId: null, stage, status, outcome: status === "COMPLETE" ? "CANDIDATE_DONE" : null, concernIds: [], archived: false, createdAt: "2026-12-16T00:00:00.000Z",
   });

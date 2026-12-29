@@ -31,7 +31,7 @@ const fixture = () => {
   fixtures.push({ root, database }); initializeSchema(database);
   const runtime = createCoordinatorRuntime(database, root, {}, { version: 5, repositoryRoots: [root], projectReferences: [] });
   storeWorkItem(database, WorkItemSchema.parse({
-    id: workId, projectId: "fixture", repositoryRoot: root, title: "Retained conformance", origin: "CREATED", schemaId: "change-v2",
+    id: workId, projectId: "fixture", repositoryRoot: root, title: "Retained conformance", origin: "CREATED", schemaId: "change-v3",
     sourcePath: `docs/order/work-items/${workId}/work-request.md`, sourceSha256: hash, derivedFromWorkItemId: null,
     stage: "R1", status: "ACTIVE", outcome: null, concernIds: [], archived: false, createdAt: time,
   }));

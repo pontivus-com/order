@@ -826,15 +826,9 @@ export const resolveWorkflowMaterial = (input: WorkflowMaterialResolutionInput):
     if (explicitIsAvailable && explicit) return explicit;
 
     const ownerRun = currentStageRun(input);
-    if (
-      ownerRun !== null &&
-      (input.currentAttention === "BLOCKER" ||
-        input.currentAttention === "RECOVERY" ||
-        input.stageInteraction?.tag === "REQUIRED_INPUT")
-    ) {
+    if (ownerRun !== null && input.stageInteraction?.tag === "REQUIRED_INPUT") {
       return { kind: "STAGE_RUN", runId: ownerRun.id };
     }
-    if (ownerRun !== null && stepState === "CURRENT") return { kind: "STAGE_RUN", runId: ownerRun.id };
     return { kind: "READINESS_REVIEW" };
   }
 

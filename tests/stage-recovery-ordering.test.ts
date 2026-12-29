@@ -14,7 +14,7 @@ import { createWorkItemFromSource } from "../src/daemon/work-item-source.ts";
 import { readAgentInstructionsState, writeAgentInstructionsExpected } from "../src/shell/agent-instructions-config.ts";
 import { writeOrderConfig } from "../src/shell/config.ts";
 import { sha256Text } from "../src/shell/runtime.ts";
-import { initializeSchema, loadRun, loadRunEvents, loadRunsForWorkItem, loadWorkItem, storeRun, storeRunEvent, updateWorkItemLifecycle } from "../src/shell/sqlite.ts";
+import { initializeSchema, loadRun, loadRunEvents, loadRunsForWorkItem, loadWorkItem, storeRun, storeRunEvent, storeWorkItemDecision, updateWorkItemLifecycle } from "../src/shell/sqlite.ts";
 
 const fixtures: { root: string; runtime: CoordinatorRuntime }[] = [];
 let restoreFetch = () => {};
@@ -82,9 +82,12 @@ const fixture = async (retained = false) => {
   }] }) === null) throw new Error("fixture Project instruction CAS failed");
   const network = spyOn(globalThis, "fetch").mockImplementation(Object.assign(externalFetch, { preconnect: () => { throw new Error("Unexpected external preconnect"); } }));
   restoreFetch = () => network.mockRestore();
-  const created = await createWorkItemFromSource(runtime, { projectId: "fixture", schemaId: "change-v2", title: "Start once", concernIds: [] });
-  if (retained) updateWorkItemLifecycle(database, created.id, { stage: "R1", status: "ACTIVE", outcome: null });
+  const created = await createWorkItemFromSource(runtime, { projectId: "fixture", schemaId: "change-v3", title: "Start once", concernIds: [] });
+  updateWorkItemLifecycle(database, created.id, { stage: "R1", status: "ACTIVE", outcome: null });
   const item = loadWorkItem(database, created.id);
+  const decisionId = "event_00000000-0000-4000-8000-000000000004";
+  if (!retained) storeWorkItemDecision(database, { id: decisionId, workItemId: item.id, sequence: 1, occurredAt: item.createdAt, sourceSha256: item.sourceSha256,
+    event: { tag: "STAGE_DECISION_RECORDED", owningStage: "IDEA", stageRunEntry: true, decision: { tag: "START_RESEARCH" } } });
   const run = retained ? RunSchema.parse({ id: "run_00000000-0000-4000-8000-000000000001", workItemId: item.id, executionTaskId: null, stage: "R1", mode: "INTERACTIVE", role: "STAGE", triggerEventId: null, status: "RUNNING", attempt: 1, baselineCommit: Bun.spawnSync(["git", "-C", project, "rev-parse", "HEAD"]).stdout.toString().trim(), contextHash: `sha256:${"0".repeat(64)}`, providerSessionId: null, terminalClassification: null, startedAt: "2026-12-16T00:00:00.000Z", endedAt: null }) : null;
   if (run !== null) {
     storeRun(database, run);
@@ -94,11 +97,11 @@ const fixture = async (retained = false) => {
     recordInstructionBinding(runtime, run, { workItemId: item.id, approvalId: null, executionTaskId: null, baselineCommit: run.baselineCommit, configurationSha256: current.sha256, projectId: "fixture", repositoryRoot: project, origin: "NEW_STAGE", methods: [toProjectMethod(method, item, [])] });
     storeRunEvent(database, RunEventSchema.parse({ id: "event_00000000-0000-4000-8000-000000000003", runId: run.id, sequence: 3, occurredAt: run.startedAt, event: { tag: "AGENT_MESSAGE_FINAL", text: "Retained settled dialogue", evidence: [] } }));
   }
-  return { runtime, item, run };
+  return { runtime, item, run, decisionId };
 };
 
 test("LC-R04 concurrent Start commits one entitled Run", async () => {
-  const { runtime, item } = await fixture();
+  const { runtime, item, decisionId } = await fixture();
   pendingStart = startStageRun(runtime, item.id, { mode: "INTERACTIVE" });
   await barrier.entered.promise;
   expect(loadRunsForWorkItem(runtime.database, item.id)).toEqual([]);
@@ -110,7 +113,7 @@ test("LC-R04 concurrent Start commits one entitled Run", async () => {
   expect(admitted).toMatchObject({ workItemId: item.id, stage: "R1", status: "RUNNING", attempt: 1 });
   const starts = loadRunEvents(runtime.database, admitted.id).filter(({ event }) => event.tag === "STAGE_STARTED"), started = starts[0];
   expect(starts).toHaveLength(1);
-  expect(started?.event).toMatchObject({ tag: "STAGE_STARTED", stage: "R1", initialEntry: true, entryEventId: started?.id });
+  expect(started?.event).toMatchObject({ tag: "STAGE_STARTED", stage: "R1", initialEntry: true, humanDecisionId: decisionId });
   expect(loadRunsForWorkItem(runtime.database, item.id)).toEqual([loadRun(runtime.database, admitted.id)]);
   expect(loadWorkItem(runtime.database, item.id)).toMatchObject({ stage: "R1", status: "ACTIVE", outcome: null });
 }, 30_000);

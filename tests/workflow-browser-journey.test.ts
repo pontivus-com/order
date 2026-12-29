@@ -32,7 +32,7 @@ export const fixture = async (sibling = false) => {
   if (Bun.spawnSync(["git", "-C", project, "add", "."]).exitCode !== 0) throw new Error("fixture staging failed");
   if (Bun.spawnSync(["git", "-C", project, "-c", "core.hooksPath=/dev/null", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "fixture"]).exitCode !== 0) throw new Error("fixture baseline failed");
   const database = new Database(":memory:"); initializeSchema(database);
-  const runtime = createCoordinatorRuntime(database, state, { PATH: process.env.PATH, PONTIVUS_ORDER_OPENCODE_BIN: "/home/vagrant/.opencode/bin/opencode" }, writeOrderConfig(state, { version: 5, repositoryRoots: [project], projectReferences: [] }));
+  const runtime = createCoordinatorRuntime(database, state, { PATH: process.env.PATH, PONTIVUS_ORDER_OPENCODE_BIN: process.env.PONTIVUS_ORDER_OPENCODE_BIN ?? "/home/vagrant/.opencode/bin/opencode" }, writeOrderConfig(state, { version: 5, repositoryRoots: [project], projectReferences: [] }));
   const config = readAgentInstructionsState(state);
   if (writeAgentInstructionsExpected(state, config.sha256, { ...config.configuration, projectSettings: [{ projectId: "fixture", repositoryRoot: project, defaultModel: { providerID: "fixture", id: "old-model" }, assignmentOverrides: [], assignmentModels: [], promptOverrides: [], skillOverrides: [] }] }) === null) throw new Error("Project settings CAS failed");
   const port = 40000 + Math.floor(Math.random() * 20000), origin = `http://127.0.0.1:${port}`, daemonToken = randomBytes(32).toString("hex");
@@ -42,15 +42,15 @@ export const fixture = async (sibling = false) => {
   const context = await browser.newContext(), auth = await context.request.post(`${origin}/api/auth/connect-token`, { headers: { Authorization: `Bearer ${daemonToken}` }, data: {} });
   if (!auth.ok()) throw new Error(`browser connect refused ${auth.status()}`);
   const page = await context.newPage(); await page.goto(`${origin}/connect?token=${(await auth.json()).token}`);
-  const created = await page.request.post(`${origin}/api/work-items`, { headers: { Origin: origin }, data: { projectId: "fixture", schemaId: "change-v2", title: "Journey", concernIds: sibling ? ["uat-concern", "blocked-concern"] : ["uat-concern"] } });
+  const created = await page.request.post(`${origin}/api/work-items`, { headers: { Origin: origin }, data: { projectId: "fixture", schemaId: "change-v3", title: "Journey", concernIds: sibling ? ["uat-concern", "blocked-concern"] : ["uat-concern"] } });
   if (!created.ok()) throw new Error(`WorkItem create refused ${created.status()}: ${await created.text()}`);
   const item = await created.json() as WorkItem; await page.goto(`${origin}/?workItem=${item.id}`);
   return { runtime, item, page, origin, sdkTmp, installReply: (reply: Parameters<typeof mockExternalOpenCodeApi>[2]) => { fixtures.at(-1)!.restore = mockExternalOpenCodeApi(sdkTmp, () => "old-model", reply); } };
 };
-
 export const journeyReply = (runtime: CoordinatorRuntime, item: WorkItem, turn: number, context: { workspace: string; prompt: string }, tasks?: object[]): unknown => {
   if (context.prompt.includes("For role BUILDER, only these event tags")) {
     if (turn === 1) { if (!context.workspace) throw new Error("external builder workspace unavailable"); writeFileSync(join(context.workspace, "uat-output.txt"), "ready\n"); return [{ tag: "GATE_CHECKPOINT_REQUESTED", gateId: "uat-gate" }]; }
+    if (turn !== 2 || !context.prompt.includes('"tag":"GATE_PASSED"')) throw Error("Builder did not resume from its signed checkpoint");
     return [{ tag: "AGENT_MESSAGE_FINAL", text: "Created the signed output", evidence: [] }];
   }
   if (context.prompt.includes("For role REVIEWER, only these event tags")) {
@@ -63,20 +63,25 @@ export const journeyReply = (runtime: CoordinatorRuntime, item: WorkItem, turn: 
     return [{ tag: "REVIEW_PASSED", minimumChange: "MINIMUM_SUFFICIENT", minimumChangeSummary: null, criterionProofCitations: [gateProof.runEventId], evidence: [{ relativePath: fields.relativePath!.const, sha256: fields.sha256!.const, mediaType: fields.mediaType!.const }] }];
   }
   const stage = loadWorkItem(runtime.database, item.id)!.stage as "R1" | "R2" | "DESIGN" | "PLAN" | "R3", name = { R1: "research", R2: "requirements", DESIGN: "solution-design", PLAN: "implementation-plan", R3: "readiness-review" }[stage];
-  const path = `docs/order/work-items/${item.id}/${name}.md`, template = stageTemplateForSchema("change-v2", stage)!, lines = template.trimEnd().split("\n");
+  const path = `docs/order/work-items/${item.id}/${name}.md`, template = stageTemplateForSchema("change-v3", stage)!, lines = template.trimEnd().split("\n");
   const added = stage === "PLAN" ? ["```order-tasks", JSON.stringify({ version: 1, tasks: tasks ?? [{ id: "uat-task", objective: "Create uat-output.txt containing ready", dependsOn: [], scope: ["uat-output.txt"], exclusions: [], acceptanceRefs: ["uat-criterion"], criterionProofs: [{ acceptanceRef: "uat-criterion", targets: [{ kind: "GATE", id: "uat-gate" }] }], changeSurface: ["uat-output.txt"], gateIds: ["uat-gate"], authorityRefs: ["uat-criterion"], concernIds: ["uat-concern"] }] }), "```"] : ["Reviewed"];
   const currentLines = stage === "R2" ? lines.map(line => line === "|  |  |  |" ? "| Verified output requirement | REFERENCE | FR-01 |" : line) : lines;
-  return [{ tag: "ARTIFACT_PROPOSAL_CREATED", role: stage, authorityLayer: null, targetPath: path, baseSha256: sha256Text(template), content: [...currentLines, ...added].join("\n") + "\n", rationale: "Review document", supersedesProposalEventId: null }, { tag: "STAGE_OUTCOME_PROPOSED", completion: { stage, outcome: stage === "R1" ? "CONFIRMED" : stage === "R3" ? "READY_FOR_SIGNOFF" : "ACCEPTED" } }, { tag: "AGENT_MESSAGE_FINAL", text: `${stage} ready`, evidence: [] }];
+  const proposal = { tag: "ARTIFACT_PROPOSAL_CREATED", role: stage, authorityLayer: null, targetPath: path, baseSha256: sha256Text(template), content: [...currentLines, ...added].join("\n") + "\n", rationale: "Review document", supersedesProposalEventId: null };
+  const final = { tag: "AGENT_MESSAGE_FINAL", text: `${stage} ready`, evidence: [] };
+  if (stage === "R3") {
+    const content = proposal.content.replace(/^## (.+)$/gm, (line, title) => line + "\n\n" + (title === "Findings" ? "No current findings. You can continue the conversation." : title === "Readiness verdict" ? "Ready for sign-off." : "Verified."));
+    return [{ ...proposal, content, assessment: { result: "CLEAR", edits: [] } }, final];
+  }
+  return [proposal, { tag: "STAGE_OUTCOME_PROPOSED", completion: { stage, outcome: stage === "R1" ? "CONFIRMED" : "ACCEPTED" } }, final];
 };
-
 test("WF-J01 source-backed browser journey reaches verified completion", async () => {
-  const f = await fixture(), { runtime, item, page } = f;
-  f.installReply((turn, context) => journeyReply(runtime, item, turn, context));
+  const f = await fixture(), { runtime, item, page } = f; f.installReply((turn, context) => journeyReply(runtime, item, turn, context));
   await page.getByRole("button", { name: "Start Research" }).click();
   for (const [stage, next] of [["R1", "R2"], ["R2", "DESIGN"], ["DESIGN", "PLAN"], ["PLAN", "R3"], ["R3", "AWAITING_SIGNOFF"]] as const) {
     await pwExpect.poll(async () => { const runs = await (await page.request.get(`${f.origin}/api/work-items/${item.id}/runs`)).json() as Run[]; const current = runs.findLast(run => run.stage === stage);
-      if (!current) return false; const events = await (await page.request.get(`${f.origin}/api/runs/${current.id}/events`)).json() as { event: { tag: string } }[]; return ["ARTIFACT_PROPOSAL_CREATED", "STAGE_OUTCOME_PROPOSED", "AGENT_MESSAGE_FINAL"].every(tag => events.some(entry => entry.event.tag === tag)); }, { timeout: 15_000 }).toBe(true);
-    await pwExpect(page.getByText("Working draft")).toBeVisible({ timeout: 15_000 }); await pwExpect(page.getByTestId("stage-decision-accept")).toBeVisible({ timeout: 15_000 });
+      if (!current) return false; const events = await (await page.request.get(`${f.origin}/api/runs/${current.id}/events`)).json() as { event: { tag: string } }[]; if (["FAILED","BLOCKED"].includes(current.status)) throw Error(JSON.stringify(events.at(-1)?.event));
+      return ["ARTIFACT_PROPOSAL_CREATED", ...(stage === "R3" ? [] : ["STAGE_OUTCOME_PROPOSED"]), "AGENT_MESSAGE_FINAL"].every(tag => events.some(entry => entry.event.tag === tag)); }, { timeout: 15_000 }).toBe(true);
+    await pwExpect(stage === "R3" ? page.getByTestId("readiness-findings") : page.getByText("Working draft")).toBeVisible({ timeout: 15_000 }); await pwExpect(page.getByTestId("stage-decision-accept")).toBeVisible({ timeout: 15_000 });
     const refs = await (await page.request.get(`${f.origin}/api/work-items/${item.id}/lifecycle-artifacts`)).json() as ArtifactRef[], current = refs.find(ref => ref.role === stage && ref.authorityLayer === null); expect((await page.request.get(`${f.origin}/api/artifacts/${current?.id}/content`)).ok()).toBe(true); expect(loadWorkItem(runtime.database, item.id)).toMatchObject({ stage, status: "ACTIVE" });
     await page.getByTestId("stage-decision-accept").click();
     await pwExpect.poll(() => loadWorkItem(runtime.database, item.id)?.stage, { timeout: 15_000 }).toBe(next);
@@ -87,8 +92,7 @@ test("WF-J01 source-backed browser journey reaches verified completion", async (
   expect(gitStatus.blockers).toEqual([]); const documentationCommit = await page.request.post(`${f.origin}/api/work-items/${item.id}/documentation-commit`, { headers: { Origin: f.origin }, data: { expectedHeadCommit: gitStatus.headCommit, expectedPaths: gitStatus.paths.map(({ repositoryPath, workingTreeSha256 }) => ({ repositoryPath, sha256: workingTreeSha256 })) } });
   if (!documentationCommit.ok()) throw new Error(`documentation commit refused ${documentationCommit.status()}: ${await documentationCommit.text()}`);
   const packageResponse = await page.request.get(`${f.origin}/api/work-items/${item.id}/signoff-package`); if (!packageResponse.ok()) throw new Error(`signoff package refused ${packageResponse.status()}: ${await packageResponse.text()}`);
-  const { packageHash } = await packageResponse.json() as { packageHash: string };
-  const signoff = await page.request.post(`${f.origin}/api/work-items/${item.id}/signoff`, { headers: { Origin: f.origin }, data: { expectedPackageHash: packageHash, approvedBy: "uat-human" } }); if (!signoff.ok()) throw new Error(`signoff refused ${signoff.status()}: ${await signoff.text()}`);
+  const { packageHash } = await packageResponse.json() as { packageHash: string }, signoff = await page.request.post(`${f.origin}/api/work-items/${item.id}/signoff`, { headers: { Origin: f.origin }, data: { expectedPackageHash: packageHash, approvedBy: "uat-human" } }); if (!signoff.ok()) throw new Error(`signoff refused ${signoff.status()}: ${await signoff.text()}`);
   await pwExpect.poll(() => loadWorkItem(runtime.database, item.id)?.stage).toBe("EXECUTION"); await pwExpect.poll(() => loadWorkItem(runtime.database, item.id)?.stage, { timeout: 45_000 }).toBe("COMPLETE");
   const approvals = await (await page.request.get(`${f.origin}/api/work-items/${item.id}/approvals`)).json() as { id: string }[]; expect(approvals).toHaveLength(1);
   const qa = await (await page.request.get(`${f.origin}/api/work-items/${item.id}/approvals/${approvals[0]!.id}/qa-events`)).json() as { event: { tag: string } }[]; expect(qa.map(entry => entry.event.tag)).toEqual(expect.arrayContaining(["OPENED", "VERIFIED"]));
@@ -99,7 +103,7 @@ test("WF-J03 browser Return retains chat and exact documents", async () => {
   const f = await fixture(), { runtime, item, page, origin } = f;
   f.installReply(() => {
     const stage = loadWorkItem(runtime.database, item.id)!.stage as "R1" | "R2", name = stage === "R1" ? "research" : "requirements";
-    const path = `docs/order/work-items/${item.id}/${name}.md`, template = stageTemplateForSchema("change-v2", stage)!, lines = template.trimEnd().split("\n");
+    const path = `docs/order/work-items/${item.id}/${name}.md`, template = stageTemplateForSchema("change-v3", stage)!, lines = template.trimEnd().split("\n");
     const draft = { tag: "ARTIFACT_PROPOSAL_CREATED", role: stage, authorityLayer: null, targetPath: path, baseSha256: sha256Text(template), content: [...lines.map(line => stage === "R2" && line === "|  |  |  |" ? "| Verified output requirement | REFERENCE | FR-01 |" : line), "Reviewed"].join("\n") + "\n", rationale: "Review document", supersedesProposalEventId: null };
     return stage === "R1" ? [draft, { tag: "STAGE_OUTCOME_PROPOSED", completion: { stage, outcome: "CONFIRMED" } }, { tag: "AGENT_MESSAGE_FINAL", text: "Research ready", evidence: [] }] : [draft, { tag: "HUMAN_INPUT_REQUESTED", category: "INFORMATION", question: "R2 question" }];
   });

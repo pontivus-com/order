@@ -5,7 +5,16 @@ import {
   ChatMessageList,
   ChatMessageMetadata,
 } from "@astryxdesign/core/Chat";
+import { Markdown } from "@astryxdesign/core/Markdown";
 import type { ReactNode } from "react";
+
+export const WorkbenchProse = ({ children }: Readonly<{ children: string }>) => (
+  <div className="order-workbench-prose">
+    <Markdown contentWidth="var(--order-prose-max-width)" contentAlign="start">
+      {children}
+    </Markdown>
+  </div>
+);
 
 export const WorkbenchDialogueMessage = ({
   sender,
@@ -14,7 +23,7 @@ export const WorkbenchDialogueMessage = ({
   name,
 }: Readonly<{
   sender: "assistant" | "user";
-  children: ReactNode;
+  children: string;
   timestamp: string;
   name?: string;
 }>) => (
@@ -24,7 +33,7 @@ export const WorkbenchDialogueMessage = ({
       metadata={<ChatMessageMetadata timestamp={timestamp} />}
       className={sender === "user" ? "order-workbench-dialogue-reply" : undefined}
     >
-      {children}
+      <WorkbenchProse>{children}</WorkbenchProse>
     </ChatMessageBubble>
   </ChatMessage>
 );

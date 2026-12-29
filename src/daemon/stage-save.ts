@@ -13,7 +13,7 @@ import {
 import { requireProposalTemporaryAbsent, settleStageSaveReadback } from "../shell/file-write.ts";
 import { ensureInsideRoot, readWorkingTreeFile } from "../shell/repository.ts";
 import { newRunEventId, nowIsoDateTime, sha256 } from "../shell/runtime.ts";
-import { loadArtifact, loadWorkItem, withTransaction } from "../shell/sqlite.ts";
+import { loadWorkItemDecisions, loadArtifact, loadWorkItem, withTransaction } from "../shell/sqlite.ts";
 import { activeRunStatuses, appendRunEvent, getRun, stopActiveProvider, updateRun } from "./run.ts";
 import { stageEntryHistory } from "./run-history.ts";
 import { type CoordinatorRuntime, pendingStageSave } from "./runtime.ts";
@@ -78,7 +78,15 @@ const assertSettled = (
     throw new TypeError("ordinary Save requires no active Run");
   const stage = item.stage === "AWAITING_SIGNOFF" ? "R3" : item.stage;
   if (stage !== "R1" && stage !== "R2" && stage !== "DESIGN" && stage !== "PLAN" && stage !== "R3") return null;
-  if (deriveProposalDecision({ workItemId: item.id, stage, runs, events }).tag !== "NONE")
+  if (
+    deriveProposalDecision({
+      workItemId: item.id,
+      stage,
+      runs,
+      events,
+      decisions: loadWorkItemDecisions(runtime.database, item.id),
+    }).tag !== "NONE"
+  )
     throw new TypeError("ordinary Save cannot discard unresolved proposal");
   const anchor = latestCurrentStageRun({ ...item, stage }, runs) ?? (head ? getRun(runtime, head.runId) : null);
   if (request && anchor?.id !== request.runId) throw new TypeError("ordinary Save anchor changed");
@@ -179,7 +187,13 @@ export const commitStageSave = (
   const { runs, events } = stageEntryHistory(runtime, item.id);
   const fence = requestFence(request);
   const draft = fence
-    ? currentUnacceptedDraftHead({ workItemId: item.id, stage: fence.expectedStage, runs, events })
+    ? currentUnacceptedDraftHead({
+        workItemId: item.id,
+        stage: fence.expectedStage,
+        runs,
+        events,
+        decisions: loadWorkItemDecisions(runtime.database, item.id),
+      })
     : null;
   if ((draft?.proposal.id ?? null) !== request.event.discardProposalEventId)
     throw new TypeError("stage Save discard identity changed");

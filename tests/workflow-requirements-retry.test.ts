@@ -31,7 +31,7 @@ const fixture = async () => {
   const runtime = createCoordinatorRuntime(database, state, { PATH: process.env.PATH, PONTIVUS_ORDER_OPENCODE_BIN: "/home/vagrant/.opencode/bin/opencode" }, writeOrderConfig(state, { version: 5, repositoryRoots: [project], projectReferences: [] }));
   const instructions = readAgentInstructionsState(state);
   if (writeAgentInstructionsExpected(state, instructions.sha256, { ...instructions.configuration, projectSettings: [{ projectId: "fixture", repositoryRoot: project, defaultModel: { providerID: "fixture", id: "old-model" }, assignmentOverrides: [], assignmentModels: [], promptOverrides: [], skillOverrides: [] }] }) === null) throw new Error("Project settings CAS failed");
-  const item = await createWorkItemFromSource(runtime, { projectId: "fixture", schemaId: "change-v2", title: "Requirements retry", concernIds: [] });
+  const item = await createWorkItemFromSource(runtime, { projectId: "fixture", schemaId: "change-v3", title: "Requirements retry", concernIds: [] });
   fixtures.push({ root, runtime, restore: () => {} }); return { state, sdkTmp, runtime, item };
 };
 const until = async (ready: () => boolean) => { const deadline = Date.now() + 5_000; while (!ready() && Date.now() < deadline) await Bun.sleep(5); if (!ready()) throw new Error("boundary result did not arrive"); };
@@ -40,7 +40,7 @@ test("WF-J02 Requirements draft retry uses the current head and binding", async 
   const f = await fixture(), { runtime, item } = f; let model = "old-model", first = "", second = "";
   fixtures.at(-1)!.restore = mockExternalOpenCodeApi(f.sdkTmp, () => model, turn => {
     const stage = loadWorkItem(runtime.database, item.id)!.stage as "R1" | "R2", path = `docs/order/work-items/${item.id}/${stage === "R1" ? "research" : "requirements"}.md`;
-    const template = stageTemplateForSchema("change-v2", stage)!, lines = template.trimEnd().split("\n");
+    const template = stageTemplateForSchema("change-v3", stage)!, lines = template.trimEnd().split("\n");
     const draft: RunEventPayload = { tag: "ARTIFACT_PROPOSAL_CREATED", role: stage, authorityLayer: null, targetPath: path, baseSha256: sha256Text(template), content: [...lines, "Reviewed"].join("\n") + "\n", rationale: "Review document", supersedesProposalEventId: stage === "R1" || turn === 1 && model === "old-model" ? null : model === "new-model" ? second : first };
     return stage === "R1" ? [draft, { tag: "AGENT_MESSAGE_FINAL", text: "Research ready", evidence: [] }] : [draft, { tag: "HUMAN_INPUT_REQUESTED", category: "INFORMATION", question: "Refine requirements?" }];
   });

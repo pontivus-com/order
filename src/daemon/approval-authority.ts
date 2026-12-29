@@ -1188,6 +1188,19 @@ const verifySignoffCriterionAdequacy = async (
   });
 };
 
+const changedMaterialFailure = (owner: ReturnType<typeof routeApprovalStale>, changes: readonly ArtifactRef[]) => {
+  const paths = [
+    ...new Set(
+      changes.map((item) => (item.orderSource === undefined ? item.repositoryPath : `Order/${item.repositoryPath}`)),
+    ),
+  ].sort();
+  const more = paths.length > 3 ? ` and ${paths.length - 3} more` : "";
+  return staleAuthorityFailure(
+    owner,
+    `Material differs from the readiness review in ${paths.slice(0, 3).join(", ")}${more}.`,
+  );
+};
+
 export const computeSignoffPackage = async (
   runtime: CoordinatorRuntime,
   workItemId: WorkItemId,
@@ -1354,6 +1367,7 @@ export const computeSignoffPackage = async (
   const currentR3 = await resolveStageConformanceState(runtime, workItem, "R3", false);
   if (currentR3.staleStage !== null || currentR3.outputs.length !== 1) {
     const returnTo = UpstreamReturnStageSchema.parse(currentR3.staleStage ?? "R3");
+    if (currentR3.changedMaterial?.length) throw changedMaterialFailure(returnTo, currentR3.changedMaterial);
     throw staleAuthorityFailure(returnTo, `current R3 conformance is missing or stale: ${returnTo}`);
   }
   const r3Root = currentR3.outputs[0];
@@ -1412,22 +1426,14 @@ export const computeSignoffPackage = async (
     const receipt = latestStageAuthorityDecision(workItemId, ref.role, decisions);
     if (
       receipt?.event.tag === "READINESS_REPAIR_RECORDED" &&
-      (receipt.event.artifactRefId !== ref.id || !conformedClosure.some((member) => member.id === ref.id))
+      (!receipt.event.members.some((m) => m.owner === ref.role && m.artifactRefId === ref.id) ||
+        !conformedClosure.some((member) => member.id === ref.id))
     )
       throw staleAuthorityFailure(ref.role, "Readiness does not include the current repaired output");
   }
   if (changes.length > 0) {
     const owner = routeApprovalStale(changes.map(artifactReturnOwner));
-    const paths = [
-      ...new Set(
-        changes.map((item) => (item.orderSource === undefined ? item.repositoryPath : `Order/${item.repositoryPath}`)),
-      ),
-    ].sort();
-    const more = paths.length > 3 ? ` and ${paths.length - 3} more` : "";
-    throw staleAuthorityFailure(
-      owner,
-      `Material differs from the readiness review in ${paths.slice(0, 3).join(", ")}${more}.`,
-    );
+    throw changedMaterialFailure(owner, changes);
   }
 
   const committedSource = await committedIfPresent(workItem.sourcePath);

@@ -1,3 +1,4 @@
+import { isDeliverySchema } from "../core/work-item-source.ts";
 import {
   type Approval,
   type ApprovalId,
@@ -648,10 +649,10 @@ export const admitSignedTaskBlockForSchema = (
   schemaId: WorkItem["schemaId"],
   block: SignedTaskBlock,
 ): SignedTaskBlock => {
-  if (schemaId !== "change-v2" && schemaId !== "defect-v2") return block;
+  if (!isDeliverySchema(schemaId)) return block;
 
   if (block.tasks.length === 0) {
-    throw deterministicTaskBlockFailure("current v2 Change/Defect PLAN requires at least one signed task");
+    throw deterministicTaskBlockFailure("current Change/Defect PLAN requires at least one signed task");
   }
   for (const task of block.tasks) {
     if (task.id.length === 0 || task.id !== task.id.trim()) {

@@ -1,4 +1,5 @@
-import { canonicalJson, classifyStageInput, originalRepairFinding } from "../core/canonical.ts";
+import { isDeliverySchema } from "../core/work-item-source.ts";
+import { canonicalJson, canonicalUtf8 } from "../core/canonical.ts";
 import {
   type ArtifactRef,
   type ArtifactRefId,
@@ -27,7 +28,7 @@ import {
   currentUnacceptedDraftHead,
   durableDecisionCompletionIsAdmitted,
   nextStageRunStatus,
-  readinessRepairIsAdmitted,
+  readinessAssessmentIsCurrent,
   readinessReturnTargetIsAdmitted,
   unresolvedStageSaveRequest,
   stageDecisionIsAdmitted,
@@ -64,20 +65,20 @@ import {
   currentStageCompletionArtifacts,
   getArtifact,
   getWorkItem,
-  inspectRepairOutput,
+  repairContexts,
   prepareOutputContext,
   reviewedR3ArtifactId,
   storeOutputDependencies,
-  listArtifacts,
   repairReceiptProof,
-  reproveRepairAuthority,
   requireCurrentR2Material,
   resolveCurrentStageAuthority,
   resolveStageContextState,
 } from "./authority.ts";
 import {
   admittedProposalTuples,
-  adoptArtifactProposalUnlocked,
+  editArtifacts,
+  publishFindingsUnlocked,
+  settledFindings,
   hasUnresolvedArtifactProposal,
   proposalDisposition,
   verifyStageProposalApplicability,
@@ -107,7 +108,6 @@ import {
   withWorkItemOperatorMutation,
 } from "./runtime.ts";
 import { stageSessionMaterialIsCurrent } from "./stage-currentness.ts";
-import { readOriginalRepairBase } from "./stage-feedback.ts";
 
 type StageRunWake = (
   runtime: CoordinatorRuntime,
@@ -156,7 +156,7 @@ export const persistStageCompletionBatch = async (
       outputConformanceFailure = "stage completion references stale output bytes";
     } else {
       try {
-        if (run.stage === "R2" && (workItem.schemaId === "change-v2" || workItem.schemaId === "defect-v2")) {
+        if (run.stage === "R2" && isDeliverySchema(workItem.schemaId)) {
           const [resolvedManifest, authority] = await resolveCurrentStageAuthority(workItem, run.stage);
           if (canonicalJson(resolvedManifest) !== canonicalJson(manifest))
             throw new TypeError("R2 project authority changed during conformance");
@@ -176,7 +176,7 @@ export const persistStageCompletionBatch = async (
   try {
     current = await resolveStageContextState(runtime, workItem, run.stage, true, producingOutput);
   } catch (error) {
-    if (!workItem.schemaId.endsWith("-v2") || producingOutput === null) throw error;
+    if (producingOutput === null) throw error;
     outputConformanceFailure = error instanceof Error ? error.message : String(error);
     current = await resolveStageContextState(runtime, workItem, run.stage, true, null);
   }
@@ -209,10 +209,7 @@ export const persistStageCompletionBatch = async (
   }
   const staleReturnTo =
     current.staleStage ??
-    (current.context.contextHash !== run.contextHash &&
-    (!workItem.schemaId.endsWith("-v2") || outputConformanceFailure === null)
-      ? run.stage
-      : null);
+    (current.context.contextHash !== run.contextHash && outputConformanceFailure === null ? run.stage : null);
 
   if (outputConformanceFailure === null && run.stage === "R3" && completion.outcome === "READY_FOR_SIGNOFF") {
     try {
@@ -564,156 +561,107 @@ export const submitReadinessRepair = (
   withWorkItemOperatorMutation(runtime, workItemId, () => {
     const command = ReadinessRepairCommandSchema.parse(input);
     const item = getWorkItem(runtime, workItemId);
+    const proposal = getRunEvent(runtime, command.proposalEventId);
+    const p = proposal.event;
+    if (
+      p.tag !== "ARTIFACT_PROPOSAL_CREATED" ||
+      p.assessment?.result !== "FINDINGS" ||
+      sha256(canonicalUtf8(p)) !== command.revisionSha256
+    )
+      throw new TypeError("reviewed revision differs");
+    const edits = p.assessment.edits;
     return withRepositoryMutation(
       runtime,
       item.repositoryRoot,
-      [command.target.repositoryPath],
-      () => submitReadinessRepairUnlocked(runtime, workItemId, command),
-      command.proposalEventId,
-    );
-  });
-
-const submitReadinessRepairUnlocked = async (
-  runtime: CoordinatorRuntime,
-  workItemId: WorkItemId,
-  command: ReadinessRepairCommand,
-): Promise<WorkItemDecision> => {
-  const item = getWorkItem(runtime, workItemId);
-  const settled = loadWorkItemDecisions(runtime.database, workItemId).filter(
-    ({ event }) => event.tag === "READINESS_REPAIR_RECORDED" && event.proposalEventId === command.proposalEventId,
-  );
-  const prior = settled[0];
-  if (prior !== undefined) {
-    const proof = repairReceiptProof(runtime, prior);
-    if (
-      settled.length !== 1 ||
-      prior.event.tag !== "READINESS_REPAIR_RECORDED" ||
-      prior.sequence !== command.expectedDecisionSequence + 1 ||
-      prior.sourceSha256 !== command.expectedSourceSha256 ||
-      proof.run.id !== command.expectedRunId ||
-      proof.consent.sequence !== command.expectedRunEventSequence + 1 ||
-      prior.event.justification !== command.justification ||
-      canonicalJson(proof.target) !== canonicalJson(command.target) ||
-      proof.artifact.sha256 !== sha256(new TextEncoder().encode(command.markdown))
-    )
-      throw new TypeError("repair retry differs from original consent");
-    return prior;
-  }
-  if (item.stage !== command.expectedStage || item.sourceSha256 !== command.expectedSourceSha256)
-    throw new TypeError("readiness repair WorkItem owner changed");
-  const snapshot = () => {
-    const runs = listRuns(runtime, workItemId);
-    return {
-      owner: getWorkItem(runtime, workItemId),
-      runs,
-      events: runs.flatMap((run) => listRunEvents(runtime, run.id)),
-      decisions: loadWorkItemDecisions(runtime.database, workItemId),
-    };
-  };
-  const before = snapshot();
-  const { runs, events, decisions } = before;
-  const run = runs.find((candidate) => candidate.id === command.expectedRunId);
-  const proposal = getRunEvent(runtime, command.proposalEventId);
-  if (run?.stage !== "R3" || proposal.runId !== run.id)
-    throw new TypeError("repair proposal belongs to a different Run");
-  const publish = async (recovering: boolean) => {
-    await adoptArtifactProposalUnlocked(runtime, command.proposalEventId, recovering);
-    const receipt = loadWorkItemDecisions(runtime.database, workItemId).at(-1);
-    if (receipt?.event.tag !== "READINESS_REPAIR_RECORDED" || receipt.event.proposalEventId !== command.proposalEventId)
-      throw new TypeError("readiness repair receipt was not committed");
-    return receipt;
-  };
-  const intent = events.find(
-    ({ event }) =>
-      event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" && event.proposalEventId === command.proposalEventId,
-  );
-  if (intent !== undefined) {
-    const consent = events.find((member) => member.runId === intent.runId && member.sequence === intent.sequence - 1);
-    if (
-      intent.runId !== run.id ||
-      decisions.length !== command.expectedDecisionSequence ||
-      consent?.event.tag !== "HUMAN_INPUT_RECEIVED" ||
-      consent.sequence !== command.expectedRunEventSequence + 1 ||
-      consent.event.text !== command.justification ||
-      proposal.event.tag !== "ARTIFACT_PROPOSAL_CREATED" ||
-      !("content" in proposal.event) ||
-      proposal.event.content !== command.markdown ||
-      canonicalJson(originalRepairFinding(run, events, proposal)?.target ?? null) !== canonicalJson(command.target)
-    )
-      throw new TypeError("repair retry differs from the committed intent");
-    return publish(true);
-  }
-  if (
-    decisions.length !== command.expectedDecisionSequence ||
-    (events.findLast((event) => event.runId === run.id)?.sequence ?? 0) !== command.expectedRunEventSequence ||
-    !stageReturnEffectsDrained(runtime, runs, events, run.id)
-  )
-    throw new TypeError("readiness repair predecessor or effect custody changed");
-  if (
-    !readinessRepairIsAdmitted(
-      item,
-      command.target,
-      runs,
-      events,
-      decisions,
-      [getArtifact(runtime, command.target.artifactRefId)],
-      command.proposalEventId,
-      command.markdown,
-    ) ||
-    currentUnacceptedDraftHead(draftInputForStageRun(runtime, run))?.proposal.id !== command.proposalEventId ||
-    canonicalJson(snapshot()) !== canonicalJson(before) ||
-    !stageReturnEffectsDrained(runtime, runs, events, run.id)
-  )
-    throw new TypeError("readiness repair requires the current finding, proposal and postimage");
-  const { repositoryPath, sha256: base } = command.target;
-  const verified = verifyProposalContentAdoption(item.repositoryRoot, repositoryPath, base, command.markdown);
-  const material = await inspectRepairOutput(runtime, item, command.target, verified.postimage);
-  if (command.target.role === "PLAN")
-    await validateTaskDefinitions(
-      item,
-      await loadValidatedProjectManifest(item.repositoryRoot),
-      material,
-      verified.postimage,
-    );
-  const original = readOriginalRepairBase(runtime, run, proposal, command.target);
-  await reproveRepairAuthority(runtime, item, run, command.target, original);
-  if (canonicalJson(snapshot()) !== canonicalJson(before) || !stageReturnEffectsDrained(runtime, runs, events, run.id))
-    throw new TypeError("readiness repair changed during postimage admission");
-  await stopActiveProvider(runtime, run.id);
-  withTransaction(runtime.database, () => {
-    if (
-      canonicalJson(snapshot()) !== canonicalJson(before) ||
-      !stageReturnEffectsDrained(runtime, runs, events, run.id) ||
-      runtime.activeProviders.has(run.id) ||
-      sha256(readWorkingTreeFile(item.repositoryRoot, item.sourcePath)) !== command.expectedSourceSha256 ||
-      verifyProposalContentAdoption(item.repositoryRoot, repositoryPath, base, command.markdown).baseGitMode !==
-        verified.baseGitMode
-    )
-      throw new TypeError("readiness repair facts changed before consent");
-    const intentId = newRunEventId();
-    requireProposalIntentStagingAbsent(item.repositoryRoot, repositoryPath, intentId);
-    const consent = appendRunEvent(runtime, run.id, {
-      tag: "HUMAN_INPUT_RECEIVED",
-      requestEventId: command.proposalEventId,
-      text: command.justification,
-    });
-    appendRunEvent(
-      runtime,
-      run.id,
-      {
-        tag: "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED",
-        proposalEventId: command.proposalEventId,
-        stageDecisionEventId: null,
-        baseGitMode: verified.baseGitMode,
-        postimageSha256: verified.postimageSha256,
+      edits.map((e) => e.targetPath).sort(),
+      async () => {
+        const run = getRun(runtime, command.expectedRunId);
+        if (run.workItemId !== item.id || run.stage !== "R3") throw new TypeError("foreign review");
+        const history = listRunEvents(runtime, run.id);
+        const intent = history.find(
+          (e) => e.event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" && e.event.proposalEventId === proposal.id,
+        );
+        const { expectedStage, expectedRunId, ...facts } = command;
+        const payload = { tag: "READINESS_FINDINGS_ACCEPTED" as const, ...facts };
+        if (intent) {
+          const consent = history.find((e) => e.sequence === intent.sequence - 1);
+          if (canonicalJson(consent?.event) !== canonicalJson(payload)) throw new TypeError("different findings retry");
+          const prior = settledFindings(runtime, intent);
+          if (prior?.event.tag === "READINESS_REPAIR_RECORDED") {
+            for (const m of prior.event.members)
+              repairReceiptProof(runtime, prior, getArtifact(runtime, m.artifactRefId));
+            return prior;
+          }
+          return publishFindingsUnlocked(runtime, intent);
+        }
+        const check = () => {
+          const current = getWorkItem(runtime, item.id);
+          const runs = listRuns(runtime, item.id),
+            events = runs.flatMap((r) => listRunEvents(runtime, r.id));
+          const input = draftInputForStageRun(runtime, getRun(runtime, expectedRunId));
+          if (
+            current.stage !== expectedStage ||
+            current.status !== "ACTIVE" ||
+            current.sourceSha256 !== command.expectedSourceSha256 ||
+            sha256(readWorkingTreeFile(item.repositoryRoot, item.sourcePath)) !== command.expectedSourceSha256 ||
+            input.decisions.length !== command.expectedDecisionSequence ||
+            listRunEvents(runtime, run.id).at(-1)?.sequence !== command.expectedRunEventSequence ||
+            unsettledHumanStagePublications(input.decisions, events).length ||
+            !stageReturnEffectsDrained(runtime, runs, events, run.id) ||
+            !readinessAssessmentIsCurrent(input, proposal)
+          )
+            throw new TypeError("stale or incomplete findings");
+        };
+        check();
+        const bases = new Map(
+          edits.map((e) => [e.artifactRefId, readWorkingTreeFile(item.repositoryRoot, e.targetPath)]),
+        );
+        const inspect = () =>
+          edits.map((e) => {
+            const proof = verifyProposalContentAdoption(item.repositoryRoot, e.targetPath, e.baseSha256, e.content);
+            if (!proof.baseGitMode) throw new TypeError("missing upstream base");
+            return { owner: e.owner, baseGitMode: proof.baseGitMode, postimageSha256: proof.postimageSha256 };
+          });
+        const members = inspect(),
+          outputs = editArtifacts(item, edits);
+        const { contexts, plan } = await repairContexts(runtime, item, run, edits, outputs, bases, false);
+        const manifest = await loadValidatedProjectManifest(item.repositoryRoot);
+        const planEdit = edits.find((e) => e.owner === "PLAN");
+        const planBytes = planEdit
+          ? new TextEncoder().encode(planEdit.content)
+          : readWorkingTreeFile(item.repositoryRoot, plan.repositoryPath);
+        if (sha256(planBytes) !== plan.sha256) throw new TypeError("plan changed during review");
+        await validateTaskDefinitions(item, manifest, [...contexts.get(plan.id)!.artifacts, plan], planBytes);
+        check();
+        await stopActiveProvider(runtime, run.id);
+        const recorded = withTransaction(runtime.database, () => {
+          check();
+          if (canonicalJson(inspect()) !== canonicalJson(members) || runtime.activeProviders.has(run.id))
+            throw new TypeError("member changed before consent");
+          const id = newRunEventId();
+          for (const e of edits) requireProposalIntentStagingAbsent(item.repositoryRoot, e.targetPath, id);
+          const consent = appendRunEvent(runtime, run.id, payload);
+          return appendRunEvent(
+            runtime,
+            run.id,
+            {
+              tag: "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED",
+              proposalEventId: proposal.id,
+              consentEventId: consent.id,
+              stageDecisionEventId: null,
+              members,
+            },
+            id,
+          );
+        });
+        return publishFindingsUnlocked(runtime, recorded);
       },
-      intentId,
+      proposal.id,
     );
-    if (classifyStageInput(run, consent, listRunEvents(runtime, run.id)) !== "REPAIR_CONSENT")
-      throw new TypeError("readiness repair requires exact consent and intent");
+  }).then((receipt) => {
+    runtime.requestRefill?.();
+    return receipt;
   });
-  return publish(false);
-};
 
 export const submitStageDecisionUnlocked = async (
   runtime: CoordinatorRuntime,
@@ -758,7 +706,6 @@ export const submitStageDecisionUnlocked = async (
     throw new TypeError("human decision cannot bypass unsettled publication");
   if (unsettledHumanStagePublications(decisions, events).length !== 0)
     throw new TypeError("human decision cannot bypass a prior publication receipt");
-  const artifacts = listArtifacts(runtime, workItemId);
   const signedClosure = approval === null ? null : approvalClosure(runtime, approval);
   const signedArtifacts =
     signedClosure === null ? [] : [signedClosure.plan, signedClosure.r3, ...signedClosure.material];
@@ -779,7 +726,6 @@ export const submitStageDecisionUnlocked = async (
     workItem,
     runs,
     events,
-    artifacts,
     retainedApprovals,
     retainedReviews,
     decisions,
@@ -834,7 +780,13 @@ export const submitStageDecisionUnlocked = async (
         throw new TypeError("human Advance requires the exact reviewed proposal");
       reviewedProposal = proposal.event;
       const [, authority] = await resolveCurrentStageAuthority(workItem, stage);
-      const tuples = await admittedProposalTuples(workItem, stage, authority, manifest);
+      const tuples = await admittedProposalTuples(
+        workItem,
+        stage,
+        authority,
+        manifest,
+        stage === "R3" ? (await resolveStageContextState(runtime, workItem, "R3", false)).context.artifacts : [],
+      );
       reviewedPostimage = (
         await verifyStageProposalApplicability(workItem, stage, authority, manifest, proposal.event, tuples)
       ).postimage;
@@ -850,7 +802,7 @@ export const submitStageDecisionUnlocked = async (
         };
     }
   }
-  if (accepted !== null && stage === "R2" && (workItem.schemaId === "change-v2" || workItem.schemaId === "defect-v2")) {
+  if (accepted !== null && stage === "R2" && isDeliverySchema(workItem.schemaId)) {
     const [authority, manifestSha256, proof] = await resolveR2AuthorityProof();
     const bytes =
       accepted.target.tag === "ARTIFACT"

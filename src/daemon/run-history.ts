@@ -239,17 +239,19 @@ export const linkedDraftHistoryForRun = (
 };
 
 /** The current draft head input for an operator-interaction STAGE Run. */
+import { loadWorkItemDecisions } from "../shell/sqlite.ts";
 export const draftInputForStageRun = (
   runtime: CoordinatorRuntime,
   run: Run,
-): Readonly<{
-  workItemId: Run["workItemId"];
-  stage: AdmittedDraftStage;
-  runs: readonly Run[];
-  events: readonly RunEvent[];
-}> => {
+): import("../core/stage-admission.ts").DraftHeadInput => {
   const { runs, events } = linkedDraftHistoryForRun(runtime, run);
-  return { workItemId: run.workItemId, stage: run.stage as AdmittedDraftStage, runs, events };
+  return {
+    workItemId: run.workItemId,
+    stage: run.stage as AdmittedDraftStage,
+    runs,
+    events,
+    decisions: loadWorkItemDecisions(runtime.database, run.workItemId),
+  };
 };
 
 /**

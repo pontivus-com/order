@@ -43,7 +43,13 @@ const draftInputForStage = (
 ): DraftHeadInput => {
   if (run !== null) return draftInputForStageRun(runtime, run);
   const runs = listRuns(runtime, workItemId);
-  return { workItemId, stage, runs, events: runs.flatMap((member) => listRunEvents(runtime, member.id)) };
+  return {
+    workItemId,
+    stage,
+    runs,
+    decisions: loadWorkItemDecisions(runtime.database, workItemId),
+    events: runs.flatMap((member) => listRunEvents(runtime, member.id)),
+  };
 };
 const draftDecisionForStage = (
   runtime: CoordinatorRuntime,

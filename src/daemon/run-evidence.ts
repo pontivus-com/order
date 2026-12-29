@@ -176,18 +176,6 @@ export const confirmProviderResultEvidence = (
   return proof;
 };
 
-export const readReferencedEvidence = (runtime: CoordinatorRuntime, runId: RunId, relativePath: string): Uint8Array => {
-  const path = EvidencePathSchema.parse(relativePath);
-  const events = listRunEvents(runtime, runId);
-  const ref = events
-    .flatMap((event) => evidenceRefsInPayload(event.event))
-    .find((candidate) => candidate.relativePath === path);
-  if (ref === undefined) {
-    throw new TypeError("evidence path is not referenced by a persisted RunEvent");
-  }
-  return readEvidenceRef(runtime, runId, ref);
-};
-
 export const evidenceRefAtPath = (
   runtime: CoordinatorRuntime,
   runId: RunId,

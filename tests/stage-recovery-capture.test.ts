@@ -69,9 +69,9 @@ const fixture = (mode: "OPEN" | "QUESTION" | "PROCESSING" | "DELIVERY_RETURN", c
     projectId: "fixture", repositoryRoot, defaultModel: { providerID: "fixture", id: "fixture" }, assignmentOverrides: [], assignmentModels: [], promptOverrides: [], skillOverrides: [],
   }] });
   if (instructions === null) throw new Error("fixture instruction CAS failed");
-  const markdown = renderWorkItemSourceMarkdown({ formatVersion: 1, id: workId, projectId: "fixture", concernIds: [], schemaId: "change-v2" }, "Retained dialogue");
+  const markdown = renderWorkItemSourceMarkdown({ formatVersion: 1, id: workId, projectId: "fixture", concernIds: [], schemaId: "change-v3" }, "Retained dialogue");
   const sourcePath = `docs/order/work-items/${workId}/work-request.md`; mkdirSync(dirname(join(repositoryRoot, sourcePath)), { recursive: true }); writeFileSync(join(repositoryRoot, sourcePath), markdown);
-  const item = WorkItemSchema.parse({ id: workId, projectId: "fixture", repositoryRoot, title: "Retained dialogue", origin: "CREATED", schemaId: "change-v2", sourcePath, sourceSha256: sha256Text(markdown), derivedFromWorkItemId: null, stage: "R1", status: "ACTIVE", outcome: null, concernIds: [], archived: false, createdAt: time });
+  const item = WorkItemSchema.parse({ id: workId, projectId: "fixture", repositoryRoot, title: "Retained dialogue", origin: "CREATED", schemaId: "change-v3", sourcePath, sourceSha256: sha256Text(markdown), derivedFromWorkItemId: null, stage: "R1", status: "ACTIVE", outcome: null, concernIds: [], archived: false, createdAt: time });
   const run = RunSchema.parse({ id: runId, workItemId: workId, executionTaskId: null, stage: "R1", mode: "INTERACTIVE", role: "STAGE", triggerEventId: null, status: mode === "DELIVERY_RETURN" ? "CANCELLED" : mode === "QUESTION" ? "WAITING_FOR_INPUT" : "RUNNING", attempt: 1, baselineCommit, contextHash: hash, providerSessionId: mode === "DELIVERY_RETURN" ? null : "retained-session", terminalClassification: null, startedAt: time, endedAt: mode === "DELIVERY_RETURN" ? time : null });
   storeWorkItem(database, item); storeRun(database, run);
   if (mode !== "PROCESSING") storeWorkItemDecision(database, { id: humanId, workItemId: workId, sequence: 1, occurredAt: time, sourceSha256: item.sourceSha256, event: { tag: "STAGE_DECISION_RECORDED", owningStage: "IDEA", decision: { tag: "START_RESEARCH" } } });

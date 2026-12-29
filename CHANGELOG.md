@@ -6,9 +6,9 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
-- Documented the 0.6.0 implementation steps for Markdown chat, one **Accept findings** action covering the displayed revision, restart-safe reassessment, explicit advancement and standalone WorkItem conversion. Mapped behavioral checks to each step and identified what must be verified before signing.
+- Order 0.6.0 renders chat and Readiness findings as Markdown. **Accept findings** applies the displayed revision across affected documents and starts a fresh assessment in the same conversation. Advancement remains explicit.
 
-- Established a permanent architecture rule for Order 0.6.0 and later. The application accepts current formats only. Incompatible WorkItem changes require a standalone converter. This documentation change ships no converter.
+- Order accepts current formats only. Use the standalone `scripts/convert-work-items.ts` tool offline to preview and convert existing WorkItems before cutover.
 
 - Prefer the current committed document when identical drafts exist. Reuse exact recorded file identities during read-only approval checks so unchanged verification scripts remain in the sign-off package.
 

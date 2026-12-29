@@ -344,11 +344,6 @@ export const MigrateWorkItemDocumentRootSchema = z.strictObject({
   expectedManifestSha256: Sha256Schema,
   targetWorkItemsRoot: RepositoryPathSchema,
 });
-const UnifiedDiffSchema = z
-  .string()
-  .min(1)
-  .refine((value) => value.endsWith("\n"), "unifiedDiff must end with LF");
-
 // Current proposals carry the complete desired document text. Its exact UTF-8
 // bytes are the postimage against the pinned base/absence: no terminal-LF rule
 // and no trim, BOM or line-ending normalization. TextEncoder maps lone
@@ -446,16 +441,7 @@ export type RunEventId = z.infer<typeof RunEventIdSchema>;
 export type CandidateReviewEventId = z.infer<typeof CandidateReviewEventIdSchema>;
 
 export const WorkItemKindSchema = z.enum(["CHANGE", "DEFECT", "INVESTIGATION", "AUDIT"]);
-export const WorkItemSchemaIdSchema = z.enum([
-  "change-v1",
-  "defect-v1",
-  "change-v2",
-  "defect-v2",
-  "investigation-v1",
-  "audit-v1",
-  "investigation-v2",
-  "audit-v2",
-]);
+export const WorkItemSchemaIdSchema = z.enum(["change-v3", "defect-v3", "investigation-v2", "audit-v2"]);
 
 export const isWorkItemSourcePath = (value: string): boolean => {
   if (
@@ -949,6 +935,17 @@ export type ArtifactRef = Readonly<z.infer<typeof ArtifactRefSchema>>;
 // computes the exact admitted tuples from current authority; prompt projection,
 // productive/repair schema and pure admission all consume this same contract.
 export const AdmittedArtifactProposalTupleSchema = z.strictObject({
+  editBases: z
+    .array(
+      z.strictObject({
+        owner: UpstreamReturnStageSchema.exclude(["R3"]),
+        artifactRefId: ArtifactRefIdSchema,
+        targetPath: RepositoryPathSchema,
+        baseSha256: Sha256Schema,
+      }),
+    )
+    .readonly()
+    .optional(),
   role: ArtifactRoleSchema,
   authorityLayer: AuthorityLayerSchema.nullable(),
   targetPath: RepositoryPathSchema,
@@ -958,10 +955,19 @@ export type AdmittedArtifactProposalTuple = Readonly<z.infer<typeof AdmittedArti
 
 type ArtifactProposalCreated = Extract<RunEventPayload, { tag: "ARTIFACT_PROPOSAL_CREATED" }>;
 
-// Current CREATED encoding: content is the complete desired document text and
-// its exact UTF-8 bytes are the postimage. Every draft names the exact head it
-// supersedes (null for the first draft). The two unifiedDiff shapes in the
-// RunEventPayload union below remain decodable immutable history only.
+const editOwner = UpstreamReturnStageSchema.exclude(["R3"]);
+const readinessEdit = z.strictObject({
+  owner: editOwner,
+  artifactRefId: ArtifactRefIdSchema,
+  targetPath: RepositoryPathSchema,
+  baseSha256: Sha256Schema,
+  content: ProposalContentSchema,
+});
+export type ReadinessEdit = z.infer<typeof readinessEdit>;
+export const readinessAssessmentSchema = z.strictObject({
+  result: z.enum(["CLEAR", "FINDINGS"]),
+  edits: z.array(readinessEdit).max(4).readonly(),
+});
 export const ArtifactProposalCreatedContentSchema = z.strictObject({
   tag: z.literal("ARTIFACT_PROPOSAL_CREATED"),
   targetPath: RepositoryPathSchema,
@@ -969,6 +975,7 @@ export const ArtifactProposalCreatedContentSchema = z.strictObject({
   role: ArtifactRoleSchema,
   authorityLayer: AuthorityLayerSchema.nullable(),
   content: ProposalContentSchema,
+  assessment: readinessAssessmentSchema.optional(),
   rationale: z.string(),
   supersedesProposalEventId: RunEventIdSchema.nullable(),
 });
@@ -984,7 +991,19 @@ export const artifactProposalMatchesAdmittedTuple = (
       proposal.role === tuple.role &&
       proposal.authorityLayer === tuple.authorityLayer &&
       proposal.targetPath === tuple.targetPath &&
-      proposal.baseSha256 === tuple.baseSha256,
+      proposal.baseSha256 === tuple.baseSha256 &&
+      (proposal.role === "R3"
+        ? !!proposal.assessment &&
+          proposal.assessment.edits.every((edit) =>
+            tuple.editBases?.some(
+              (b) =>
+                b.owner === edit.owner &&
+                b.artifactRefId === edit.artifactRefId &&
+                b.baseSha256 === edit.baseSha256 &&
+                b.targetPath === edit.targetPath,
+            ),
+          )
+        : !proposal.assessment),
   );
 
 export const ApprovalSchema = z.strictObject({
@@ -1648,20 +1667,14 @@ export const StageDecisionCommandBodySchema = z
 export const StageDecisionCommandSchema = StageDecisionCommandBodySchema;
 export type StageDecisionCommand = Readonly<z.infer<typeof StageDecisionCommandBodySchema>>;
 
-// An authorized in-place readiness repair corrects the exact upstream artifact
-// named by the admitted R3 advisory return target without rerunning a provider
-// or promoting the WorkItem. Every field binds one current fact; no approval or
-// provider assertion is a repair consent.
 export const ReadinessRepairCommandSchema = z.strictObject({
   expectedStage: z.literal("R3"),
   expectedDecisionSequence: z.number().int().nonnegative(),
   expectedSourceSha256: Sha256Schema,
   expectedRunId: RunIdSchema,
   expectedRunEventSequence: z.number().int().positive(),
-  target: ReadinessReturnTargetSchema,
   proposalEventId: RunEventIdSchema,
-  markdown: ProposalContentSchema,
-  justification: qaText,
+  revisionSha256: Sha256Schema,
 });
 export type ReadinessRepairCommand = Readonly<z.infer<typeof ReadinessRepairCommandSchema>>;
 
@@ -1690,13 +1703,19 @@ export const WorkItemDecisionSchema = z.strictObject({
     }),
     z.strictObject({
       tag: z.literal("READINESS_REPAIR_RECORDED"),
-      findingId: z.string().min(1),
-      artifactRefId: ArtifactRefIdSchema,
-      postimageSha256: Sha256Schema,
-      owner: UpstreamReturnStageSchema,
       proposalEventId: RunEventIdSchema,
       consentEventId: RunEventIdSchema,
-      justification: qaText,
+      revisionSha256: Sha256Schema,
+      members: z
+        .array(z.strictObject({ owner: editOwner, artifactRefId: ArtifactRefIdSchema, postimageSha256: Sha256Schema }))
+        .min(1)
+        .max(4)
+        .readonly(),
+    }),
+    z.strictObject({
+      tag: z.literal("HISTORICAL_EVIDENCE"),
+      runId: RunIdSchema,
+      evidence: z.array(EvidenceRefSchema).min(1).readonly(),
     }),
   ]),
 });
@@ -1809,6 +1828,7 @@ const RunEventPayloadBaseSchema = z.union([
     continuedFromRunId: RunIdSchema.optional(),
     acceptedDecisionEventId: RunEventIdSchema.optional(),
     humanDecisionId: RunEventIdSchema.optional(),
+    reassessmentReceiptId: RunEventIdSchema.optional(),
     entryEventId: RunEventIdSchema.nullable(),
     initialEntry: z.boolean(),
   }),
@@ -1873,39 +1893,28 @@ const RunEventPayloadBaseSchema = z.union([
     summary: AgentActivitySummarySchema,
     resource: AgentActivityResourceSchema,
   }),
-  z.strictObject({
-    tag: z.literal("ARTIFACT_PROPOSAL_CREATED"),
-    targetPath: RepositoryPathSchema,
-    baseSha256: Sha256Schema.nullable(),
-    role: ArtifactRoleSchema,
-    authorityLayer: AuthorityLayerSchema.nullable(),
-    unifiedDiff: UnifiedDiffSchema,
-    rationale: z.string(),
-  }),
-  // Retained historical encoding: a superseding unified-diff draft. Immutable
-  // evidence under its original exact proof law, never current provider output.
-  z.strictObject({
-    tag: z.literal("ARTIFACT_PROPOSAL_CREATED"),
-    targetPath: RepositoryPathSchema,
-    baseSha256: Sha256Schema.nullable(),
-    role: ArtifactRoleSchema,
-    authorityLayer: AuthorityLayerSchema.nullable(),
-    unifiedDiff: UnifiedDiffSchema,
-    rationale: z.string(),
-    supersedesProposalEventId: RunEventIdSchema.nullable(),
-  }),
-  // Current encoding: the exact document text is the postimage; no diff
-  // parsing is involved and Git alone owns unified-diff format and application.
   ArtifactProposalCreatedContentSchema,
+  z.strictObject({ tag: z.literal("HISTORICAL_EVIDENCE"), evidence: z.array(EvidenceRefSchema).min(1).readonly() }),
   z.strictObject({
-    tag: z.literal("ARTIFACT_PROPOSAL_ADOPTION_REQUESTED"),
+    tag: z.literal("READINESS_FINDINGS_ACCEPTED"),
     proposalEventId: RunEventIdSchema,
+    revisionSha256: Sha256Schema,
+    expectedRunEventSequence: z.number().int().positive(),
+    expectedDecisionSequence: z.number().int().nonnegative(),
+    expectedSourceSha256: Sha256Schema,
   }),
   z.strictObject({
     tag: z.literal("ARTIFACT_PROPOSAL_ADOPTION_REQUESTED"),
     proposalEventId: RunEventIdSchema,
-    baseGitMode: z.enum(["100644", "100755"]).nullable(),
-    postimageSha256: Sha256Schema,
+    consentEventId: RunEventIdSchema,
+    stageDecisionEventId: z.null(),
+    members: z
+      .array(
+        z.strictObject({ owner: editOwner, baseGitMode: z.enum(["100644", "100755"]), postimageSha256: Sha256Schema }),
+      )
+      .min(1)
+      .max(4)
+      .readonly(),
   }),
   // Current encoding binds the durable intent to the exact human decision
   // (or null for separately consented GOVERNANCE material).
@@ -2127,6 +2136,30 @@ const RunEventPayloadBaseSchema = z.union([
 ]);
 
 export const RunEventPayloadSchema = RunEventPayloadBaseSchema.superRefine((value, ctx) => {
+  if (value.tag === "ARTIFACT_PROPOSAL_CREATED") {
+    const a = value.assessment;
+    if (
+      (value.role === "R3") !== !!a ||
+      (a &&
+        ((a.result === "CLEAR") !== !a.edits.length ||
+          new Set(a.edits.map((e) => e.targetPath)).size !== a.edits.length ||
+          a.edits.some(
+            (edit, n) =>
+              n > 0 && editOwner.options.indexOf(edit.owner) <= editOwner.options.indexOf(a.edits[n - 1].owner),
+          )))
+    )
+      ctx.addIssue({
+        code: "custom",
+        message: "R3 requires one complete assessment with distinct edits in dependency order",
+      });
+  }
+  if (
+    value.tag === "STAGE_STARTED" &&
+    "reassessmentReceiptId" in value &&
+    value.reassessmentReceiptId &&
+    (value.stage !== "R3" || value.continuedFromRunId || value.acceptedDecisionEventId || !value.humanDecisionId)
+  )
+    ctx.addIssue({ code: "custom", message: "invalid independent reassessment" });
   if (value.tag === "STAGE_STARTED" && "entryEventId" in value) {
     if (
       (value.initialEntry &&

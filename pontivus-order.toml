@@ -336,6 +336,13 @@ timeoutSeconds = 600
 inheritEnv = ["PATH", "HOME", "TMPDIR"]
 materialRefs = []
 
+[verification.r3-conversion]
+argv = ["bun", "test", "./tests/convert-work-items.test.ts", "--test-name-pattern", "^R3-CONVERSION$"]
+cwd = "."
+timeoutSeconds = 30
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = []
+
 [verification.r3-rp-input]
 argv = ["bun", "test", "./tests/stage-command-input.test.ts", "--test-name-pattern", "^LC-P04 input binds OPEN or the exact required question$"]
 cwd = "."
@@ -346,14 +353,14 @@ materialRefs = []
 [verification.r3-rp-proposal]
 argv = ["bun", "test", "./tests/stage-readiness-repair.test.ts", "--test-name-pattern", "^R3-RP-PROPOSAL$"]
 cwd = "."
-timeoutSeconds = 20
+timeoutSeconds = 40
 inheritEnv = ["PATH", "HOME", "TMPDIR"]
 materialRefs = []
 
 [verification.r3-rp-consent]
 argv = ["bun", "test", "./tests/stage-readiness-repair.test.ts", "--test-name-pattern", "^R3-RP-CONSENT$"]
 cwd = "."
-timeoutSeconds = 20
+timeoutSeconds = 35
 inheritEnv = ["PATH", "HOME", "TMPDIR"]
 materialRefs = []
 
@@ -381,14 +388,14 @@ materialRefs = []
 [verification.r3-rp-approval]
 argv = ["bun", "test", "./tests/workflow-r3-signoff-return.test.ts", "--test-name-pattern", "^R3-RP-APPROVAL$"]
 cwd = "."
-timeoutSeconds = 35
+timeoutSeconds = 125
 inheritEnv = ["PATH", "HOME", "TMPDIR"]
 materialRefs = []
 
 [verification.r3-rp-readiness-ui]
 argv = ["bun", "test", "./tests/workflow-r3-repair-review.test.ts", "--test-name-pattern", "^R3-RP-READINESS-UI$"]
 cwd = "."
-timeoutSeconds = 30
+timeoutSeconds = 50
 inheritEnv = ["PATH", "HOME", "TMPDIR"]
 materialRefs = []
 

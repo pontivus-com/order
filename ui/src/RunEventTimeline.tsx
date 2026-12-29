@@ -121,7 +121,13 @@ export const RunEventTimeline = ({
           : null;
     const evidence = eventEvidence(event);
     const actions: WorkbenchCommand[] = [];
-    if (proposalId !== null && onOpenProposalReview !== undefined) {
+    if (
+      proposalId !== null &&
+      onOpenProposalReview !== undefined &&
+      selectedEvents.some(
+        (candidate) => candidate.id === proposalId && candidate.event.tag === "ARTIFACT_PROPOSAL_CREATED",
+      )
+    ) {
       actions.push({
         id: "proposal",
         label: "Inspect proposed document change",

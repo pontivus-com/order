@@ -654,12 +654,13 @@ export const conformanceEventMatchesRepair = (
     payload.tag !== "CONFORMANCE_PASSED" ||
     receipt.event.tag !== "READINESS_REPAIR_RECORDED" ||
     payload.repairReceiptEventId !== receipt.id ||
-    payload.stage !== receipt.event.owner ||
+    payload.stage !== artifact.role ||
     payload.contextHash !== contextHash ||
     payload.outputArtifactRefIds.length !== 1 ||
     payload.outputArtifactRefIds[0] !== artifact.id ||
-    artifact.id !== receipt.event.artifactRefId ||
-    artifact.sha256 !== receipt.event.postimageSha256 ||
+    !receipt.event.members.some(
+      (m) => m.owner === artifact.role && m.artifactRefId === artifact.id && m.postimageSha256 === artifact.sha256,
+    ) ||
     payload.evidence.length === 0
   )
     return false;

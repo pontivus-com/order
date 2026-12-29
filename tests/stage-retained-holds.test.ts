@@ -49,15 +49,15 @@ const fixture = async (mode: "GOVERNING" | "ALIAS_UNRESOLVED" | "ALIAS_RESUMED" 
   const runtime = createCoordinatorRuntime(database, state, { PATH: process.env.PATH, PONTIVUS_ORDER_OPENCODE_BIN: "/home/vagrant/.opencode/bin/opencode" }, writeOrderConfig(state, { version: 5, repositoryRoots: [project], projectReferences: [] })); fixtures.push({ root, runtime });
   const initial = readAgentInstructionsState(state);
   if (writeAgentInstructionsExpected(state, initial.sha256, { ...initial.configuration, projectSettings: [{ projectId: "fixture", repositoryRoot: project, defaultModel: { providerID: "fixture", id: "fixture" }, assignmentOverrides: [], assignmentModels: [], promptOverrides: [], skillOverrides: [] }] }) === null) throw new Error("fixture Project CAS failed");
-  const created = await createWorkItemFromSource(runtime, { projectId: "fixture", schemaId: "change-v2", title: "Retained recovery", concernIds: [] }); updateWorkItemLifecycle(database, created.id, { stage: "R1", status: "ACTIVE", outcome: null });
-  const item = loadWorkItem(database, created.id), research = stageTemplateForSchema("change-v2", "R1")!, hash = sha256Text(research), path = `docs/order/work-items/${item.id}/research.md`;
+  const created = await createWorkItemFromSource(runtime, { projectId: "fixture", schemaId: "change-v3", title: "Retained recovery", concernIds: [] }); updateWorkItemLifecycle(database, created.id, { stage: "R1", status: "ACTIVE", outcome: null });
+  const item = loadWorkItem(database, created.id), research = stageTemplateForSchema("change-v3", "R1")!, hash = sha256Text(research), path = `docs/order/work-items/${item.id}/research.md`;
   writeFileSync(join(project, path), research);
   const artifact = ArtifactRefSchema.parse({ id: artifactId, workItemId: item.id, repositoryPath: path, role: "R1", authorityLayer: null, sha256: hash, gitCommit: null }); storeArtifact(database, artifact);
-  const contextHash = (await resolveStageContextState(runtime, item, "R1", false, artifact)).context.contextHash, lines = research.replace(/\n$/, "").split("\n"), instructions = readAgentInstructionsState(state);
+  const contextHash = (await resolveStageContextState(runtime, item, "R1", false, artifact)).context.contextHash, instructions = readAgentInstructionsState(state);
   const method = toProjectMethod(selectProjectEffectiveMethod({ config: instructions.configuration, projectId: item.projectId, repositoryRoot: project, kind: "CHANGE", stage: "R1", role: "STAGE", qa: false, concernIds: [], sha256Text }).method, item, []);
   const histories: readonly (readonly RunEventPayload[])[] = [
     [{ tag: "STAGE_STARTED", stage: "R1", mode: "INTERACTIVE", contextHash, entryEventId: entry, initialEntry: true },
-      { tag: "ARTIFACT_PROPOSAL_CREATED", targetPath: path, baseSha256: null, role: "R1", authorityLayer: null, unifiedDiff: `--- /dev/null\n+++ b/${path}\n@@ -0,0 +1,${lines.length} @@\n${lines.map(line => `+${line}`).join("\n")}\n`, rationale: "Research", supersedesProposalEventId: null },
+      { tag: "ARTIFACT_PROPOSAL_CREATED", targetPath: path, baseSha256: null, role: "R1", authorityLayer: null, content: research, rationale: "Research", supersedesProposalEventId: null },
       { tag: "STAGE_OUTCOME_PROPOSED", completion: { stage: "R1", outcome: "CONFIRMED" } }, { tag: "STAGE_DECISION_RECORDED", owningStage: "R1", decision: { tag: "ACCEPT", outcomeEventId: outcome, target: { tag: "PROPOSAL", proposalEventId: proposal } } },
       { tag: "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED", proposalEventId: proposal, baseGitMode: null, postimageSha256: hash, stageDecisionEventId: decision }, { tag: "ARTIFACT_PROPOSAL_DISPOSITIONED", proposalEventId: proposal, disposition: "ADOPTED", adoptedArtifactRefId: artifactId }],
     [{ tag: "STAGE_STARTED", stage: "R1", mode: "INTERACTIVE", contextHash, entryEventId: entry, initialEntry: false, continuedFromRunId: ids[0], acceptedDecisionEventId: decision }],

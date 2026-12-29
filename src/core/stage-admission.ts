@@ -3,7 +3,6 @@ import {
   latestCurrentStageRun,
   orderedEvents,
   currentReadinessFinding,
-  originalRepairFinding,
   classifyStageInput,
   isProviderTurnTrigger,
 } from "./canonical.ts";
@@ -207,7 +206,7 @@ export const stageRunInteraction = (run: Run, events: readonly RunEvent[]): Stag
  * Independent attempts do not erase consent; a later lawful return to the
  * same stage has a different entry identity. All facts are canonical Runs/events. */
 export const unfinishedAcceptedStageCustody = (
-  input: DraftHeadInput,
+  input: Omit<DraftHeadInput, "decisions">,
 ): readonly [decision: RunEvent, predecessor: Run] | null => {
   const owned = input.runs.filter(
     (run) => run.workItemId === input.workItemId && run.role === "STAGE" && run.stage === input.stage,
@@ -563,7 +562,7 @@ export const unfinishedAcceptedStageCustody = (
   return decision === null ? null : [decision, latest];
 };
 
-export const unfinishedAcceptedStageDecision = (input: DraftHeadInput): RunEvent | null =>
+export const unfinishedAcceptedStageDecision = (input: Omit<DraftHeadInput, "decisions">): RunEvent | null =>
   unfinishedAcceptedStageCustody(input)?.[0] ?? null;
 
 /** Shared stage-local projection for admission, recovery and UI consumers. */
@@ -590,15 +589,9 @@ export const stageInputIsAdmitted = (interaction: StageRunInteraction, requestEv
 };
 type ArtifactProposalPayload = Extract<RunEventPayload, { tag: "ARTIFACT_PROPOSAL_CREATED" }>;
 type CurrentContentProposal = ArtifactProposalPayload & { readonly content: string };
-type HistoricalPatchProposal = ArtifactProposalPayload & { readonly unifiedDiff: string };
-
 /** Current content-bearing proposal: its exact UTF-8 bytes are the postimage. */
 export const proposalIsCurrentContent = (payload: RunEventPayload): payload is CurrentContentProposal =>
   payload.tag === "ARTIFACT_PROPOSAL_CREATED" && "content" in payload;
-/** Retained unified-diff proposal: immutable evidence, never a current draft. */
-export const proposalIsHistoricalPatch = (payload: RunEventPayload): payload is HistoricalPatchProposal =>
-  payload.tag === "ARTIFACT_PROPOSAL_CREATED" && "unifiedDiff" in payload;
-
 type PermanentAuthorityProposalAdmission = (proposal: ArtifactProposalPayload) => boolean;
 const artifactProposalPayload = (run: Run, payload: RunEventPayload): payload is ArtifactProposalPayload => {
   if (payload.tag !== "ARTIFACT_PROPOSAL_CREATED") return false;
@@ -613,11 +606,9 @@ const artifactProposalPayload = (run: Run, payload: RunEventPayload): payload is
   }
   return true;
 };
-type WorkingDraft = Extract<RunEventPayload, { tag: "ARTIFACT_PROPOSAL_CREATED" }> & {
-  readonly supersedesProposalEventId?: RunEventId | null;
-};
+type WorkingDraft = Extract<RunEventPayload, { tag: "ARTIFACT_PROPOSAL_CREATED" }>;
 const draftSupersedes = (event: RunEvent): RunEventId | null | undefined =>
-  event.event.tag === "ARTIFACT_PROPOSAL_CREATED" ? (event.event as WorkingDraft).supersedesProposalEventId : undefined;
+  event.event.tag === "ARTIFACT_PROPOSAL_CREATED" ? event.event.supersedesProposalEventId : undefined;
 
 /** P6 §11: the one admitted current working-draft head over the exact linked
  * STAGE lineage. Callers pass the admitted linked runs and their events; the
@@ -643,6 +634,7 @@ export const currentLifecycleOutput = (
   return distinct.values().next().value ?? null;
 };
 export type DraftHeadInput = Readonly<{
+  decisions: readonly WorkItemDecision[];
   workItemId: WorkItemId;
   stage: AdmittedDraftStage;
   runs: readonly Run[];
@@ -712,15 +704,6 @@ export const currentUnacceptedDraftHead = (input: DraftHeadInput): CurrentDraftH
   const admittedRunIds = new Set(chain.map((run) => run.id));
   const events = input.events.filter((event) => admittedRunIds.has(event.runId));
   const created = events.filter((event) => event.event.tag === "ARTIFACT_PROPOSAL_CREATED");
-  // Explicitly separate the current content path from the retained patch path.
-  // Both share this single head/supersession identity owner; the historical
-  // patch encoding is immutable evidence and is never parsed, repaired or
-  // normalized here (Git alone owns unified-diff format and application).
-  const currentContent = created.filter((event) => proposalIsCurrentContent(event.event));
-  const historicalPatch = created.filter((event) => proposalIsHistoricalPatch(event.event));
-  if (currentContent.length + historicalPatch.length !== created.length) {
-    throw new TypeError("unrecognized artifact proposal encoding");
-  }
   const controls = events.filter(
     (event) =>
       event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" ||
@@ -734,7 +717,13 @@ export const currentUnacceptedDraftHead = (input: DraftHeadInput): CurrentDraftH
     )
       continue;
     const proposal = proposalById.get(control.event.proposalEventId);
-    if (proposal === undefined || control.runId !== proposal.runId || control.sequence <= proposal.sequence) {
+    if (
+      proposal === undefined ||
+      (control.runId !== proposal.runId
+        ? !("members" in control.event) ||
+          chain.findIndex((r) => r.id === control.runId) >= chain.findIndex((r) => r.id === proposal.runId)
+        : control.sequence <= proposal.sequence)
+    ) {
       throw new TypeError("proposal control event lacks its exact prior proposal");
     }
   }
@@ -769,16 +758,30 @@ export const currentUnacceptedDraftHead = (input: DraftHeadInput): CurrentDraftH
       throw new TypeError("rejected proposal cannot have adoption intent");
     }
   }
-  const currentEncoding = created.filter((event) => draftSupersedes(event) !== undefined);
   const superseded = new Set<RunEventId>();
-  for (const event of currentEncoding) {
+  for (const event of created) {
     const prior = draftSupersedes(event);
     if (prior === null || prior === undefined) continue;
     if (!proposalById.has(prior)) throw new TypeError("draft supersedes a foreign proposal");
     superseded.add(prior);
   }
-  // Retained historical unifiedDiff CREATEDs keep their original meaning. One
-  // can be the sole current head until a current content draft names it exactly.
+  for (const intent of adoptionByProposal.values()) {
+    const payload = intent.event;
+    if (payload.tag !== "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" || !("members" in payload)) continue;
+    const receipt = input.decisions.find(
+      (d) =>
+        d.workItemId === input.workItemId &&
+        d.event.tag === "READINESS_REPAIR_RECORDED" &&
+        d.event.proposalEventId === payload.proposalEventId,
+    );
+    if (!receipt) continue;
+    const consent = events.find(
+      (e) => e.id === payload.consentEventId && e.runId === intent.runId && e.sequence === intent.sequence - 1,
+    );
+    if (!consent || !setReceiptMatchesIntent(receipt, consent, intent))
+      throw new TypeError("inconsistent findings receipt");
+    disposed.add(payload.proposalEventId);
+  }
   const heads = created.filter((event) => !superseded.has(event.id) && !disposed.has(event.id));
   if (heads.length === 0) return null;
   if (heads.length !== 1) throw new TypeError("linked draft lineage has multiple unaccepted heads");
@@ -826,8 +829,7 @@ const adoptionIntentForProposal = (
       event.event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" &&
       event.event.proposalEventId === proposal.id &&
       admittedRunIds.has(event.runId) &&
-      event.runId === proposal.runId &&
-      event.sequence > proposal.sequence,
+      ("members" in event.event || (event.runId === proposal.runId && event.sequence > proposal.sequence)),
   );
   if (intents.length > 1) throw new TypeError("proposal has duplicate adoption intent");
   return intents[0];
@@ -863,11 +865,10 @@ export const deriveProposalDecision = (input: DraftHeadInput): ProposalDecision 
 };
 
 /** P6 §11.1: a replacement is one complete content document against the same
- * proved base, naming the exact current unaccepted head. A sole retained
- * historical patch CREATED keeps its first-draft meaning; durable publication
+ * proved base, naming the exact current unaccepted head. Durable publication
  * intent is never superseded. */
 export const proposalSupersessionIsAdmitted = (input: DraftHeadInput, proposal: WorkingDraft, run: Run): boolean => {
-  if (proposal.supersedesProposalEventId === undefined || admittedDraftChain(input)[0]?.id !== run.id) return false;
+  if (admittedDraftChain(input)[0]?.id !== run.id) return false;
   if (deriveProposalDecision(input).tag === "ADOPTION_IN_PROGRESS") return false;
   const head = currentUnacceptedDraftHead(input);
   if (head === null) return proposal.supersedesProposalEventId === null;
@@ -987,6 +988,7 @@ export const stageDecisionInputForCurrent = (
         : null,
     expectedRunEventSequence: own.at(-1)?.sequence ?? 0,
     draftInput: {
+      decisions,
       workItemId: workItem.id,
       stage,
       runs: runs.filter((member) => stageRunBelongsToHumanDecision(member, events, decisions)),
@@ -1112,11 +1114,14 @@ const decisionTargetIsCurrent = (
       return (
         head !== null &&
         head.proposal.id === target.proposalEventId &&
+        (input.workItem.stage !== "R3" || readinessAssessmentIsCurrent(input.draftInput, head.proposal)) &&
         head.proposal.event.tag === "ARTIFACT_PROPOSAL_CREATED" &&
         head.proposal.event.role === input.workItem.stage &&
         head.proposal.event.authorityLayer === null
       );
     case "ARTIFACT": {
+      // A retained review file cannot stand in for a current assessment.
+      if (input.workItem.stage === "R3") return false;
       // Resolve the reviewed target through the existing stage material owner,
       // not through a WorkItem-wide artifact scan. A historical same-stage
       // ArtifactRef, changed bytes or mismatched owner cannot be reviewed again.
@@ -1240,6 +1245,7 @@ const draftInputForRun = (run: Run, events: readonly RunEvent[]): DraftHeadInput
   workItemId: run.workItemId,
   stage: run.stage as AdmittedDraftStage,
   runs: [run],
+  decisions: [],
   events,
 });
 
@@ -1264,14 +1270,7 @@ export const stageRunInputRefusal = (
     return "human input is unavailable while a publication intent owns the draft";
   if (unfinishedAcceptedStageDecision(lineage) !== null) return "accepted stage conformance owns this interaction";
   const refusal = "human input is not admitted by the current STAGE interaction";
-  const findingRequest = interaction.tag === "OPEN" && currentReadinessFinding(run, history)?.id === requestEventId;
-  if (
-    findingRequest &&
-    decision.tag === "PENDING" &&
-    admittedReadinessRepairProposal(run.workItemId, run, lineage.events, lineage.runs) === null
-  )
-    return "Resolve the current draft before requesting an upstream correction";
-  if (!findingRequest && !stageInputIsAdmitted(interaction, requestEventId)) return refusal;
+  if (!stageInputIsAdmitted(interaction, requestEventId)) return refusal;
   if (interaction.tag !== "OPEN") return null;
   const trigger = history.findLast((event) => isProviderTurnTrigger(run, event, history));
   return trigger !== undefined &&
@@ -1380,24 +1379,10 @@ export const stageProviderBatchRejectionCode = (
   if (proposal?.tag === "ARTIFACT_PROPOSAL_CREATED") {
     const lifecycleProposal = proposal.role === run.stage;
     const permanentAuthorityProposal = permanentAuthorityProposalIsAdmitted(proposal);
-    const repair =
-      run.stage === "R3" &&
-      !lifecycleProposal &&
-      proposalIsCurrentContent(proposal) &&
-      proposal.authorityLayer === null &&
-      proposal.role !== "GOVERNANCE" &&
-      admittedProposalTuples !== undefined &&
-      artifactProposalMatchesAdmittedTuple(proposal, admittedProposalTuples);
-    if (repair && outcomes.length > 0) return "PROPOSAL_WITH_CONTROL";
-    if (!lifecycleProposal && !permanentAuthorityProposal && !repair) {
-      return "PROPOSAL_ROLE_MISMATCH";
-    }
-    // P6 §10/§11.1: a replacement must name the exact current unaccepted head
-    // of the admitted authoring chain. A retained historical patch first draft
-    // may be that head; current content proposals always carry the explicit field.
-    const draft = proposal as WorkingDraft;
+    if (!lifecycleProposal && !permanentAuthorityProposal) return "PROPOSAL_ROLE_MISMATCH";
+    if (proposal.role === "R3" && controlling !== 0) return "PROPOSAL_WITH_CONTROL";
     const input = draftInput ?? draftInputForRun(run, priorEvents);
-    if (draft.supersedesProposalEventId === undefined || !proposalSupersessionIsAdmitted(input, draft, run)) {
+    if (!proposalSupersessionIsAdmitted(input, proposal, run)) {
       return "STALE_DRAFT_SUPERSESSION";
     }
     // P6 §25: role/layer/path/base are one correlated identity computed from
@@ -1600,47 +1585,45 @@ export const admittedReadinessReturnTarget = (
   return run.workItemId === workItemId ? (currentReadinessFinding(run, events)?.target ?? null) : null;
 };
 
-export const admittedReadinessRepairRequestTarget = (
-  workItemId: WorkItemId,
-  run: Run,
-  events: readonly RunEvent[],
-  triggeringEventId: RunEventId,
-): ReadinessReturnTarget | null => {
-  const history = orderedEvents(run, runEventsOf(events, run.id));
-  const trigger = history.findLast((event) => isProviderTurnTrigger(run, event, history));
+export const readinessAssessmentIsCurrent = (input: DraftHeadInput, proposal: RunEvent): boolean => {
+  const chain = admittedDraftChain(input);
+  const current = chain[0];
   if (
-    trigger?.id !== triggeringEventId ||
-    classifyStageInput(run, trigger, history) !== "REPAIR_REQUEST" ||
-    trigger.event.tag !== "HUMAN_INPUT_RECEIVED" ||
-    currentReadinessFinding(run, history)?.id !== trigger.event.requestEventId ||
-    history.some(
-      (event) =>
-        event.sequence > trigger.sequence &&
-        (event.event.tag === "AGENT_MESSAGE_FINAL" ||
-          event.event.tag === "ARTIFACT_PROPOSAL_CREATED" ||
-          event.event.tag === "STAGE_COMPLETED" ||
-          event.event.tag === "STAGE_BLOCKED"),
-    ) ||
-    unresolvedInputRequests(run, history).length !== 0
+    current?.stage !== "R3" ||
+    current.status !== "RUNNING" ||
+    proposal.event.tag !== "ARTIFACT_PROPOSAL_CREATED" ||
+    proposal.event.role !== "R3" ||
+    !proposal.event.assessment
   )
-    return null;
-  return admittedReadinessReturnTarget(workItemId, run, history);
-};
-
-export const admittedReadinessRepairProposal = (
-  workItemId: WorkItemId,
-  run: Run,
-  events: readonly RunEvent[],
-  runs: readonly Run[] = [run],
-) => {
-  const finding = currentReadinessFinding(run, events);
-  if (run.workItemId !== workItemId || !finding) return null;
-  const decision = deriveProposalDecision({ workItemId, stage: "R3", runs, events });
-  if (decision.tag !== "PENDING") return null;
-  const proposal = events.find((event) => event.id === decision.proposalEventId);
-  if (!proposal || !proposalIsCurrentContent(proposal.event)) return null;
-  if (originalRepairFinding(run, events, proposal)?.id !== finding.id) return null;
-  return { target: finding.target, proposal: proposal.event, proposalEventId: proposal.id };
+    return false;
+  // An explanation on a retry cannot validate a failed assessment update.
+  const producer = chain.findIndex((run) => run.id === proposal.runId);
+  if (
+    producer < 0 ||
+    chain
+      .slice(0, producer + 1)
+      .some(
+        (run) =>
+          run.status === "FAILED" &&
+          runEventsOf(input.events, run.id).some(
+            (e) =>
+              e.event.tag === "HUMAN_INPUT_RECEIVED" && (run.id !== proposal.runId || e.sequence > proposal.sequence),
+          ),
+      )
+  )
+    return false;
+  const history = runEventsOf(input.events, current.id);
+  if (
+    stageRunInteraction(current, history).tag !== "OPEN" ||
+    currentUnacceptedDraftHead(input)?.proposal.id !== proposal.id ||
+    deriveProposalDecision(input).tag !== "PENDING"
+  )
+    return false;
+  const trigger = history.findLast((e) => isProviderTurnTrigger(current, e, history));
+  return (
+    !!trigger &&
+    history.some((e) => e.sequence > trigger.sequence && e.event.tag === "AGENT_MESSAGE_FINAL" && e.event.text.trim())
+  );
 };
 
 export const readinessReturnTargetIsAdmitted = (
@@ -1676,46 +1659,28 @@ export const readinessTargetMaterialIsCurrent = (
 };
 
 /** Admission over the exact pre-consent history, also used for intent recovery. */
-export const readinessRepairIsAdmitted = (
-  workItem: Pick<WorkItem, "id" | "schemaId" | "stage" | "status">,
-  target: ReadinessReturnTarget,
-  runs: readonly Run[],
-  events: readonly RunEvent[],
-  decisions: readonly WorkItemDecision[],
-  artifacts: readonly ArtifactRef[],
-  proposalEventId: RunEventId,
-  postimage: string,
-): boolean => {
-  if (workItem.stage !== "R3" || workItem.status !== "ACTIVE") return false;
-  const r3Run = currentStageConformanceRun(workItem, "R3", runs, events);
-  if (
-    r3Run === null ||
-    r3Run.status !== "RUNNING" ||
-    stageRunInteraction(r3Run, events).tag !== "OPEN" ||
-    !latestHumanStageDecision(workItem.id, decisions) ||
-    !stageRunBelongsToHumanDecision(r3Run, events, decisions)
-  )
-    return false;
-  const admitted = admittedReadinessRepairProposal(workItem.id, r3Run, events, runs);
-  if (
-    !admitted ||
-    admitted.proposalEventId !== proposalEventId ||
-    canonicalJson(admitted.target) !== canonicalJson(target) ||
-    admitted.proposal.content !== postimage
-  )
-    return false;
-
-  if (!readinessTargetMaterialIsCurrent(target, workItem.id, artifacts)) return false;
-  if (
-    runs.some(
-      (member) =>
-        member.id !== r3Run.id &&
-        member.workItemId === workItem.id &&
-        (member.status === "RUNNING" || member.status === "WAITING_FOR_INPUT"),
-    )
-  )
-    return false;
-  return unresolvedStageSaveRequest(events) === null && unsettledHumanStagePublications(decisions, events).length === 0;
+export const setReceiptMatchesIntent = (receipt: WorkItemDecision, consent: RunEvent, intent: RunEvent) => {
+  const r = receipt.event,
+    c = consent.event,
+    i = intent.event;
+  return (
+    r.tag === "READINESS_REPAIR_RECORDED" &&
+    c.tag === "READINESS_FINDINGS_ACCEPTED" &&
+    i.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" &&
+    "members" in i &&
+    consent.runId === intent.runId &&
+    intent.sequence === consent.sequence + 1 &&
+    c.expectedRunEventSequence === consent.sequence - 1 &&
+    receipt.sourceSha256 === c.expectedSourceSha256 &&
+    receipt.sequence === c.expectedDecisionSequence + 1 &&
+    c.revisionSha256 === r.revisionSha256 &&
+    r.proposalEventId === i.proposalEventId &&
+    c.proposalEventId === r.proposalEventId &&
+    i.consentEventId === consent.id &&
+    r.consentEventId === consent.id &&
+    r.members.length === i.members.length &&
+    r.members.every((m, n) => m.owner === i.members[n].owner && m.postimageSha256 === i.members[n].postimageSha256)
+  );
 };
 
 // Receipt order, never Run-local sequences, controls current human consent.
@@ -1728,7 +1693,8 @@ export const latestStageAuthorityDecision = (
   decisions.findLast((receipt) => {
     if (receipt.workItemId !== workItemId) return false;
     const event = receipt.event;
-    if (event.tag === "READINESS_REPAIR_RECORDED") return event.owner === owner;
+    if (event.tag === "READINESS_REPAIR_RECORDED") return event.members.some((m) => m.owner === owner);
+    if (event.tag !== "STAGE_DECISION_RECORDED") return false;
     return (
       event.owningStage === owner ||
       (event.decision.tag === "RETURN" && stageRank(event.decision.returnTo) <= stageRank(owner))
@@ -1750,7 +1716,8 @@ export const readinessRepairReceiptArtifact = (
 ): ArtifactRef | null => {
   const receipt = latestStageAuthorityDecision(workItem.id, owner, decisions);
   if (receipt?.event.tag !== "READINESS_REPAIR_RECORDED" || receipt.sourceSha256 !== workItem.sourceSha256) return null;
-  const event = receipt.event;
+  const event = receipt.event.members.find((m) => m.owner === owner);
+  if (!event) return null;
   const artifact = artifacts.find((member) => member.id === event.artifactRefId);
   if (
     artifact === undefined ||
@@ -1767,20 +1734,24 @@ export const readinessRepairReceiptArtifact = (
 /**
  * The original producing Run retains the reviewed Markdown under both event ids.
  */
-export const repairEvidencePath = (proposalEventId: RunEventId, consentEventId: RunEventId) =>
-  `readiness-repair/${proposalEventId}/${consentEventId}.md`;
+export const repairEvidencePath = (
+  proposalEventId: RunEventId,
+  consentEventId: RunEventId,
+  owner: ArtifactRef["role"],
+) => `readiness-repair/${proposalEventId}/${consentEventId}/${owner}.md`;
 
 export const repairEvidenceForReceipt = (receipt: WorkItemDecision, artifact: ArtifactRef): readonly EvidenceRef[] => {
   if (
     receipt.event.tag !== "READINESS_REPAIR_RECORDED" ||
-    artifact.id !== receipt.event.artifactRefId ||
-    artifact.sha256 !== receipt.event.postimageSha256
+    !receipt.event.members.some(
+      (m) => m.owner === artifact.role && artifact.id === m.artifactRefId && artifact.sha256 === m.postimageSha256,
+    )
   )
     return [];
   return [
     Object.freeze({
-      relativePath: repairEvidencePath(receipt.event.proposalEventId, receipt.event.consentEventId),
-      sha256: receipt.event.postimageSha256,
+      relativePath: repairEvidencePath(receipt.event.proposalEventId, receipt.event.consentEventId, artifact.role),
+      sha256: artifact.sha256,
       mediaType: "text/markdown; charset=utf-8",
     }),
   ];
@@ -1804,45 +1775,37 @@ export const repairReceiptHistory = (
   )
     return null;
   const history = orderedEvents(run, runEventsOf(events, run.id));
-  const proposal = history.find((member) => member.id === event.proposalEventId);
-  if (!proposal) return null;
-  const finding = originalRepairFinding(run, history, proposal);
-  const index = history.findIndex((member) => member.id === event.consentEventId);
-  if (index < 0) return null;
-  const [consent, intent, adoption, proof] = history.slice(index);
+  const proposal = events.find((e) => e.id === event.proposalEventId);
+  const consent = history.find((e) => e.id === event.consentEventId);
+  const intent = history.find((e) => e.sequence === (consent?.sequence ?? 0) + 1);
+  const target =
+    proposal?.event.tag === "ARTIFACT_PROPOSAL_CREATED"
+      ? proposal.event.assessment?.edits.find((e) => e.owner === artifact.role)
+      : undefined;
+  const proofs = history.filter(
+    (e) =>
+      e.event.tag === "CONFORMANCE_PASSED" &&
+      e.event.repairReceiptEventId === receipt.id &&
+      e.event.stage === artifact.role,
+  );
+  const proof = proofs[0];
   if (
-    !finding ||
-    finding.target.findingId !== event.findingId ||
-    finding.target.role !== event.owner ||
+    !target ||
+    target.targetPath !== artifact.repositoryPath ||
     artifact.workItemId !== receipt.workItemId ||
-    artifact.role !== event.owner ||
     artifact.authorityLayer !== null ||
     artifact.orderSource !== undefined ||
-    artifact.repositoryPath !== finding.target.repositoryPath ||
-    consent?.event.tag !== "HUMAN_INPUT_RECEIVED" ||
-    consent.event.requestEventId !== proposal.id ||
-    consent.event.text !== event.justification ||
-    classifyStageInput(run, consent, history) !== "REPAIR_CONSENT" ||
-    intent?.event.tag !== "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" ||
-    !("postimageSha256" in intent.event) ||
-    intent.event.postimageSha256 !== artifact.sha256 ||
-    intent.event.baseGitMode === null ||
-    adoption?.event.tag !== "ARTIFACT_PROPOSAL_DISPOSITIONED" ||
-    adoption.event.proposalEventId !== proposal.id ||
-    adoption.event.disposition !== "ADOPTED" ||
-    adoption.event.adoptedArtifactRefId !== artifact.id ||
-    proof?.event.tag !== "CONFORMANCE_PASSED" ||
+    !consent ||
+    !intent ||
+    !setReceiptMatchesIntent(receipt, consent, intent) ||
+    proofs.length !== 1 ||
+    proof.event.tag !== "CONFORMANCE_PASSED" ||
+    proof.sequence <= intent.sequence ||
     !conformanceEventMatchesRepair(proof.event, receipt, artifact, proof.event.contextHash) ||
-    canonicalJson(proof.event.evidence) !== canonicalJson(repairEvidenceForReceipt(receipt, artifact)) ||
-    history.some(
-      (member) =>
-        member.id !== proof.id &&
-        member.event.tag === "CONFORMANCE_PASSED" &&
-        member.event.repairReceiptEventId === receipt.id,
-    )
+    canonicalJson(proof.event.evidence) !== canonicalJson(repairEvidenceForReceipt(receipt, artifact))
   )
     return null;
-  return { run, target: finding.target, consent, artifact, conformance: proof.event };
+  return { run, target, consent, artifact, conformance: proof.event };
 };
 
 export const admittedRepairCompletion = (
@@ -1855,7 +1818,10 @@ export const admittedRepairCompletion = (
 ): Extract<RunEventPayload, { tag: "STAGE_COMPLETED" }> | null => {
   const conformance = events.find(
     (member) =>
-      member.runId === run.id && member.event.tag === "CONFORMANCE_PASSED" && member.event.repairReceiptEventId != null,
+      member.runId === run.id &&
+      member.event.tag === "CONFORMANCE_PASSED" &&
+      member.event.contextHash === contextHash &&
+      member.event.repairReceiptEventId != null,
   );
   if (conformance?.event.tag !== "CONFORMANCE_PASSED") return null;
   const owner = conformance.event.stage;
@@ -1867,7 +1833,7 @@ export const admittedRepairCompletion = (
     receipt.event.tag !== "READINESS_REPAIR_RECORDED"
   )
     return null;
-  const { artifactRefId } = receipt.event;
+  const artifactRefId = receipt.event.members.find((m) => m.owner === owner)?.artifactRefId;
   const artifact = artifacts.find((member) => member.id === artifactRefId);
   if (!artifact || repairReceiptHistory(receipt, artifact, run, events)?.conformance.contextHash !== contextHash)
     return null;
@@ -2595,7 +2561,13 @@ export const currentSettledStageWriteFence = (
     return null;
   const run = latestCurrentStageRun(workItem, runs);
   if (run === null) return null;
-  const decision = deriveProposalDecision({ workItemId: workItem.id, stage: workItem.stage, runs, events });
+  const decision = deriveProposalDecision({
+    workItemId: workItem.id,
+    stage: workItem.stage,
+    runs,
+    events,
+    decisions: [],
+  });
   const fence: SettledStageWriteFence = {
     expectedStage: workItem.stage,
     expectedRunId: run.id,
@@ -2624,7 +2596,7 @@ export const settledStageWriteFenceIsAdmitted = (
     if (!activeLifecycleRun(run)) return false;
     if ((own.at(-1)?.sequence ?? 0) !== fence.expectedRunEventSequence || stageRunInteraction(run, own).tag !== "OPEN")
       return false;
-    const draft = { workItemId: workItem.id, stage: fence.expectedStage, runs, events };
+    const draft = { workItemId: workItem.id, stage: fence.expectedStage, runs, events, decisions: [] };
     const decision = deriveProposalDecision(draft);
     if (
       decision.tag === "ADOPTION_IN_PROGRESS" ||

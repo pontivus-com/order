@@ -125,7 +125,6 @@ export const deriveReachedStages = (
   workItem: WorkItem,
   runs: readonly Run[],
   events: readonly RunEvent[],
-  artifacts: readonly ArtifactRef[],
   approvals: readonly Approval[],
   reviewEvents: readonly CandidateReviewEvent[] = [],
   decisions: readonly WorkItemDecision[] = [],
@@ -139,9 +138,10 @@ export const deriveReachedStages = (
   for (const receipt of decisions) {
     if (receipt.workItemId !== workItem.id) continue;
     if (receipt.event.tag === "READINESS_REPAIR_RECORDED") {
-      reached.add(receipt.event.owner);
+      for (const m of receipt.event.members) reached.add(m.owner);
       continue;
     }
+    if (receipt.event.tag !== "STAGE_DECISION_RECORDED") continue;
     reached.add(receipt.event.owningStage);
     const decision = receipt.event.decision;
     reached.add(
@@ -268,10 +268,17 @@ export const artifactHasCurrentStageConformance = (
     );
   if (selected.sourceSha256 !== workItemSourceSha256) return false;
   if (selected.event.tag === "READINESS_REPAIR_RECORDED") {
-    if (selected.event.artifactRefId !== artifact.id || selected.event.postimageSha256 !== artifact.sha256)
+    if (
+      !selected.event.members.some(
+        (m) => m.owner === owner && m.artifactRefId === artifact.id && m.postimageSha256 === artifact.sha256,
+      )
+    )
       return false;
     const matching = events.filter(
-      (member) => member.event.tag === "CONFORMANCE_PASSED" && member.event.repairReceiptEventId === selected.id,
+      (member) =>
+        member.event.tag === "CONFORMANCE_PASSED" &&
+        member.event.repairReceiptEventId === selected.id &&
+        member.event.stage === owner,
     );
     const proof = matching[0];
     if (matching.length !== 1 || proof?.event.tag !== "CONFORMANCE_PASSED") return false;

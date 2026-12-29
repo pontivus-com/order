@@ -1196,6 +1196,16 @@ export const WorkItemContext = ({
                           label: "Authority layer",
                           value: <code>{selectedProposalEvent.event.authorityLayer}</code>,
                         },
+                        ...(selectedProposalEvent.event.assessment?.edits ?? []).map((edit) => ({
+                          id: `proposal-edit-${edit.artifactRefId}`,
+                          label: `${edit.owner} reviewed base`,
+                          value: (
+                            <>
+                              <code>{edit.targetPath}</code> · <code>{edit.artifactRefId}</code> ·{" "}
+                              <code>{edit.baseSha256}</code>
+                            </>
+                          ),
+                        })),
                       ]
                     : []),
                   ...(selectedProposalDisposition?.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED"

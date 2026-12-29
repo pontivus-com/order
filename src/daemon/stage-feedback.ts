@@ -1,7 +1,6 @@
-import { canonicalJson, classifyStageInput, originalRepairFinding } from "../core/canonical.ts";
+import { canonicalJson } from "../core/canonical.ts";
 import {
   ProviderPreparedRequestSchema,
-  type ReadinessReturnTarget,
   type Run,
   type RunEvent,
   type RunEventId,
@@ -10,7 +9,6 @@ import {
 } from "../core/contracts.ts";
 import { isDurableDecisionRequest, latestStageAuthorityDecision, repairReceiptHistory } from "../core/stage-admission";
 import { openCodePromptId } from "../shell/opencode-turn.ts";
-import { sha256 } from "../shell/runtime.ts";
 import {
   instructionBindingEvidenceForRun,
   readInstructionBindingRoot,
@@ -85,12 +83,7 @@ export const stageDecisionEvidence = (
     const input = event.event;
     if (input.tag !== "HUMAN_INPUT_RECEIVED") continue;
     const inChain = chain.has(event.runId);
-    const kind = classifyStageInput(byId.get(event.runId)!, event, histories.get(event.runId)!);
-    if (kind === "REPAIR_CONSENT") continue;
-    if (kind === "REPAIR_REQUEST") {
-      if (inChain) causalIds.add(event.id);
-      continue;
-    }
+    if (current.stage === "R3" && !inChain) continue;
     const position = index.get(event.id)!;
     if (input.requestEventId === null) {
       if (!inChain) continue;
@@ -129,11 +122,7 @@ export const stageDecisionEvidence = (
     if (payload.tag === "HUMAN_INPUT_REQUESTED" && event.runId !== current.id && !answered.has(event.id)) {
       causalIds.add(event.id);
     } else if (payload.tag === "ARTIFACT_PROPOSAL_CREATED") {
-      if (
-        payload.role !== current.stage &&
-        payload.role !== "GOVERNANCE" &&
-        !originalRepairFinding(byId.get(event.runId)!, histories.get(event.runId)!, event)
-      ) {
+      if (payload.role !== current.stage && payload.role !== "GOVERNANCE") {
         throw new TypeError("stage feedback proposal belongs to another owner");
       }
       proposals.set(event.id, event);
@@ -143,7 +132,10 @@ export const stageDecisionEvidence = (
       payload.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED"
     ) {
       const proposal = proposals.get(payload.proposalEventId);
-      if (proposal === undefined || proposal.runId !== event.runId) {
+      if (
+        proposal === undefined ||
+        (proposal.runId !== event.runId && !chainFor(byId.get(event.runId)!).includes(proposal.runId))
+      ) {
         throw new TypeError("stage feedback disposition lacks its exact proposal");
       }
       causalIds.add(event.id);
@@ -235,40 +227,6 @@ const readCapturedStageFeedback = (
   return [causal, durable];
 };
 
-export const readOriginalRepairBase = (
-  runtime: CoordinatorRuntime,
-  run: Run,
-  proposal: RunEvent,
-  target: ReadinessReturnTarget,
-): Uint8Array => {
-  const history = listRunEvents(runtime, run.id);
-  const finding = originalRepairFinding(run, history, proposal);
-  if (!finding || canonicalJson(finding.target) !== canonicalJson(target))
-    throw new TypeError("repair base requires the exact original finding");
-  // Discussion can follow a proposal. Locate its own retained input without
-  // treating that historical trigger as a new current invocation.
-  const path = `provider/${openCodePromptId(run, finding.trigger.id)}/request.txt`;
-  const capture = providerCaptureAtPath(runtime, run, history, path);
-  if (capture.event.sequence <= finding.trigger.sequence || capture.event.sequence >= proposal.sequence)
-    throw new TypeError("repair proposal lacks its captured productive request");
-  // Rendered separators locate candidates only. A Markdown section can contain
-  // separators itself, so retain all line endings and prove the original bytes.
-  const request = readRequiredTextEvidence(runtime, run.id, capture.ref);
-  const header = `\n\n--- ${target.repositoryPath} [${target.role}/none] ---\n`;
-  const boundaries = /\n\n(?=--- [^\n]+ ---\n|## Selected workflow method )/g;
-  for (let pos = request.indexOf(header); pos >= 0; pos = request.indexOf(header, pos + header.length)) {
-    const start = pos + header.length;
-    boundaries.lastIndex = start;
-    for (let end = boundaries.exec(request); end; end = boundaries.exec(request)) {
-      const bytes = new TextEncoder().encode(request.slice(start, end.index));
-      if (sha256(bytes) === target.sha256) return bytes;
-    }
-  }
-  throw new TypeError("captured repair base does not match the finding hash");
-};
-
-/** Verify compact same-turn proof of an admitted upstream completion without
- * reconstructing its historical authority prompt or inventing legacy proof. */
 export const readStageConformanceFeedback = (
   runtime: CoordinatorRuntime,
   run: Run,
@@ -292,11 +250,14 @@ export const readStageConformanceFeedback = (
     );
     if (receipt?.event.tag !== "READINESS_REPAIR_RECORDED" || receipt.id !== admitted.repairReceiptEventId)
       throw new TypeError("repair conformance lacks its exact human receipt");
-    const artifact = loadArtifact(runtime.database, receipt.event.artifactRefId);
-    const proof = repairReceiptHistory(receipt, artifact, run, listRunEvents(runtime, run.id));
+    const artifact = loadArtifact(
+      runtime.database,
+      receipt.event.members.find((m) => m.owner === owner)!.artifactRefId,
+    );
+    const proof = repairReceiptHistory(receipt, artifact, run, stageChainEventHistory(runtime, run));
     if (!proof || canonicalJson(proof.conformance) !== canonicalJson(admitted) || !admitted.evidence[0])
       throw new TypeError("repair conformance lacks its exact repair evidence");
-    readEvidenceRef(runtime, run.id, admitted.evidence[0]);
+    readEvidenceRef(runtime, getRunEvent(runtime, receipt.event.proposalEventId).runId, admitted.evidence[0]);
     return [conformance];
   }
   const history = listRunEvents(runtime, run.id);

@@ -1,4 +1,3 @@
-import { Markdown } from "@astryxdesign/core/Markdown";
 import { Selector } from "@astryxdesign/core/Selector";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -37,6 +36,7 @@ import {
   WorkbenchDialogue,
   WorkbenchDialogueMessage,
   WorkbenchDialogueMessages,
+  WorkbenchProse,
 } from "./primitives/WorkbenchDialogue.tsx";
 import { WorkbenchNotice } from "./primitives/WorkbenchNotice.tsx";
 import { WorkbenchSectionHeader } from "./primitives/WorkbenchSectionHeader.tsx";
@@ -216,8 +216,9 @@ export const StageDecisionRegion = ({
   })();
   const target = proposedDecision?.target ?? null;
   const currentProposalId = target?.tag === "PROPOSAL" ? target.proposalEventId : null;
-  const proposalRunId =
-    currentProposalId === null ? null : (allEvents.find((event) => event.id === currentProposalId)?.runId ?? null);
+  // A linked attempt can review an earlier producer's exact proposal. The
+  // proof sequence always belongs to the Run receiving the human decision.
+  const proposalRunId = currentProposalId === null ? null : currentRunId;
 
   // The same pure decision input governs current attention and this
   // consent/Return surface; only the command owner performs effects.
@@ -517,6 +518,7 @@ export const StageRunMaterial = ({
   artifacts,
   currentArtifactRefId,
   companion,
+  inReview = false,
   selectedRunId,
   currentRunId,
   currentInteraction,
@@ -549,6 +551,7 @@ export const StageRunMaterial = ({
   artifacts?: readonly ArtifactRef[];
   currentArtifactRefId?: ArtifactRef["id"] | null;
   companion?: ReactNode;
+  inReview?: boolean;
   selectedRunId: Run["id"] | null;
   currentRunId: Run["id"] | null;
   currentInteraction: StageRunInteraction | null;
@@ -642,6 +645,7 @@ export const StageRunMaterial = ({
       workItemId: selectedRun.workItemId,
       stage,
       runs,
+      decisions,
       events: runEvents,
     });
   const composerStateLabel =
@@ -657,12 +661,13 @@ export const StageRunMaterial = ({
   // One current working draft is material beside the dialogue, not an
   // exclusive Review screen. Superseded revisions remain inspection history.
   let draftEvent: RunEvent | null = null;
-  if (workItem !== undefined && selectedIsCurrent) {
+  if (workItem !== undefined && selectedIsCurrent && stage !== "R3") {
     try {
       const head = currentUnacceptedDraftHead({
         workItemId: workItem.id,
         stage,
         runs,
+        decisions,
         events: [...runEvents].sort((left, right) => left.sequence - right.sequence || left.id.localeCompare(right.id)),
       });
       if (head !== null) draftEvent = head.proposal;
@@ -670,16 +675,9 @@ export const StageRunMaterial = ({
       /* an incoherent history has no current draft */
     }
   }
-  // A retained patch-encoded draft has no current content projection. It stays
-  // immutable inspection history; only a current content draft is previewed.
-  const draftContent =
-    draftEvent !== null && draftEvent.event.tag === "ARTIFACT_PROPOSAL_CREATED" && "content" in draftEvent.event
-      ? draftEvent.event.content
-      : null;
   const draftPreview =
     draftEvent === null ||
     draftEvent.event.tag !== "ARTIFACT_PROPOSAL_CREATED" ||
-    draftContent === null ||
     onOpenProposalReview === undefined ? null : (
       <div className="order-draft-preview" data-testid="current-draft-preview">
         <WorkbenchSectionHeader
@@ -698,7 +696,7 @@ export const StageRunMaterial = ({
             />
           }
         />
-        <pre className="order-draft-preview-change">{draftContent}</pre>
+        <WorkbenchProse>{draftEvent.event.content}</WorkbenchProse>
       </div>
     );
 
@@ -737,17 +735,13 @@ export const StageRunMaterial = ({
                 timestamp={timestamp}
                 name={pending?.id === event.id ? "Agent · Waiting for you" : "Agent"}
               >
-                <Markdown contentWidth="var(--order-prose-max-width)" contentAlign="start">
-                  {event.event.question}
-                </Markdown>
+                {event.event.question}
               </WorkbenchDialogueMessage>
             );
           if (event.event.tag === "AGENT_MESSAGE_FINAL")
             return (
               <WorkbenchDialogueMessage key={event.id} sender="assistant" timestamp={timestamp} name="Agent">
-                <Markdown contentWidth="var(--order-prose-max-width)" contentAlign="start">
-                  {event.event.text}
-                </Markdown>
+                {event.event.text}
               </WorkbenchDialogueMessage>
             );
           return null;
@@ -801,9 +795,53 @@ export const StageRunMaterial = ({
       {cancelAction}
     </>
   );
+  const composer =
+    selectedIsCurrent && interaction !== null ? (
+      <ActivityComposer
+        run={selectedRun}
+        pending={pending}
+        draft={activityDraft}
+        onDraftChange={onActivityDraftChange}
+        canReply={canReply}
+        canRebindDraft={activityDraft !== null && activityDraftCanRebind(activityDraft, selectedRun, runs, runEvents)}
+        focusedRequiredInputEventId={focusedRequiredInputEventId}
+        requiredRequestEventId={interaction?.tag === "REQUIRED_INPUT" ? interaction.requestEventId : null}
+        stateLabel={composerStateLabel}
+        focusToken={composerFocusToken}
+        mutationsDisabled={mutationsDisabled}
+        onRequiredInputFocused={onRequiredInputFocused}
+        onSubmitted={async (event) => {
+          setInputError(null);
+          await onMutationRefresh(event);
+        }}
+        onError={async (error) => {
+          setInputError(error);
+          await onMutationRefresh();
+          onMutationError?.(error, true);
+        }}
+      />
+    ) : undefined;
+  const feedback = actionError ? (
+    <WorkbenchNotice
+      tone="danger"
+      title={actionFailureTitle(actionError)}
+      description={actionFailureDescription(actionError)}
+    />
+  ) : null;
+  if (inReview) {
+    return (
+      <>
+        <div data-testid="workbench-dialogue-transcript">{conversationEvents.length > 0 ? transcript : null}</div>
+        {feedback}
+        {composer}
+        {cancelAction}
+      </>
+    );
+  }
   const decisionRegion =
     selectedIsCurrent && workItem !== undefined && workItem.stage === stage ? (
       <StageDecisionRegion
+        returnOnly={stage === "R3"}
         workItem={workItem}
         run={selectedRun}
         runs={runs}
@@ -840,13 +878,7 @@ export const StageRunMaterial = ({
           state={
             !selectedIsCurrent ? undefined : (
               <div className="order-activity-workflow-state">
-                {actionError ? (
-                  <WorkbenchNotice
-                    tone="danger"
-                    title={actionFailureTitle(actionError)}
-                    description={actionFailureDescription(actionError)}
-                  />
-                ) : null}
+                {feedback}
                 {stateNotice}
                 {decisionRegion ??
                   (stateAction === undefined && cancelAction === null ? null : (
@@ -857,35 +889,7 @@ export const StageRunMaterial = ({
               </div>
             )
           }
-          composer={
-            selectedIsCurrent && interaction !== null ? (
-              <ActivityComposer
-                run={selectedRun}
-                pending={pending}
-                draft={activityDraft}
-                onDraftChange={onActivityDraftChange}
-                canReply={canReply}
-                canRebindDraft={
-                  activityDraft !== null && activityDraftCanRebind(activityDraft, selectedRun, runs, runEvents)
-                }
-                focusedRequiredInputEventId={focusedRequiredInputEventId}
-                requiredRequestEventId={interaction?.tag === "REQUIRED_INPUT" ? interaction.requestEventId : null}
-                stateLabel={composerStateLabel}
-                focusToken={composerFocusToken}
-                mutationsDisabled={mutationsDisabled}
-                onRequiredInputFocused={onRequiredInputFocused}
-                onSubmitted={async (event) => {
-                  setInputError(null);
-                  await onMutationRefresh(event);
-                }}
-                onError={async (error) => {
-                  setInputError(error);
-                  await onMutationRefresh();
-                  onMutationError?.(error, true);
-                }}
-              />
-            ) : undefined
-          }
+          composer={composer}
         />
       </div>
     </section>

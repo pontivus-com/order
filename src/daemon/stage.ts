@@ -1,3 +1,4 @@
+import { currentArtifactBytesMatch } from "./authority.ts";
 import { selectProjectEffectiveMethod } from "../core/agent-instructions.ts";
 import { latestCurrentStageRun } from "../core/canonical";
 import { canonicalJson, currentReadinessFinding } from "../core/canonical.ts";
@@ -25,7 +26,6 @@ import { isPreSignoffStage, type PreSignoffStage, permanentAuthorityProposalIsAd
 import { transitionWorkItem } from "../core/lifecycle.ts";
 import type { RunEventPayloadJsonSchemaOptions } from "../core/provider-contract";
 import {
-  admittedReadinessRepairRequestTarget,
   latestHumanStageDecision,
   humanStageDestination,
   stageRunBelongsToHumanDecision,
@@ -173,14 +173,8 @@ const cancelledStageRun = (runtime: CoordinatorRuntime, runId: RunId): Run | nul
   return null;
 };
 
-const currentRepairArtifacts = async (
-  runtime: CoordinatorRuntime,
-  run: Run,
-  history: readonly RunEvent[],
-  triggeringEventId: RunEventId,
-) => {
-  if (run.stage !== "R3" || !admittedReadinessRepairRequestTarget(run.workItemId, run, history, triggeringEventId))
-    return [];
+const currentRepairArtifacts = async (runtime: CoordinatorRuntime, run: Run) => {
+  if (run.stage !== "R3") return [];
   const state = await resolveStageContextState(runtime, getWorkItem(runtime, run.workItemId), "R3", false);
   if (state.staleStage !== null || state.context.contextHash !== run.contextHash)
     throw new TypeError("R3 correction target changed during the provider turn");
@@ -213,7 +207,7 @@ const persistAndReactStageBatch = async (
     run: currentRun,
     events: currentHistory,
     triggeringEventId,
-    artifacts: await currentRepairArtifacts(runtime, currentRun, currentHistory, triggeringEventId),
+    artifacts: await currentRepairArtifacts(runtime, currentRun),
   });
   validateStageProviderTurn(
     currentRun,
@@ -565,7 +559,7 @@ export const runStageTurn = async (
       run: currentRun,
       events: currentHistory,
       triggeringEventId,
-      artifacts: await currentRepairArtifacts(runtime, currentRun, currentHistory, triggeringEventId),
+      artifacts: await currentRepairArtifacts(runtime, currentRun),
     });
     const currentDraftInput = draftInputForStageRun(runtime, currentRun);
     const currentDraftHeadEventId = currentUnacceptedDraftHead(currentDraftInput)?.proposal.id ?? null;
@@ -769,6 +763,7 @@ const assertPredecessorInteraction = (
 const assertPredecessorHasNoProposalAttention = (context: StageStartPredecessorContext): void => {
   const runs = listRuns(context.runtime, context.workItemId);
   const decision = deriveProposalDecision({
+    decisions: loadWorkItemDecisions(context.runtime.database, context.workItemId),
     workItemId: context.workItemId,
     stage: context.targetStage,
     runs,
@@ -982,6 +977,58 @@ type InsertStageRunInput = Readonly<{
 
 /** The single Run/Start/instruction-binding writer shared by ordinary Start and
  * the anchorless atomic successor. Caller-owned transaction, no provider effect. */
+const pendingReassessment = (runtime: CoordinatorRuntime, item: WorkItem) => {
+  if (item.stage !== "R3" || item.status !== "ACTIVE" || item.archived) return null;
+  const decisions = loadWorkItemDecisions(runtime.database, item.id);
+  const receipt = decisions.at(-1);
+  if (receipt?.event.tag !== "READINESS_REPAIR_RECORDED") return null;
+  const epoch = latestHumanStageDecision(item.id, decisions);
+  const runs = listRuns(runtime, item.id);
+  const events = runs.flatMap((r) => listRunEvents(runtime, r.id));
+  const consumed = events.filter(
+    ({ event }) =>
+      event.tag === "STAGE_STARTED" && "reassessmentReceiptId" in event && event.reassessmentReceiptId === receipt.id,
+  );
+  if (consumed.length > 1) throw new TypeError("duplicate reassessment");
+  const predecessor = getRun(runtime, getRunEvent(runtime, receipt.event.consentEventId).runId);
+  const start = events.find((e) => e.runId === predecessor.id && e.event.tag === "STAGE_STARTED")?.event;
+  if (
+    !epoch ||
+    predecessor.workItemId !== item.id ||
+    predecessor.stage !== "R3" ||
+    predecessor.role !== "STAGE" ||
+    predecessor.status !== "CANCELLED" ||
+    start?.tag !== "STAGE_STARTED" ||
+    !("humanDecisionId" in start) ||
+    start.humanDecisionId !== epoch.id
+  )
+    throw new TypeError("invalid reassessment predecessor");
+  const successor = consumed[0];
+  if (successor) {
+    const next = runs.find((r) => r.id === successor.runId);
+    if (
+      next?.role !== "STAGE" ||
+      next.stage !== "R3" ||
+      next.attempt !== predecessor.attempt + 1 ||
+      successor.sequence !== 1 ||
+      successor.event.tag !== "STAGE_STARTED" ||
+      !("humanDecisionId" in successor.event) ||
+      successor.event.humanDecisionId !== epoch.id ||
+      successor.event.contextHash !== next.contextHash ||
+      next.startedAt < receipt.occurredAt
+    )
+      throw new TypeError("invalid reassessment successor");
+    return null;
+  }
+  if (
+    receipt.sourceSha256 !== item.sourceSha256 ||
+    latestCurrentStageRun(item, runs)?.id !== predecessor.id ||
+    receipt.event.members.some((m) => !currentArtifactBytesMatch(item, getArtifact(runtime, m.artifactRefId)))
+  )
+    throw new TypeError("stale reassessment receipt");
+  return { receipt, predecessor };
+};
+
 const insertStageRunWithEntry = (input: InsertStageRunInput): { value: Run; started: RunEvent } => {
   const {
     runtime,
@@ -1001,6 +1048,9 @@ const insertStageRunWithEntry = (input: InsertStageRunInput): { value: Run; star
     initialEntry,
     humanDecisionId,
   } = input;
+  const pending = pendingReassessment(runtime, workItem);
+  if (pending && (linked || predecessorId !== pending.predecessor.id || acceptedDecisionEventId !== null))
+    throw new TypeError("pending reassessment requires independent start");
   const value = insertRun(
     runtime,
     RunSchema.parse({
@@ -1031,6 +1081,7 @@ const insertStageRunWithEntry = (input: InsertStageRunInput): { value: Run; star
       contextHash: context.contextHash,
       ...(linked && predecessorId !== null ? { continuedFromRunId: predecessorId } : {}),
       ...(acceptedDecisionEventId !== null ? { acceptedDecisionEventId } : {}),
+      ...(pending ? { reassessmentReceiptId: pending.receipt.id } : {}),
       ...(humanDecisionId !== null && humanDecisionId !== undefined ? { humanDecisionId } : {}),
       entryEventId,
       initialEntry,
@@ -1669,6 +1720,20 @@ export const recoverStageContinuation = (runtime: CoordinatorRuntime, workItemId
     )
       return null;
     const decisions = loadWorkItemDecisions(runtime.database, workItemId);
+    const pending = pendingReassessment(runtime, owner);
+    if (pending) {
+      if (
+        runtime.unprovedProcessSettlement !== null ||
+        runtime.stageTurnTasks.has(pending.predecessor.id) ||
+        runtime.activeProviders.has(pending.predecessor.id) ||
+        runtime.activeProviderDrains.has(pending.predecessor.id)
+      )
+        return null;
+      return startStageRunUnlocked(runtime, workItemId, {
+        mode: "INTERACTIVE",
+        expectedTerminalRunId: pending.predecessor.id,
+      });
+    }
     if (decisions.length > 0) {
       const entries = listRuns(runtime, workItemId);
       const history = entries.flatMap((run) => listRunEvents(runtime, run.id));

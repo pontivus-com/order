@@ -1,3 +1,5 @@
+import { clearFindingsText } from "../core/markdown-blocks.ts";
+import { isDeliverySchema } from "../core/work-item-source.ts";
 import { renderInstructionMethod } from "../core/agent-instructions.ts";
 import { canonicalJson } from "../core/canonical.ts";
 import {
@@ -61,11 +63,7 @@ export const stagePrompt = async (
       : [
           "Admitted artifact proposal tuples (exact role, layer, target and current base hash or absence; a null layer is distinct from an empty-file hash):",
           ...admittedProposals.map((tuple) => `- ${canonicalJson(tuple)}`),
-          ...(stage === "R3" && admittedProposals.some((tuple) => tuple.role !== "R3" && tuple.authorityLayer === null)
-            ? [
-                "The operator requested a correction for the referenced finding. Propose the complete corrected Markdown content for the listed upstream tuple. Do not propose another outcome in this turn. Leave publication to the operator.",
-              ]
-            : []),
+          "Use ordinary Markdown in chat. Preserve intentional code fences. Never enclose prose or full draft previews in code blocks.",
           "An ARTIFACT_PROPOSAL_CREATED must match one tuple exactly in every field. A valid-shaped but different role, layer, target or base is inadmissible and is not a format-repair opportunity. Every tuple is re-resolved immediately before adoption; late drift refuses.",
         ].join("\n"),
     `Current linked draft head event id: ${canonicalJson(draftHeadEventId)}. Any new ARTIFACT_PROPOSAL_CREATED must set supersedesProposalEventId to this exact value; null means a first draft.`,
@@ -88,12 +86,10 @@ export const stagePrompt = async (
       "Stage investigation and drafting questions:",
       ...stageConformanceQuestions[stage].map((question) => `- ${question}`),
       "- For every selected input, identify the exact input/request identity and explain its disposition. Distinguish nonmaterial explanatory feedback, material intent already represented in the exact current canonical source or adopted authority (cite current path/hash), and explicit supersession using current durable authority. A new attempt, unrelated adoption or prior chat answer alone is not coverage. If material coverage is absent, ask a specific clarifying question or report the finding in a substantive reply; continue the current stage without declaring a block or choosing a phase. When asked to revise the current document, propose its exact own-stage wording when an admitted target is available.",
-      ...(workItem.schemaId.endsWith("-v2")
-        ? [
-            "- Does the exact pinned first-line authority declaration include every materially governing ref, encoded canonically, plus all required refs? Structured R2/PLAN references are also governing inputs. Never rely on prose mentions.",
-            "- If a newly declared governing input was absent from the producing Run's context, do not claim conformance until a fresh productive turn resolves that input.",
-          ]
-        : []),
+      ...[
+        "- Does the exact pinned first-line authority declaration include every materially governing ref, encoded canonically, plus all required refs? Structured R2/PLAN references are also governing inputs. Never rely on prose mentions.",
+        "- If a newly declared governing input was absent from the producing Run's context, do not claim conformance until a fresh productive turn resolves that input.",
+      ],
     ].join("\n"),
     reviewArtifacts.length === 0
       ? [
@@ -126,7 +122,7 @@ export const stagePrompt = async (
       ? [
           "Compact admitted upstream conformance/input projection (review evidence, not new authority):",
           canonicalJson(context.upstreamConformance),
-          "The operator decides publication. Return material upstream decisions to their owning stage. Only propose corrected upstream wording for an explicitly requested, admitted tuple.",
+          "The operator decides publication. Use only the admitted edit bases for proposed corrections.",
         ].join("\n")
       : "",
     referenceRoots.length === 0
@@ -160,7 +156,7 @@ export const stageDecisionText: Record<PreSignoffStage, string> = {
   DESIGN:
     "Resolve technical architecture/decisions/contracts within higher authority. Prove every design decision traces to accepted functional authority; do not change product intent.",
   PLAN: "Define the exact minimum repository transition. Prove every task traces to resolved requirement/design authority; do not invent requirements or architecture.",
-  R3: "Independently evaluate readiness, including canonical authority ownership, shadow-specification risk and complete P1-P7 traceability. Propose an upstream correction only for an explicitly requested, admitted upstream tuple.",
+  R3: `Independently review the full current package. Use ordinary Markdown prose. Answer explanations in chat. For each initial or revised review emit one OPEN R3 proposal plus a final message, without completion or outcome. Include the entire review in content. Put every finding and proposed correction under ## Findings immediately after the verdict. Keep supporting evidence separate. Set assessment.result to FINDINGS and include assessment.edits with full replacement content for every affected editBases tuple, once per document in R1, R2, DESIGN, PLAN order. Remove superseded edits. If incomplete ask a question instead. At zero use CLEAR, edits: [] and Findings text: ${clearFindingsText}`,
 };
 // §40: additive signed operation carriers. Historical task blocks that omit
 // both fields remain valid and gain no operation capability; this only guides
@@ -176,14 +172,13 @@ const signedOperationGuidance = [
 ].join("\n");
 
 const signedTaskBlockPromptContract = (stage: PreSignoffStage, schemaId: WorkItem["schemaId"]): string => {
-  const currentV2NonVacuity =
-    schemaId === "change-v2" || schemaId === "defect-v2"
-      ? [
-          "Current v2 Change/Defect task admission also requires at least one task.",
-          "Every task id and objective must be trimmed and non-empty.",
-          "Every task must have non-empty scope, acceptanceRefs, changeSurface, gateIds, authorityRefs and concernIds; dependsOn and exclusions may be empty.",
-        ].join("\n")
-      : "";
+  const deliveryNonVacuity = isDeliverySchema(schemaId)
+    ? [
+        "Current Change/Defect task admission also requires at least one task.",
+        "Every task id and objective must be trimmed and non-empty.",
+        "Every task must have non-empty scope, acceptanceRefs, changeSurface, gateIds, authorityRefs and concernIds; dependsOn and exclusions may be empty.",
+      ].join("\n")
+    : "";
 
   return stage === "PLAN"
     ? [
@@ -191,7 +186,7 @@ const signedTaskBlockPromptContract = (stage: PreSignoffStage, schemaId: WorkIte
         "The PLAN artifact must contain exactly one fenced block opened by ```order-tasks.",
         "The fence body must be one JSON object satisfying the canonical SignedTaskBlock JSON Schema below.",
         "Do not rename fields or replace the outer object with a bare task array.",
-        currentV2NonVacuity,
+        deliveryNonVacuity,
         signedOperationGuidance,
         `Canonical SignedTaskBlock JSON Schema: ${SignedTaskBlockJsonSchemaText}`,
       ]
@@ -201,7 +196,7 @@ const signedTaskBlockPromptContract = (stage: PreSignoffStage, schemaId: WorkIte
       ? [
           "R3 task-contract check:",
           "Before READY_FOR_SIGNOFF, verify the PLAN contains exactly one ```order-tasks fenced JSON object satisfying the canonical SignedTaskBlock JSON Schema below.",
-          currentV2NonVacuity,
+          deliveryNonVacuity,
           signedOperationGuidance,
           `Canonical SignedTaskBlock JSON Schema: ${SignedTaskBlockJsonSchemaText}`,
         ]
@@ -307,9 +302,8 @@ const stageConformanceQuestions: Record<PreSignoffStage, readonly string[]> = {
     ),
     generatedConformanceQuestion(
       r3ConcurrencyQuestionKeys.returnNotRepair,
-      "On any concurrency defect, return to PLAN for decomposition/reasoning defects or DESIGN for unresolved semantic ownership/effect-boundary defects, with the exact defective layer. On a typed finding R3 may emit exactly one ARTIFACT_PROPOSAL_CREATED for the finding-named upstream artifact only on the turn explicitly requesting correction of that finding, with an admitted upstream tuple; otherwise R3 only revises the readiness assessment. R3 never edits signed bytes in place, never emits a repair receipt, consent or conformance event, and never reruns the owning stage.",
+      "Describe concurrency defects in Findings and include all relevant DESIGN and PLAN corrections in the same assessment.",
     ),
-    "For every RETURN_TO_* outcome, include a machine-readable returnTarget in the completion payload: the exact defective upstream ArtifactRef id, repositoryPath, role, sha256, its owning stage, and a nonblank findingId. It identifies the exact upstream artifact a confirmed repair proposal may name; a repair is only the one human-confirmed proposal applied under the exact hash guard, never an in-place signed-byte edit, a provider-only consent, a new receipt/consent/conformance event from R3, or an owning-stage rerun.",
   ],
 };
 export type AdmittedProposalTuple = AdmittedArtifactProposalTuple;
