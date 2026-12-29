@@ -21,7 +21,7 @@ import {
   gitTimeoutSeconds,
   proveRepositoryRoot,
   readCommittedFileIfPresent,
-  readWorkingTreeFile,
+  readWorkingTreeFileIfPresent,
   resolveHeadCommit,
   runGit,
   utf8,
@@ -228,12 +228,7 @@ const currentPathStatus = async (
   const canonicalPath = RepositoryPathSchema.parse(path);
   const unmerged = (await runGit(repositoryRoot, ["ls-files", "-u", "-z", "--", canonicalPath])).byteLength !== 0;
 
-  let workingTreeBytes: Uint8Array | null = null;
-  try {
-    workingTreeBytes = readWorkingTreeFile(repositoryRoot, canonicalPath);
-  } catch (error) {
-    if (typeof error !== "object" || error === null || !("code" in error) || error.code !== "ENOENT") throw error;
-  }
+  const workingTreeBytes = readWorkingTreeFileIfPresent(repositoryRoot, canonicalPath);
   const headBytes = await readCommittedFileIfPresent(repositoryRoot, headCommit, canonicalPath);
 
   const workingTreeSha256 = workingTreeBytes === null ? null : sha256(workingTreeBytes);
@@ -294,12 +289,14 @@ const localIdentityEnvironment = (authorName: string, authorEmail: string): Read
   GIT_COMMITTER_NAME: authorName,
   GIT_COMMITTER_EMAIL: authorEmail,
 });
-const committedDocumentationFailure = (publishedCommit: GitCommit, message: string, cause?: unknown) =>
-  Object.assign(new TypeError(message, { cause }), { publishedCommit });
+const committedDocumentationFailure = (message: string) =>
+  Object.assign(new TypeError(message), { orderCode: "COMMIT_VERIFICATION_FAILED" as const });
 export const isCommittedDocumentationFailure = (
   error: unknown,
-): error is TypeError & Readonly<{ publishedCommit: GitCommit }> =>
-  error instanceof TypeError && "publishedCommit" in error && typeof error.publishedCommit === "string";
+): error is Error & Readonly<{ publishedCommit: GitCommit | null }> =>
+  error instanceof Error &&
+  "publishedCommit" in error &&
+  (error.publishedCommit === null || typeof error.publishedCommit === "string");
 export const commitDocumentationPaths = async (
   repositoryRoot: string,
   expectedHeadCommit: GitCommit,
@@ -387,7 +384,9 @@ export const commitDocumentationPaths = async (
     throw error;
   }
 
-  const committed = await resolveHeadCommit(repositoryRoot);
+  const committed = await resolveHeadCommit(repositoryRoot).catch((cause: unknown) => {
+    throw Object.assign(new Error("documentation HEAD readback unavailable", { cause }), { publishedCommit: null });
+  });
   if (committed === expectedHead) {
     throw new TypeError("documentation commit did not advance HEAD");
   }
@@ -397,21 +396,15 @@ export const commitDocumentationPaths = async (
     try {
       observed = await readCommittedFileIfPresent(repositoryRoot, committed, expected.repositoryPath);
     } catch (error) {
-      throw committedDocumentationFailure(
-        committed,
-        "COMMIT_VERIFICATION_FAILED: committed documentation readback unavailable",
-        error,
-      );
+      throw Object.assign(new Error("committed documentation readback unavailable", { cause: error }), {
+        publishedCommit: committed,
+      });
     }
     if (expected.sha256 === null) {
       if (observed !== null)
-        throw committedDocumentationFailure(
-          committed,
-          "COMMIT_VERIFICATION_FAILED: deleted documentation path remains in commit",
-        );
+        throw committedDocumentationFailure("COMMIT_VERIFICATION_FAILED: deleted documentation path remains in commit");
     } else if (observed === null || sha256(observed) !== expected.sha256) {
       throw committedDocumentationFailure(
-        committed,
         "COMMIT_VERIFICATION_FAILED: committed documentation bytes differ from reviewed hash",
       );
     }

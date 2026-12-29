@@ -332,30 +332,35 @@ export const stageArtifactAuthorityRefs = (
   )
     throw new TypeError("authority declarations require the exact canonical WorkItem output");
   if (sha256(bytes) !== artifact.sha256) throw new TypeError("authority declaration output bytes are stale");
-  const projectOnly = role === "R2" && qualifyR2 ? requireCurrentR2Material(workItem.schemaId, bytes, authority) : [];
-  const markdown = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-  const mandatory = stageTemplateAuthorityRefs(workItem, role);
-  // V4 execution resolves signed task references per task. The legacy prose
-  // declaration scan must not treat references inside the task block as common.
-  const legacyProse =
-    role === "PLAN" && !includeAllPlanTasks && !workItem.schemaId.endsWith("-v2")
-      ? parseSignedPlan(bytes).prose
-      : markdown;
-  const explicit = workItem.schemaId.endsWith("-v2")
-    ? stageDocumentAuthorityRefs(workItem.schemaId, role, markdown).filter((ref) => !mandatory.includes(ref))
-    : authority.authorityRefs
-        .map(([ref]) => ref)
-        .filter((ref) => !mandatory.includes(ref) && bodyContainsAuthorityRef(legacyProse, ref));
-  const tasks = role === "PLAN" && includeAllPlanTasks ? parseSignedTaskBlockFromPlan(bytes).tasks : [];
-  return {
-    mandatory,
-    explicit: [...explicit, ...tasks.flatMap((task) => [...task.acceptanceRefs, ...task.authorityRefs])],
-    operationPatterns: operationMaterialPatterns(
-      manifest,
-      tasks.flatMap((task) => task.operationIds ?? []),
-    ),
-    projectOnly,
-  };
+  try {
+    const projectOnly = role === "R2" && qualifyR2 ? requireCurrentR2Material(workItem.schemaId, bytes, authority) : [];
+    const markdown = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    const mandatory = stageTemplateAuthorityRefs(workItem, role);
+    // V4 execution resolves signed task references per task. The legacy prose
+    // declaration scan must not treat references inside the task block as common.
+    const legacyProse =
+      role === "PLAN" && !includeAllPlanTasks && !workItem.schemaId.endsWith("-v2")
+        ? parseSignedPlan(bytes).prose
+        : markdown;
+    const explicit = workItem.schemaId.endsWith("-v2")
+      ? stageDocumentAuthorityRefs(workItem.schemaId, role, markdown).filter((ref) => !mandatory.includes(ref))
+      : authority.authorityRefs
+          .map(([ref]) => ref)
+          .filter((ref) => !mandatory.includes(ref) && bodyContainsAuthorityRef(legacyProse, ref));
+    const tasks = role === "PLAN" && includeAllPlanTasks ? parseSignedTaskBlockFromPlan(bytes).tasks : [];
+    return {
+      mandatory,
+      explicit: [...explicit, ...tasks.flatMap((task) => [...task.acceptanceRefs, ...task.authorityRefs])],
+      operationPatterns: operationMaterialPatterns(
+        manifest,
+        tasks.flatMap((task) => task.operationIds ?? []),
+      ),
+      projectOnly,
+    };
+  } catch (error) {
+    if (error instanceof Error) Object.assign(error, { rejectedDeclaration: true });
+    throw error;
+  }
 };
 
 const applicableAuthorityPaths = async (
@@ -552,6 +557,8 @@ const repairCompletionForOwner = (
   if (receipt?.event.tag !== "READINESS_REPAIR_RECORDED") return null;
   const artifacts = listArtifacts(runtime, workItem.id);
   const selected = readinessRepairReceiptArtifact(workItem, owner, decisions, artifacts);
+  if (receipt.sourceSha256 === workItem.sourceSha256 && !selected)
+    throw new Error("repair receipt does not identify its persisted output");
   if (!selected || (!repairBytes?.has(selected.id) && !currentArtifactBytesMatch(workItem, selected)))
     throw staleAuthorityFailure(owner, "repair receipt no longer matches its source or output");
   return repairReceiptProof(runtime, receipt);
@@ -1181,10 +1188,11 @@ const resolveStageConformanceStateWithMemo = async (
       const stored = loadArtifactDependencyEdgesForOwners(runtime.database, [humanArtifact.id]).map(([, dependency]) =>
         getArtifact(runtime, dependency),
       );
+      if (stored.some((ref) => ref.workItemId !== workItem.id))
+        throw new Error("repair dependency belongs to another WorkItem");
       if (
         repair.conformance.contextHash !== state.context.contextHash ||
         changedApprovalMaterial(stored, state.context.artifacts).length !== 0 ||
-        stored.some((ref) => ref.workItemId !== workItem.id) ||
         state.context.artifacts.some(
           (ref) =>
             lifecycleRoleOrder.some((role) => role === ref.role) && !stored.some((member) => member.id === ref.id),
@@ -1287,7 +1295,7 @@ const resolveStageConformanceStateWithMemo = async (
       repairBytes,
     );
   } catch (error) {
-    if (exactOutput === null) throw error;
+    if (exactOutput === null || !(error instanceof Error && "rejectedDeclaration" in error)) throw error;
     // Invalid declarations cannot seed a downstream stage. Re-resolve only
     // the governing context without the rejected output and return its owner.
     const withoutOutput = await resolveStageContextStateWithMemo(

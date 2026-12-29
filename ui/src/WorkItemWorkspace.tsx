@@ -250,7 +250,8 @@ export const WorkItemWorkspace = ({
     refetchInterval: 1000,
   });
   const decisions = decisionsQuery.data ?? [];
-  const decisionsReady = decisionsQuery.data !== undefined && decisionsQuery.isFetchedAfterMount;
+  const decisionsReady =
+    decisionsQuery.isSuccess && decisionsQuery.data !== undefined && decisionsQuery.isFetchedAfterMount;
   useEffect(() => {
     if (!signoffPackageQuery.isSuccess || signoffPackageQuery.data === undefined) return;
     const observed = signoffPackageQuery.data;
@@ -634,6 +635,7 @@ export const WorkItemWorkspace = ({
     signedEntryCauses.filter((cause) => cause.candidateReviewEventId !== null).map((cause) => cause.approvalId),
   );
   const reachedHistoryReady =
+    runsQuery.isSuccess &&
     runsQuery.data !== undefined &&
     runsQuery.isFetchedAfterMount &&
     returnHistoryReady &&
@@ -2601,6 +2603,19 @@ export const WorkItemWorkspace = ({
               selectedApproval={selectedApproval}
               approvals={approvalsQuery.data ?? []}
               approvalsReady={approvalsQuery.isSuccess && approvalsQuery.data !== undefined}
+              returnedBeforeSignoff={
+                decisionsReady &&
+                decisions
+                  .map(({ event }) => event)
+                  .filter((event) => event.tag === "STAGE_DECISION_RECORDED")
+                  .findLast(
+                    (event) =>
+                      event.decision.tag === "RETURN" &&
+                      (event.owningStage === "AWAITING_SIGNOFF" ||
+                        event.owningStage === "EXECUTION" ||
+                        event.owningStage === "AWAITING_ACCEPTANCE"),
+                  )?.owningStage === "AWAITING_SIGNOFF"
+              }
               selection={material.kind === "APPROVAL_PACKAGE" ? material : { kind: "APPROVAL_PACKAGE" }}
               onSelectionChange={(next) => requestSelection({ step: "AWAITING_SIGNOFF", material: next })}
               materialStateForArtifact={(artifact) =>

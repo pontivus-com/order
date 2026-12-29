@@ -142,7 +142,13 @@ import {
   staleAuthorityFailure,
   staleAuthorityOwnerForFailure,
 } from "./authority.ts";
-import { admitPendingArtifactProposal } from "./proposal-publication.ts";
+import { governedDocumentationPaths } from "./work-item-documentation.ts";
+import {
+  admitPendingArtifactProposal,
+  humanProposalAcceptance,
+  proposalCurrentDrift,
+  proposalDisposition,
+} from "./proposal-publication.ts";
 import { getRun, getRunEvent, listRunEvents, listRuns } from "./run.ts";
 import { renderRequiredQaEvidence, validatePayloadEvidence } from "./run-evidence";
 import { type CoordinatorRuntime, withWorkItemOperatorMutation } from "./runtime.ts";
@@ -1041,19 +1047,19 @@ export const rematerializeCommittedApprovalClosure = async (
   const priorArtifacts = conformedClosure;
   const priorIds = priorArtifacts.map((artifact) => artifact.id);
   if (priorArtifacts.filter((artifact) => artifact.id === priorR3.id).length !== 1)
-    throw new TypeError("R3 root must belong exactly once to the conformed closure");
+    throw new Error("R3 root must belong exactly once to the conformed closure");
   const priorPlans = priorArtifacts.filter((artifact) => artifact.role === "PLAN");
   if (priorPlans.length !== 1) {
-    throw new TypeError("R3 closure must contain exactly one PLAN root");
+    throw new Error("R3 closure must contain exactly one PLAN root");
   }
   const priorPlan = priorPlans[0];
-  if (priorPlan === undefined) throw new TypeError("R3 closure PLAN root is missing");
+  if (priorPlan === undefined) throw new Error("R3 closure PLAN root is missing");
   const idMap = new Map<ArtifactRefId, ArtifactRef>();
   const rematerializedFrom = new Map<ArtifactRefId, ArtifactRefId>();
 
   for (const prior of priorArtifacts) {
     if (prior.orderSource !== undefined) {
-      if (prior.workItemId !== workItem.id) throw new TypeError("foreign WorkItem authority in closure");
+      if (prior.workItemId !== workItem.id) throw new Error("foreign WorkItem authority in closure");
       readRetainedOrderAuthority(runtime.stateRoot, prior);
       idMap.set(prior.id, prior);
       rematerializedFrom.set(prior.id, prior.id);
@@ -1093,7 +1099,7 @@ export const rematerializeCommittedApprovalClosure = async (
   const r3 = idMap.get(priorR3.id);
   const plan = idMap.get(priorPlan.id);
   if (r3 === undefined || plan === undefined) {
-    throw new TypeError("committed sign-off closure rematerialization failed");
+    throw new Error("committed sign-off closure rematerialization failed");
   }
   const material = priorIds
     .filter((id) => id !== priorPlan.id && id !== priorR3.id)
@@ -1225,6 +1231,14 @@ export const computeSignoffPackage = async (
         typeof proposal.event.content !== "string"
       )
         throw new TypeError("Accepted Readiness publication lacks a verifiable current postimage");
+      const producer = getRun(runtime, proposal.runId);
+      if (
+        producer.workItemId !== workItemId ||
+        producer.stage !== "R3" ||
+        humanProposalAcceptance(runtime, proposal, producer) !== accepted.id ||
+        proposalDisposition(runtime, proposal) !== null
+      )
+        throw new Error("accepted Readiness proposal lacks its original producer or consent");
       const bytes = new TextEncoder().encode(proposal.event.content);
       if (new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes) !== proposal.event.content)
         throw new TypeError("Accepted Readiness publication postimage is not exact UTF-8");
@@ -1247,12 +1261,22 @@ export const computeSignoffPackage = async (
         intentEvent?.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" &&
         "postimageSha256" in intentEvent &&
         (intentEvent.postimageSha256 !== postimage ||
-          ("stageDecisionEventId" in intentEvent && intentEvent.stageDecisionEventId !== accepted.id))
+          intent!.sequence <= proposal.sequence ||
+          !("stageDecisionEventId" in intentEvent) ||
+          intentEvent.stageDecisionEventId !== accepted.id)
       )
         throw Object.assign(new TypeError("accepted R3 intent differs from its receipt or postimage"), {
           defect: true as const,
         });
-      const target = ensureInsideRoot(workItem.repositoryRoot, proposal.event.targetPath, true);
+      let target: string;
+      try {
+        target = ensureInsideRoot(workItem.repositoryRoot, proposal.event.targetPath, true);
+      } catch (error) {
+        if (!proposalCurrentDrift(error)) throw error;
+        throw Object.assign(new TypeError(`Restore the original Readiness target path: ${proposal.event.targetPath}`), {
+          orderCode: "READINESS_PUBLICATION_CONFLICT" as const,
+        });
+      }
       // A stable incompatible target is a physical conflict even when the
       // first entitled intent has not been persisted. Unknown prior Git mode
       // cannot itself constitute a conflict for an existing base.
@@ -1275,8 +1299,7 @@ export const computeSignoffPackage = async (
       // current authority before a no-intent receipt is classified as pending.
       const first =
         intent === undefined
-          ? (await admitPendingArtifactProposal(runtime, proposal, getRun(runtime, proposal.runId), null, false))
-              .verification
+          ? (await admitPendingArtifactProposal(runtime, proposal, producer, null, false)).verification
           : null;
       if (first !== null && first.postimageSha256 !== postimage)
         throw new TypeError("accepted R3 first publication differs from its postimage");
@@ -1303,7 +1326,9 @@ export const computeSignoffPackage = async (
           : state.tag === "POSTIMAGE"
             ? "Accepted R3 postimage is present; the original settlement receipt is pending."
             : "Accepted R3 publication requires recovery of its original intent.";
-      throw Object.assign(new TypeError(detail), { orderCode: code });
+      throw Object.assign(new TypeError(conflict ? detail : `Accepted Readiness publication is pending. ${detail}`), {
+        orderCode: code,
+      });
     }
   }
   // A persisted PLAN/R3 graph defect is not a task-local readiness refusal.
@@ -1343,7 +1368,7 @@ export const computeSignoffPackage = async (
   const committedArtifactIds = new Set<ArtifactRefId>();
   let workItemDocumentationUncommitted = false;
   let otherRequiredMaterialUncommitted = false;
-  const workItemPrefix = `${manifest.workItems.root}/${workItem.id}/`;
+  let documentation: readonly RepositoryPath[] | undefined;
   for (const artifact of [...currentR3.context.artifacts, r3Root]) {
     if (artifact.orderSource !== undefined) {
       committedArtifactIds.add(artifact.id);
@@ -1354,7 +1379,8 @@ export const computeSignoffPackage = async (
       committedArtifactIds.add(artifact.id);
       continue;
     }
-    if (artifact.repositoryPath.startsWith(workItemPrefix)) workItemDocumentationUncommitted = true;
+    documentation ??= (await governedDocumentationPaths(runtime, workItemId)).paths;
+    if (documentation.includes(artifact.repositoryPath)) workItemDocumentationUncommitted = true;
     else otherRequiredMaterialUncommitted = true;
   }
   if (otherRequiredMaterialUncommitted) {
@@ -1436,7 +1462,7 @@ export const computeSignoffPackage = async (
   const { plan, r3, material, rematerializedFrom } = committedClosure;
   const conformedPlans = conformedClosure.filter((artifact) => artifact.role === "PLAN");
   if (conformedPlans.length !== 1 || conformedPlans[0] === undefined) {
-    throw new TypeError("conformed R3 closure must contain exactly one applicable PLAN dependency");
+    throw new Error("conformed R3 closure must contain exactly one applicable PLAN dependency");
   }
   const conformedPlan = conformedPlans[0];
 
@@ -1606,7 +1632,7 @@ export const observeSignoffPackageArtifacts = async (
     persisted.some((artifact) => artifact.workItemId !== workItemId) ||
     changedApprovalMaterial(persisted, committed).length !== 0
   ) {
-    throw new TypeError("prospective sign-off closure identity is inconsistent");
+    throw new Error("prospective sign-off closure identity is inconsistent");
   }
   return [...persisted].sort((left, right) => (left.id < right.id ? -1 : left.id > right.id ? 1 : 0));
 };

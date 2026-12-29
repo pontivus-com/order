@@ -32,7 +32,7 @@ const eligibleStages = new Set(["IDEA", "R1", "R2", "DESIGN", "PLAN", "R3", "AWA
 const uniqueSorted = <T extends string>(values: readonly T[]): readonly T[] =>
   [...new Set(values)].sort() as readonly T[];
 
-const governedDocumentationPaths = async (
+export const governedDocumentationPaths = async (
   runtime: CoordinatorRuntime,
   workItemId: WorkItemId,
 ): Promise<

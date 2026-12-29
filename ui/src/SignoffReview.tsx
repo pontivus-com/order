@@ -195,6 +195,7 @@ export const SignoffReview = ({
   selectedApproval,
   approvals,
   approvalsReady,
+  returnedBeforeSignoff,
   selection,
   onSelectionChange,
   materialStateForArtifact,
@@ -225,6 +226,7 @@ export const SignoffReview = ({
   selectedApproval: Approval | null;
   approvals: readonly Approval[];
   approvalsReady: boolean;
+  returnedBeforeSignoff: boolean;
   selection: ApprovalSelection;
   onSelectionChange: (material: ApprovalSelection) => void;
   materialStateForArtifact: (artifact: ArtifactRef) => MaterialPresentationState | null;
@@ -376,14 +378,20 @@ export const SignoffReview = ({
                     !known.has(approval.id),
                 );
           if (known !== null && matches.length === 1) {
-            const tasks = await api.listExecutionTasks(workItem.id, matches[0]!.id);
+            const [tasks, current] = await Promise.all([
+              api.listExecutionTasks(submission.workItemId, matches[0]!.id),
+              api.getCurrentApproval(submission.workItemId),
+            ]);
             const ids = new Set(submission.taskIds);
             proven =
               owner.id === submission.workItemId &&
               ["EXECUTION", "AWAITING_ACCEPTANCE", "COMPLETE"].includes(owner.stage) &&
+              current?.id === matches[0]!.id &&
+              current.workItemId === submission.workItemId &&
               tasks.length > 0 &&
+              ids.size === submission.taskIds.length &&
               tasks.length === ids.size &&
-              tasks.every((task) => task.approvalId === matches[0]!.id && ids.has(task.id));
+              tasks.every((task) => task.approvalId === matches[0]!.id && ids.delete(task.id));
           } else if (known !== null && matches.length === 0) {
             refused =
               owner.id === submission.workItemId &&
@@ -588,6 +596,13 @@ export const SignoffReview = ({
         tone: "success" as const,
         currentness: "Approval history",
       };
+    if (!returnedBeforeSignoff || !approvalsReady)
+      return {
+        label: "Approval history unconfirmed",
+        description: "The observed history does not establish an unsigned Return.",
+        tone: "warning" as const,
+        currentness: "Approval history",
+      };
     return {
       label: "Returned before sign-off",
       description: "Approval was reached without creating sign-off authority.",
@@ -597,7 +612,7 @@ export const SignoffReview = ({
   })();
 
   const approvalDecision =
-    currentApproval || unsettledSignoffSubmission ? (
+    (currentApproval && packageValue !== null) || unsettledSignoffSubmission ? (
       <div className="order-approval-decision">
         <TextInput
           label="Approved by"
@@ -760,7 +775,7 @@ export const SignoffReview = ({
           tone="ghost"
           onClick={() => selectDetail()}
         />
-        {currentApproval ? (reviewAction ?? approvalDecision) : reviewAction}
+        {reviewAction ?? approvalDecision}
         {returnAction}
       </>
     );

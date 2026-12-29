@@ -348,11 +348,29 @@ const inspectProposalTemporary = (
       before.ino !== initial.ino ||
       before.uid !== uid ||
       before.mode !== initial.mode ||
-      before.nlink !== initial.nlink
+      before.nlink !== initial.nlink ||
+      before.size !== initial.size ||
+      before.mtimeMs !== initial.mtimeMs ||
+      before.ctimeMs !== initial.ctimeMs
     ) {
-      throw proposalStagingConflict("proposal intent staging identity changed");
+      throw new TypeError("proposal intent staging identity changed");
     }
     const observed = new Uint8Array(readFileSync(descriptor));
+    const after = lstatSync(temporary);
+    const held = fstatSync(descriptor);
+    if (
+      after.dev !== before.dev ||
+      after.ino !== before.ino ||
+      after.mode !== before.mode ||
+      after.uid !== uid ||
+      after.nlink !== before.nlink ||
+      after.size !== before.size ||
+      held.size !== before.size ||
+      held.mtimeMs !== before.mtimeMs ||
+      held.ctimeMs !== before.ctimeMs
+    ) {
+      throw new TypeError("proposal intent staging changed during observation");
+    }
     if (observed.length > bytes.length || !byteEqual(observed, bytes.subarray(0, observed.length))) {
       throw proposalStagingConflict("proposal intent staging bytes are not an admitted prefix");
     }
@@ -377,20 +395,10 @@ const inspectProposalTemporary = (
     // A recovered complete staging file may predate the original writer's
     // last synchronization. Establish its durability before publication.
     if (requireComplete) fsyncSync(descriptor);
-    const after = lstatSync(temporary);
-    const held = fstatSync(descriptor);
-    if (
-      after.dev !== before.dev ||
-      after.ino !== before.ino ||
-      after.mode !== before.mode ||
-      after.uid !== uid ||
-      after.nlink !== before.nlink ||
-      after.size !== before.size ||
-      held.size !== before.size ||
-      held.mtimeMs !== before.mtimeMs ||
-      held.ctimeMs !== before.ctimeMs
-    ) {
-      throw proposalStagingConflict("proposal intent staging changed before settlement");
+    if (remove || requireComplete) {
+      const current = lstatSync(temporary);
+      if (current.dev !== before.dev || current.ino !== before.ino || current.ctimeMs !== before.ctimeMs)
+        throw new TypeError("proposal intent staging changed before settlement");
     }
     if (remove) {
       unlinkSync(temporary);

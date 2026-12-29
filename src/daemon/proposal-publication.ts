@@ -30,6 +30,7 @@ import {
   admittedReadinessRepairRequestTarget,
   currentUnacceptedDraftHead,
   deriveProposalDecision,
+  latestStageAuthorityDecision,
   nextStageRunStatus,
   proposalDecisionMatchesPhase,
   readinessTargetMaterialIsCurrent,
@@ -214,7 +215,7 @@ export const proposalTupleIsAdmitted = (
   tuples: readonly AdmittedProposalTuple[],
   proposal: Extract<RunEventPayload, { tag: "ARTIFACT_PROPOSAL_CREATED" }>,
 ): boolean => artifactProposalMatchesAdmittedTuple(proposal, tuples);
-const proposalCurrentDrift = (error: unknown): boolean =>
+export const proposalCurrentDrift = (error: unknown): boolean =>
   error instanceof TypeError && "proposalCurrentDrift" in error && error.proposalCurrentDrift === true;
 export const verifyStageProposalApplicability = async (
   workItem: WorkItem,
@@ -496,17 +497,23 @@ export const observeProposalAdoptionEligibility = async (
   requireRepositoryMutationAvailable(runtime, admission.workItem.repositoryRoot, [targetPath], proposal.id);
   return proposal;
 };
-const humanProposalAcceptance = (runtime: CoordinatorRuntime, proposal: RunEvent, run: Run): RunEventId | null => {
-  const receipt = loadWorkItemDecisions(runtime.database, run.workItemId).findLast(
-    (entry) =>
-      entry.event.tag === "STAGE_DECISION_RECORDED" &&
-      entry.event.decision.tag === "ACCEPT" &&
-      entry.event.decision.target.tag === "PROPOSAL" &&
-      entry.event.decision.target.proposalEventId === proposal.id,
+export const humanProposalAcceptance = (
+  runtime: CoordinatorRuntime,
+  proposal: RunEvent,
+  run: Run,
+): RunEventId | null => {
+  if (!isPreSignoffStage(run.stage)) return null;
+  const receipt = latestStageAuthorityDecision(
+    run.workItemId,
+    run.stage,
+    loadWorkItemDecisions(runtime.database, run.workItemId),
   );
   if (
     receipt?.event.tag !== "STAGE_DECISION_RECORDED" ||
     receipt.event.decision.tag !== "ACCEPT" ||
+    receipt.event.decision.target.tag !== "PROPOSAL" ||
+    receipt.event.decision.target.proposalEventId !== proposal.id ||
+    receipt.sourceSha256 !== getWorkItem(runtime, run.workItemId).sourceSha256 ||
     receipt.event.owningStage !== run.stage ||
     receipt.event.decision.completion.stage !== run.stage ||
     proposal.event.tag !== "ARTIFACT_PROPOSAL_CREATED" ||

@@ -58,6 +58,8 @@ export const runGit = async (
     if (args[0] === "rev-parse" && result.exitCode === 128 && !existsSync(join(cwd, ".git"))) {
       throw Object.assign(failure, { orderCode: "REPOSITORY_UNAVAILABLE" as const });
     }
+    if (args[0] === "ls-tree" || args[0] === "cat-file")
+      throw new Error("Git object inspection failed", { cause: failure });
     throw failure;
   }
   return result.stdout;
