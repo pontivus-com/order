@@ -10,6 +10,7 @@ import {
   WorkItemDocumentationGitStatusSchema,
   type WorkItemId,
 } from "../core/contracts.ts";
+import { changedApprovalMaterial } from "../core/governance.ts";
 import { workItemArchiveMarkerPath } from "../core/work-item-source.ts";
 import {
   commitDocumentationPaths,
@@ -131,13 +132,11 @@ const readDocumentationAdmission = async (runtime: CoordinatorRuntime, workItemI
   const lifecycle = await currentLifecycleArtifacts(runtime, workItemId);
   return {
     workItem,
-    governed,
     lifecycle,
     identity: JSON.stringify({
       workItem,
       paths: governed.paths,
       archiveMarkerPath: governed.archiveMarkerPath,
-      lifecycle,
     }),
   } as const;
 };
@@ -157,6 +156,9 @@ const settlePublishedDocumentation = async (
     const status = await documentationGitStatus(runtime, workItemId);
     if (
       current.identity !== admitted.identity ||
+      // Moving HEAD can select a different snapshot of the same document.
+      // Recheck every role, layer, path and digest against the admitted material.
+      changedApprovalMaterial(admitted.lifecycle, current.lifecycle).length !== 0 ||
       status.headCommit === expectedHeadCommit ||
       (publishedCommit !== null && status.headCommit !== publishedCommit) ||
       status.blockers.length !== 0 ||
@@ -269,7 +271,11 @@ export const commitWorkItemDocumentation = async (
         throw new TypeError("no governed documentation path requires a commit");
       }
 
-      if ((await readDocumentationAdmission(runtime, workItemId)).identity !== admitted.identity) {
+      const confirmed = await readDocumentationAdmission(runtime, workItemId);
+      if (
+        confirmed.identity !== admitted.identity ||
+        JSON.stringify(confirmed.lifecycle) !== JSON.stringify(admitted.lifecycle)
+      ) {
         throw new TypeError("documentation commit owner changed");
       }
 
