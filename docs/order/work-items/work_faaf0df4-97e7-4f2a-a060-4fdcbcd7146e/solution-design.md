@@ -3,6 +3,8 @@
 
 **Design for review** · [Request](work-request.md) · [Research](research.md) · [Requirements](requirements.md) · [Implementation plan](implementation-plan.md) · Source baseline `a36c2622`
 
+The [solution design addendum and implementation tasks](solution-design-addendum.md) extend CR4–CR5 to cover requirement registration, dependency updates and verification adequacy. The proposed change to manifest authority requires adoption before implementation.
+
 Readiness shows **one Markdown document, one conversation and one Accept findings action**. The conversation can change the document. One click incorporates every finding shown at that moment into all relevant documents and starts a fresh review. The operator can keep asking questions, including after a review with zero findings.
 
 ## Requirement-to-solution map
