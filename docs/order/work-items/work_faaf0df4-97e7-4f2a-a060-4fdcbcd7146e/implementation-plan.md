@@ -48,7 +48,18 @@ The remaining [Requirements](requirements.md#functional-authority-disposition-le
 
 ## Module ownership/decomposition constraints and architecture-feedback checkpoints
 
-Use the [existing boundaries](solution-design-addendum.md#technical-requirementsarchitecture). Keep decisions pure, reads and sequencing in the daemon and physical effects behind existing shell operations. The coordinator assigns one writer per path, integrates once and checks compiler-resolved dependencies. No new state, persistence layer, browser authority or workflow branch. Return unresolved authority changes to their owner.
+Use the [existing boundaries](solution-design-addendum.md#technical-requirementsarchitecture). Keep decisions pure, reads and sequencing in the daemon and physical effects behind existing shell operations. No new state, persistence layer, browser authority or workflow branch. Return unresolved authority changes to their owner.
+
+### Delegation within CR-READINESS
+
+Run the three subagents in parallel in the shared checkout. Each owns only the listed files within the task scope. Test ownership applies to authorized changes only.
+
+| Owner | Exclusive files | Handoff |
+|---|---|---|
+| Core subagent · A1, A3 | `contracts.ts`, `provider-contract.ts`, `work-item-source.ts`, `stage-admission.ts`, `readiness-intent.test.ts` | Share the evidence shape and admission signature with all consumers before integration. |
+| Requirements subagent · A1, A2 | `governance.ts`, `stage-prompt.ts`, `readiness-registration.test.ts` | Own both prompt changes. Confirm the R2 and R3 inputs with the coordinator. |
+| Conversion subagent · A1, A4 | `convert-work-items.ts`, `convert-work-items.test.ts` | Verify both event shapes against the core change before cutover. |
+| Coordinator · A1, A3, A4 | `stage.ts`, `stage-settlement.ts`, `workflow-browser-journey.test.ts`, `readiness-scope.test.ts`, `workflow-r3-signoff-return.test.ts` | Integrate admission and shared fixtures, check compiler-resolved dependencies, coordinate verification once and commit the combined change. |
 
 ## Expected production and test/validation surface
 
