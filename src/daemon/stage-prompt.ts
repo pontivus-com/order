@@ -75,6 +75,16 @@ export const stagePrompt = async (
     ].join("\n"),
     stage === "R1" || stage === "R2" ? `Canonical WorkItem source Markdown:\n${context.source.markdown}` : "",
     `Canonical stage template:\n${stageTemplateForSchema(workItem.schemaId, stage) ?? "(no later stage is authorized for this WorkItem schema)"}`,
+    stage === "R3"
+      ? [
+          "For each affected edit base, preserve the existing document except for the proposed corrections. Follow its canonical template below. Copy required headings and ledger column names verbatim, including capitalization. Keep explanations in the body, never in column names. Preserve governing references and valid task bindings.",
+          ...admittedProposals.flatMap((tuple) =>
+            (tuple.editBases ?? []).map(
+              ({ owner }) => `${owner} correction template:\n${stageTemplateForSchema(workItem.schemaId, owner)}`,
+            ),
+          ),
+        ].join("\n")
+      : "",
     stage === "R1"
       ? `Allowed successful R1 completion outcomes for new decisions under schema ${workItem.schemaId}: ${prospectiveR1CompletionsForSchema(workItem.schemaId).join(", ")}`
       : "",
