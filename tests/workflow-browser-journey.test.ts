@@ -18,7 +18,7 @@ import { mockExternalOpenCodeApi } from "./external-opencode-api.ts";
 import { saveWorkItemSource } from "../src/daemon/work-item-source.ts";
 const fixtures: { root: string; runtime: CoordinatorRuntime; server: DaemonServer; browser: Browser; restore: () => void }[] = [];
 afterEach(async () => { for (const f of fixtures.splice(0)) { try { await f.browser.close(); await f.server.stop(); await stopCoordinatorScheduler(f.runtime); } finally { f.restore(); f.runtime.database.close(); rmSync(f.root, { recursive: true, force: true }); } } });
-export const fixture = async (sibling = false, outcome = sibling ? "Deliver ready output in uat-output.txt and blocked.txt." : "Create uat-output.txt containing ready") => {
+export const fixture = async (sibling = false, outcome = sibling ? "Deliver ready output in uat-output.txt and blocked.txt." : "Create uat-output.txt containing ready", schemaId:"change-v3"|"defect-v3"="change-v3") => {
   const root = mkdtempSync(join(tmpdir(), "order-browser-journey-")), project = join(root, "project"), state = join(root, "state"), sdkTmp = join(root, "sdk-tmp");
   for (const dir of [state,sdkTmp,join(project,"docs"),join(project,"scripts")]) mkdirSync(dir,{mode:0o700,recursive:true});
   for (const args of [["init","-q"],["config","user.name","Fixture"],["config","user.email","fixture@example.invalid"]])
@@ -37,8 +37,9 @@ export const fixture = async (sibling = false, outcome = sibling ? "Deliver read
   fixtures.push({ root, runtime, server, browser, restore: () => {} }); await startCoordinatorScheduler(runtime);
   const context = await browser.newContext(), auth = await context.request.post(`${origin}/api/auth/connect-token`, { headers: { Authorization: `Bearer ${daemonToken}` }, data: {} }); if (!auth.ok()) throw new Error(`browser connect refused ${auth.status()}`);
   const page = await context.newPage(); await page.goto(`${origin}/connect?token=${(await auth.json()).token}`);
-  const created = await page.request.post(`${origin}/api/work-items`, { headers: { Origin: origin }, data: { projectId: "fixture", schemaId: "change-v3", title: "Journey", concernIds: sibling ? ["uat-concern", "blocked-concern"] : ["uat-concern"] } }); if (!created.ok()) throw new Error(`WorkItem create refused ${created.status()}: ${await created.text()}`);
-  const draft = await created.json() as WorkItem, markdown = readFileSync(join(project,draft.sourcePath),"utf8").replace("## Requested outcome","## Requested outcome\n\n"+outcome);
+  const created = await page.request.post(`${origin}/api/work-items`, { headers: { Origin: origin }, data: { projectId: "fixture", schemaId, title: "Journey", concernIds: sibling ? ["uat-concern", "blocked-concern"] : ["uat-concern"] } }); if (!created.ok()) throw new Error(`WorkItem create refused ${created.status()}: ${await created.text()}`);
+  const heading=schemaId==="change-v3"?"## Requested outcome":"## Expected behavior";
+  const draft = await created.json() as WorkItem, markdown = readFileSync(join(project,draft.sourcePath),"utf8").replace(heading,heading+"\n\n"+outcome);
   await saveWorkItemSource(runtime,draft.id,{expectedSha256:draft.sourceSha256,markdown});
   const item = loadWorkItem(database,draft.id); await page.goto(`${origin}/?workItem=${item.id}`);
   return { runtime, item, page, origin, sdkTmp, installReply: (reply: Parameters<typeof mockExternalOpenCodeApi>[2]) => { fixtures.at(-1)!.restore = mockExternalOpenCodeApi(sdkTmp, () => "old-model", reply); } };
@@ -56,7 +57,7 @@ export const journeyReply = (runtime: CoordinatorRuntime, item: WorkItem, turn: 
     if (!gateProof) throw new Error("external reviewer was not offered the signed gate proof event");
     return [{ tag: "REVIEW_PASSED", minimumChange: "MINIMUM_SUFFICIENT", minimumChangeSummary: null, criterionProofCitations: [gateProof.runEventId], evidence: [{ relativePath: fields.relativePath!.const, sha256: fields.sha256!.const, mediaType: fields.mediaType!.const }] }];
   }
-  const stage = loadWorkItem(runtime.database, item.id)!.stage as "R1" | "R2" | "DESIGN" | "PLAN" | "R3", name = { R1: "research", R2: "requirements", DESIGN: "solution-design", PLAN: "implementation-plan", R3: "readiness-review" }[stage], path = `docs/order/work-items/${item.id}/${name}.md`, template = stageTemplateForSchema("change-v3", stage)!, lines = template.trimEnd().split("\n");
+  const stage = loadWorkItem(runtime.database, item.id)!.stage as "R1" | "R2" | "DESIGN" | "PLAN" | "R3", name = { R1: "research", R2: "requirements", DESIGN: "solution-design", PLAN: "implementation-plan", R3: "readiness-review" }[stage], path = `docs/order/work-items/${item.id}/${name}.md`, template = stageTemplateForSchema(item.schemaId, stage)!, lines = template.trimEnd().split("\n");
   const added = stage === "PLAN" ? ["```order-tasks", JSON.stringify({ version: 1, tasks: tasks ?? [{ id: "uat-task", objective: "Create uat-output.txt containing ready", dependsOn: [], scope: ["uat-output.txt"], exclusions: [], acceptanceRefs: ["uat-criterion"], criterionProofs: [{ acceptanceRef: "uat-criterion", targets: [{ kind: "GATE", id: "uat-gate" }] }], changeSurface: ["uat-output.txt"], gateIds: ["uat-gate"], authorityRefs: ["uat-criterion", "FR-01"], concernIds: ["uat-concern"] }] }), "```"] : ["Reviewed"];
   if (stage === "DESIGN") lines[0] = lines[0]!.replace(" -->", ", FR-01 -->");
   const currentLines = stage === "R2" ? lines.map(line => line === "|  |  |  |" ? "| Verified output requirement | REFERENCE | FR-01 |" : line) : lines;

@@ -336,6 +336,34 @@ timeoutSeconds = 600
 inheritEnv = ["PATH", "HOME", "TMPDIR"]
 materialRefs = []
 
+[verification.r3-response-encoding]
+argv = ["bun", "test", "./tests/readiness-response-encoding.test.ts", "--test-name-pattern", "^R3-RESPONSE-ENCODING$"]
+cwd = "."
+timeoutSeconds = 10
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = ["tests/readiness-response-encoding.test.ts"]
+
+[verification.r3-instruction-adoption]
+argv = ["bun", "test", "./tests/readiness-instruction-adoption.test.ts", "--test-name-pattern", "^R3-INSTRUCTION-ADOPTION$"]
+cwd = "."
+timeoutSeconds = 10
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = ["tests/readiness-instruction-adoption.test.ts"]
+
+[verification.r3-effective-instructions]
+argv = ["bun", "test", "./tests/readiness-effective-instructions.test.ts", "--test-name-pattern", "^R3-EFFECTIVE-INSTRUCTIONS$"]
+cwd = "."
+timeoutSeconds = 100
+inheritEnv = ["PATH", "HOME", "TMPDIR", "ORDER_TEST_CHROMIUM"]
+materialRefs = ["tests/readiness-effective-instructions.test.ts"]
+
+[verification.r3-repair-sequence]
+argv = ["bun", "test", "./tests/readiness-repair-sequence.test.ts", "--test-name-pattern", "^R3-REPAIR-SEQUENCE$"]
+cwd = "."
+timeoutSeconds = 65
+inheritEnv = ["PATH", "HOME", "TMPDIR", "ORDER_TEST_CHROMIUM"]
+materialRefs = ["tests/readiness-repair-sequence.test.ts"]
+
 [verification.r3-conversion]
 argv = ["bun", "test", "./tests/convert-work-items.test.ts", "--test-name-pattern", "^R3-CONVERSION$"]
 cwd = "."

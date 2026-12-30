@@ -1,4 +1,18 @@
 import { spyOn } from "bun:test";
+import type { ArtifactProposalCreatedContent } from "../src/core/contracts.ts";
+
+export const readinessReply = (promptId: string, events: readonly unknown[]): string => {
+  const marker = "\n@@" + promptId.slice(4,36) + " ";
+  const proposal = events[0] as ArtifactProposalCreatedContent;
+  if (proposal.tag !== "ARTIFACT_PROPOSAL_CREATED") return JSON.stringify(events) + marker + "END";
+  const {tag,rationale,assessment,scopeEvidence,registrationRequest} = proposal;
+  const edits = assessment!.edits;
+  const header = {tag, rationale, assessment: { result: assessment!.result, edits: edits.map(e=>e.owner) },
+    scopeEvidence: scopeEvidence && {deviations:scopeEvidence.deviations},
+    registrationRequest: registrationRequest?.map(({key,source})=>({key,source}))};
+  return JSON.stringify([header,...events.slice(1)]) + marker + "R3\n" + proposal.content +
+    edits.map(e=>marker+e.owner+"\n"+e.content).join("") + marker + "END";
+};
 
 export const mockExternalOpenCodeApi = (sdkTmp: string, model: () => string, reply: (turn: number, context: { workspace: string; prompt: string }) => unknown | Promise<unknown>) => {
   let session = 0;
@@ -21,7 +35,13 @@ export const mockExternalOpenCodeApi = (sdkTmp: string, model: () => string, rep
       case "PATCH /api/session/:id": state!.permissions = (await request.json()).permissions; return new Response(null, { status: 204 });
       case "GET /api/session/:id": return Response.json({ data: { id: path.split("/")[3], model: { providerID: "fixture", id: model() }, permissions: state!.permissions, time: { idle: state!.turn }, ...(state!.turn > 0 ? { outcome: "succeeded" } : {}) } });
       case "POST /api/session/:id/prompt": { const body = await request.json(); state!.promptId = body.id; state!.prompt = body.text; state!.turn++; return Response.json({ data: { id: state!.promptId } }); }
-      case "GET /api/session/:id/context": return Response.json({ data: [{ type: "user", id: state!.promptId }, { type: "assistant", id: `reply-${state!.turn}`, model: { providerID: "fixture", id: model() }, content: [{ type: "text", text: JSON.stringify(await reply(state!.turn, { workspace: state!.workspace, prompt: state!.prompt })) }] }] });
+      case "GET /api/session/:id/context": {
+        const {turn,workspace,prompt,promptId}=state!;
+        const value=await reply(turn,{workspace,prompt});
+        const text=typeof value==="string"?value:Array.isArray(value)&&prompt.includes("Order lifecycle stage: R3")
+          ? readinessReply(promptId,value) : JSON.stringify(value);
+        return Response.json({data:[{type:"user",id:promptId},{type:"assistant",id:`reply-${turn}`,model:{providerID:"fixture",id:model()},content:[{type:"text",text}]}]});
+      }
       case "POST /api/session/:id/interrupt": return new Response(null, { status: 204 });
       default: throw new Error(`Unexpected external request: ${route}`);
     }

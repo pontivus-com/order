@@ -65,7 +65,7 @@ Keep the existing workflow, storage, approval, publication and UI. Confine prede
 
 ## Verification contract
 
-Preserve existing gates and proofs. Bind each new check to its criterion under GW-DOC-CANONICAL-CONTRACTS §40 using its lowercase name as the manifest gate ID. Move GW-FR-080-CONFIGURATION-CONTINUITY to acceptance for adoption.
+The task block binds each check to its criterion under GW-DOC-CANONICAL-CONTRACTS §40.
 
 | Check and file under `tests/` | Criterion | Required behavior |
 |---|---|---|
@@ -105,11 +105,13 @@ Use a separately authorized clean Readiness assessment on the exact installed ca
       "src/core/contracts.ts", "src/core/provider-contract.ts", "src/core/stage-admission.ts"
     ],
     "acceptanceRefs": [
+      "GW-FR-080-CONFIGURATION-CONTINUITY",
       "GW-FR-082-REPOSITORY-AND-DOCUMENT-CONTINUITY",
       "GW-FR-096-LIFECYCLE-AUTHORITY-DISPOSITION", "GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW",
       "GW-FR-207-PROPOSAL-AUTHORITY-BOUNDARY", "GW-FR-001-GOVERNED-LIFECYCLE"
     ],
     "gateIds": [
+      "r3-response-encoding", "r3-instruction-adoption", "r3-effective-instructions", "r3-repair-sequence",
       "dependency-lock", "typecheck", "build", "r3-conversion",
       "r2-intent-trace", "r3-prerequisite-scope", "r3-scope-clear",
       "r3-document-review", "r3-delivery-boundary", "r3-mixed-scope",
@@ -118,14 +120,15 @@ Use a separately authorized clean Readiness assessment on the exact installed ca
     ],
     "operationIds": [],
     "criterionProofs": [
+      {"acceptanceRef":"GW-FR-080-CONFIGURATION-CONTINUITY","targets":[{"kind":"GATE","id":"r3-instruction-adoption"}]},
       {"acceptanceRef":"GW-FR-082-REPOSITORY-AND-DOCUMENT-CONTINUITY","targets":[{"kind":"GATE","id":"r3-conversion"}]},
       {"acceptanceRef":"GW-FR-096-LIFECYCLE-AUTHORITY-DISPOSITION","targets":[{"kind":"GATE","id":"r3-registration"},{"kind":"GATE","id":"r3-registration-recovery"}]},
-      {"acceptanceRef":"GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW","targets":[{"kind":"GATE","id":"r2-intent-trace"},{"kind":"GATE","id":"r3-prerequisite-scope"},{"kind":"GATE","id":"r3-scope-clear"},{"kind":"GATE","id":"r3-document-review"},{"kind":"GATE","id":"r3-delivery-boundary"},{"kind":"GATE","id":"r3-mixed-scope"}]},
-      {"acceptanceRef":"GW-FR-207-PROPOSAL-AUTHORITY-BOUNDARY","targets":[{"kind":"GATE","id":"r3-rp-proposal"},{"kind":"GATE","id":"r3-rp-consent"},{"kind":"GATE","id":"r3-rp-settlement"},{"kind":"GATE","id":"r3-rp-recovery"}]},
+      {"acceptanceRef":"GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW","targets":[{"kind":"GATE","id":"r3-effective-instructions"},{"kind":"GATE","id":"r2-intent-trace"},{"kind":"GATE","id":"r3-prerequisite-scope"},{"kind":"GATE","id":"r3-scope-clear"},{"kind":"GATE","id":"r3-document-review"},{"kind":"GATE","id":"r3-delivery-boundary"},{"kind":"GATE","id":"r3-mixed-scope"}]},
+      {"acceptanceRef":"GW-FR-207-PROPOSAL-AUTHORITY-BOUNDARY","targets":[{"kind":"GATE","id":"r3-response-encoding"},{"kind":"GATE","id":"r3-repair-sequence"},{"kind":"GATE","id":"r3-rp-proposal"},{"kind":"GATE","id":"r3-rp-consent"},{"kind":"GATE","id":"r3-rp-settlement"},{"kind":"GATE","id":"r3-rp-recovery"}]},
       {"acceptanceRef":"GW-FR-001-GOVERNED-LIFECYCLE","targets":[{"kind":"GATE","id":"r3-rp-review"}]}
     ],
     "authorityRefs": [
-      "GW-FR-080-CONFIGURATION-CONTINUITY", "GW-DOC-INSTALLATION-READINESS",
+      "GW-DOC-INSTALLATION-READINESS",
       "GW-DOC-SYSTEMS-GOVERNANCE-PYRAMID-V1", "GW-DOC-MINIMUM-CHANGE", "GW-DOC-AGENT-OPERATING-RULES",
       "GW-DOC-WORK-LIFECYCLE", "GW-DOC-LIFECYCLE-CONTEXT", "GW-DOC-SPECIFICATION-STANDARD",
       "GW-DOC-TECHNICAL-ARCHITECTURE", "GW-DOC-CANONICAL-CONTRACTS", "GW-DOC-VALIDATION-STANDARD",

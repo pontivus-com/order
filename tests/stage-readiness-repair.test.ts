@@ -10,6 +10,7 @@ import { submitRunInput, submitStageDecision } from "../src/daemon/stage.ts";
 import { submitReadinessRepair } from "../src/daemon/stage-settlement.ts";
 import { loadRunEvents, loadRunsForWorkItem, loadWorkItemDecisions } from "../src/shell/sqlite.ts";
 import { fixture, journeyReply } from "./workflow-browser-journey.test.ts";
+import { readinessReply } from "./external-opencode-api.ts";
 
 export const reachReadiness = async (f: Awaited<ReturnType<typeof fixture>>, browser = false, verificationGlob = false) => {
   const {runtime, item, page} = f, db = runtime.database;
@@ -37,21 +38,23 @@ export const reachReadiness = async (f: Awaited<ReturnType<typeof fixture>>, bro
   return run;
 };
 
-export const repairFixture = async (count = 4, verificationGlob = false) => {
-  const f = await fixture(), { runtime, item } = f, replies = { count, explain: false };
-  f.installReply((turn, context) => {
+export const repairFixture = async (count = 4, verificationGlob = false, schema:"change-v3"|"defect-v3"="change-v3", outcome?:string) => {
+  const f = await fixture(false,outcome,schema), { runtime, item } = f, replies = { count, explain: false };
+  const prompts:string[]=[];
+  const reply = (turn:number, context:{prompt:string;workspace:string}) => {
+    prompts.push(context.prompt);
     if (!context.prompt.includes("Order lifecycle stage: R3")) return journeyReply(runtime,item,turn,context);
     const final = { tag: "AGENT_MESSAGE_FINAL", text: "**Review** the `draft`.", evidence: [] }; if (replies.explain) return [final];
     const [base] = journeyReply(runtime,item,turn,context) as [ArtifactProposalCreatedContent];
-    const supersedesProposalEventId = JSON.parse(context.prompt.match(/Current linked draft head event id: (null|"event_[^"]+")/)![1]!);
-    if (!replies.count) return [{ ...base, supersedesProposalEventId }, final];
+    if (!replies.count) return [base, final];
     const { editBases } = JSON.parse(context.prompt.match(/^- (\{.*"editBases":.*\})$/m)![1]!) as AdmittedArtifactProposalTuple;
     const edits = ["DESIGN","PLAN"].map(owner=>editBases!.find(ref=>ref.owner===owner)!).map(edit=>({
       ...edit, content: readFileSync(join(item.repositoryRoot,edit.targetPath),"utf8") + "\nCorrections for " + replies.count + " findings.\n" }));
     const findings = Array.from({length:replies.count}, (_,i) => "### Issue "+(i+1)+"\n\nDescription "+(i+1)+".").join("\n\n");
     const content = base.content.replace("Ready for sign-off.","Corrections required.").replace("No current findings. You can continue the conversation.", findings);
-    return [{ ...base, content, assessment:{result:"FINDINGS", edits}, supersedesProposalEventId }, final];
-  });
+    return [{ ...base, content, assessment:{result:"FINDINGS", edits} }, final];
+  };
+  f.installReply(reply);
   const run = await reachReadiness(f,false,verificationGlob), events = () => loadRunEvents(runtime.database, run.id);
   const commandFor = (proposal=events().findLast(e=>e.event.tag==="ARTIFACT_PROPOSAL_CREATED")!):ReadinessRepairCommand => {
     return { expectedStage:"R3",expectedRunId:run.id,expectedRunEventSequence:events().at(-1)!.sequence,
@@ -60,26 +63,26 @@ export const repairFixture = async (count = 4, verificationGlob = false) => {
   };
   const paths = ["solution-design","implementation-plan"].map(name=>join(item.repositoryRoot,"docs/order/work-items",item.id,name+".md"));
   const targets = paths.map(path=>({path,original:readFileSync(path,"utf8")}));
-  return { ...f, commandFor, run, targets, events, replies };
+  return { ...f, commandFor, run, targets, events, replies, reply, prompts };
 };
 
 const correctionTurn = async (f: Awaited<ReturnType<typeof repairFixture>>, repeat: boolean) => {
   const before=f.events().length, transport=globalThis.fetch;
   let proposal:ArtifactProposalCreatedContent|undefined;
-  const ids:string[]=[], profiles:unknown[]=[]; f.replies.explain=false;
+  const ids:string[]=[], profiles:unknown[]=[]; f.replies.explain=false; let prompt="";
   globalThis.fetch=Object.assign(async(input:RequestInfo|URL,init?:RequestInit)=>{
     const request=new Request(input instanceof Request?input.clone():input,init), path=new URL(request.url).pathname;
     if(request.method==="POST" && path.endsWith("/prompt")){
-      ids.push((await request.json()).id);
+      const body=await request.json(); ids.push(body.id); prompt=body.text;
       profiles.push((await (await transport(request.url.replace("/prompt",""))).json()).data.permissions);
     }
     if(!path.endsWith("/context")) return transport(input,init);
     if(!proposal) {
-      const [draft]=JSON.parse((await (await transport(input,init)).json()).data[1].content[0].text);
+      const [draft]=f.reply(1,{prompt,workspace:""}) as [ArtifactProposalCreatedContent];
       proposal={...draft,scopeEvidence:{sourceSha256:f.item.sourceSha256,deviations:[{owner:"PLAN",start:0,end:1}]}};
     }
     const assessment={result:"FINDINGS",edits:proposal!.assessment!.edits.slice(0,repeat||ids.length===1?1:2)};
-    const text=JSON.stringify([{...proposal,assessment},{tag:"AGENT_MESSAGE_FINAL",text:"Review both corrections.",evidence:[]}]);
+    const text=readinessReply(ids.at(-1)!,[{...proposal,assessment},{tag:"AGENT_MESSAGE_FINAL",text:"Review both corrections.",evidence:[]}]);
     return Response.json({data:[{type:"user",id:ids.at(-1)},{type:"assistant",id:"reply-"+ids.length,model:{providerID:"fixture",id:"old-model"},content:[{type:"text",text}]}]});
   },{preconnect:transport.preconnect});
   try { await submitRunInput(f.runtime,f.run.id,repeat?"Check the PLAN change":"Add one",null); await f.runtime.stageTurnTasks.get(f.run.id); }
