@@ -54,7 +54,9 @@ bunBinary="$bootstrap/bun/bin/bun"
 [ "$("$bunBinary" --version)" = "$bunVersion" ] ||
   fail "Bun bootstrap version does not match $bunVersion"
 
+installer="$sourceRoot/src/installer.ts"
 if [ -z "$sourceCommit" ]; then
+  installer="$sourceRoot/installer.js"
   sourceCommit="$(
     "$bunBinary" -e '
       const path = Bun.argv.at(-1);
@@ -71,6 +73,6 @@ if [ -z "$sourceCommit" ]; then
   )" || fail "release bundle contains an invalid RELEASE.json"
 fi
 
-"$bunBinary" "$sourceRoot/src/installer.ts" \
+"$bunBinary" --no-install "$installer" \
   --source-root "$sourceRoot" \
   --source-commit "$sourceCommit"

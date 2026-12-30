@@ -60,7 +60,7 @@ const deriveCatalog = async (
   return OrderAuthorityCatalogSchema.parse({ version: 1, gitCommit: commit, entries });
 };
 
-const committedCatalog = async (root: string, commit: GitCommit): Promise<OrderAuthorityCatalog> => {
+export const committedCatalog = async (root: string, commit: GitCommit): Promise<OrderAuthorityCatalog> => {
   if ((await proveRepositoryRoot(root)) !== root) throw new TypeError("Order checkout is not exact Git root");
   return deriveCatalog(commit, (path) => readCommittedFile(root, commit, path));
 };

@@ -31,6 +31,9 @@ import type {
   InstallerManifestEffects,
 } from "./shell/setup.ts";
 
+import { applicationEntry, installerToolsEntry, conversionEntry, offlineEntry } from "./installer/layout.ts";
+type InstallerTools = typeof import("../scripts/installer-tools.ts");
+
 const bunVersion = "1.4.4";
 const nodeVersion = "26.13.0";
 const openCodeInstallSpec = `^${openCodeVersionPolicy.baseline.join(".")}`;
@@ -182,18 +185,17 @@ export const buildLauncherScript = (
   locations: Pick<InstallerLocations, "installRoot" | "stateRoot" | "bind">,
 ): string => {
   const bun = join(locations.installRoot, "runtime", "bun", "bin", "bun");
-  const nodeBin = join(locations.installRoot, "runtime", "node", "bin");
   const bunBin = join(locations.installRoot, "runtime", "bun", "bin");
   const openCode = join(locations.installRoot, "runtime", "opencode", "opencode");
-  const cli = join(locations.installRoot, "app", "src", "cli.ts");
+  const cli = join(locations.installRoot, "app", applicationEntry);
   return [
     "#!/usr/bin/env bash",
     "set -euo pipefail",
-    `export PATH=${shellQuote(nodeBin)}:${shellQuote(bunBin)}:"$PATH"`,
+    `export PATH=${shellQuote(bunBin)}:"$PATH"`,
     `export PONTIVUS_ORDER_OPENCODE_BIN=${shellQuote(openCode)}`,
     `export PONTIVUS_ORDER_STATE_ROOT=${shellQuote(locations.stateRoot)}`,
     `export PONTIVUS_ORDER_BIND=${shellQuote(locations.bind)}`,
-    `exec ${shellQuote(bun)} ${shellQuote(cli)} "$@"`,
+    `exec ${shellQuote(bun)} --no-install ${shellQuote(cli)} "$@"`,
     "",
   ].join("\n");
 };
@@ -266,12 +268,7 @@ const writeProfilePath = (home: string, binDir: string): void => {
 
 const runtimeEnvironment = (locations: InstallerLocations): NodeJS.ProcessEnv => ({
   ...process.env,
-  PATH:
-    join(locations.installRoot, "runtime", "node", "bin") +
-    ":" +
-    join(locations.installRoot, "runtime", "bun", "bin") +
-    ":" +
-    (process.env.PATH ?? ""),
+  PATH: join(locations.installRoot, "runtime", "bun", "bin") + ":" + (process.env.PATH ?? ""),
   PONTIVUS_ORDER_OPENCODE_BIN: join(locations.installRoot, "runtime", "opencode", "opencode"),
   PONTIVUS_ORDER_STATE_ROOT: locations.stateRoot,
   PONTIVUS_ORDER_BIND: locations.bind,
@@ -378,7 +375,13 @@ const installNode = async (staging: string, sourceRoot: string): Promise<string>
   return node;
 };
 
-const installOpenCode = (staging: string, sourceRoot: string, bun: string, node: string): string => {
+const installOpenCode = (
+  materialized: string,
+  staging: string,
+  sourceRoot: string,
+  bun: string,
+  node: string,
+): void => {
   const runtime = join(staging, "runtime");
   const home = join(runtime, "home");
   const config = join(runtime, "config");
@@ -398,35 +401,33 @@ const installOpenCode = (staging: string, sourceRoot: string, bun: string, node:
   runCommand([bun, "install", "-g", "--trust", `@opencode/cli@${openCodeInstallSpec}`], sourceRoot, environment, true);
   const installed = join(bin, "opencode");
   if (!existsSync(installed)) fail("OpenCode install did not produce the expected binary");
-  const materialized = join(runtime, "opencode", "opencode");
+  mkdirSync(dirname(materialized), { recursive: true });
   copyFileSync(installed, materialized);
   chmodSync(materialized, 0o755);
-  const installedVersion = runCommand([materialized, "--version"], sourceRoot).trim();
+  const installedVersion = runCommand([materialized, "--version"], dirname(materialized), {
+    HOME: home,
+    XDG_CONFIG_HOME: config,
+    PATH: dirname(materialized),
+  }).trim();
   if (!isSupportedOpenCodeVersion(installedVersion)) {
     fail(`installed OpenCode version ${installedVersion} is not a supported ${openCodeVersionPolicy.label} release`);
   }
-  return materialized;
 };
 
-const buildApplication = (
+const prepareDistribution = (
   staging: string,
   sourceRoot: string,
   sourceCommit: string,
   sourceKind: InstallerSourceKind,
   bun: string,
   node: string,
-): void => {
-  const app = join(staging, "app");
-  const downloads = join(staging, "downloads");
+): string => {
+  if (sourceKind === "RELEASE_BUNDLE") return sourceRoot;
+  const app = join(staging, "source");
+  const media = join(staging, "media");
   mkdirSync(app, { recursive: true });
-  mkdirSync(downloads, { recursive: true });
-  const archive = join(downloads, "source.tar");
-
-  if (sourceKind === "GIT_CHECKOUT") {
-    runCommand(["git", "-C", sourceRoot, "archive", "--format=tar", `--output=${archive}`, sourceCommit], sourceRoot);
-  } else {
-    runCommand(["tar", "-cf", archive, "-C", sourceRoot, "."], sourceRoot);
-  }
+  const archive = join(staging, "downloads", "source.tar");
+  runCommand(["git", "-C", sourceRoot, "archive", "--format=tar", `--output=${archive}`, sourceCommit], sourceRoot);
   runCommand(["tar", "-xf", archive, "-C", app], sourceRoot);
 
   const environment: NodeJS.ProcessEnv = {
@@ -444,29 +445,19 @@ const buildApplication = (
       (process.env.PATH ?? ""),
   };
   runCommand([bun, "ci"], app, environment, true);
-  if (sourceKind === "GIT_CHECKOUT") {
-    runCommand(
-      [bun, "scripts/generate-authority-catalog.ts", "generate", sourceRoot, app, sourceCommit],
-      app,
-      environment,
-      true,
-    );
-  }
-  runCommand([bun, "scripts/generate-authority-catalog.ts", "verify", app, sourceCommit], app, environment, true);
-
-  if (sourceKind === "GIT_CHECKOUT") {
-    runCommand([node, "node_modules/vite/bin/vite.js", "build"], app, environment, true);
-  }
-  if (!existsSync(join(app, "dist", "index.html"))) {
-    fail(
-      sourceKind === "RELEASE_BUNDLE"
-        ? "release bundle lost certified dist/index.html during installation"
-        : "production build did not create dist/index.html",
-    );
-  }
+  runCommand([node, "node_modules/vite/bin/vite.js", "build"], app, environment, true);
+  runCommand(
+    [bun, "--no-install", "scripts/build-application.ts", sourceRoot, media, sourceCommit],
+    app,
+    environment,
+    true,
+  );
+  return media;
 };
 
 const configureOrder = async (
+  tools: InstallerTools,
+  media: string,
   locations: InstallerLocations,
   established: boolean,
   publication: InstallerConfigPublication,
@@ -476,13 +467,8 @@ const configureOrder = async (
   manifestEffects?: InstallerManifestEffects,
   identityWritten?: Parameters<typeof import("./shell/setup.ts").runInstallerGuidedSetup>[8],
 ) => {
-  const setupUrl = pathToFileURL(join(locations.installRoot, "app", "src", "shell", "setup.ts")).href;
-  const setupModule = (await import(setupUrl)) as typeof import("./shell/setup.ts");
-  // The installer is the one invoker of the stopped-only historical converter.
-  // Ordinary CLI -> setup never reaches this module.
-  const converterUrl = pathToFileURL(
-    join(locations.installRoot, "app", "src", "installer", "legacy-conversion.ts"),
-  ).href;
+  const { setupModule, databaseModule } = tools;
+  const converterUrl = pathToFileURL(join(media, conversionEntry)).href;
   const converter = async () => (await import(converterUrl)) as typeof import("./installer/legacy-conversion.ts");
   // A current schema can still contain earlier shipped skill definitions.
   // Validate retained files with the productive readers before setup.
@@ -514,9 +500,6 @@ const configureOrder = async (
     process.stdout.write(
       `Review original workflows and models at ${publication.instructions?.snapshot.recoveryPath} SHA-256 ${conversion.instructions.expectedSha256}\n`,
     );
-  const databaseModule = (await import(
-    pathToFileURL(join(locations.installRoot, "app", "src", "shell", "installer-database.ts")).href
-  )) as typeof import("./shell/installer-database.ts");
   let databaseVersion: number | null;
   try {
     databaseVersion = databaseModule.inspectDatabaseForInstall(locations.stateRoot, onIncompleteDatabaseInspection);
@@ -904,7 +887,11 @@ const completeDeploymentFootprint = (root: string, launcher: string, unit: strin
       lstatSync(root).isDirectory() &&
       marker !== null &&
       /^[0-9a-f]{40}\n$/.test(marker) &&
-      readRegular(join(root, "app", "src", "cli.ts")) !== null &&
+      readRegular(
+        footprintEntryExists(join(root, "app", applicationEntry))
+          ? join(root, "app", applicationEntry)
+          : join(root, "app", "src", "cli.ts"),
+      ) !== null &&
       readRegular(join(root, "app", "dist", "index.html")) !== null &&
       readRegular(join(root, "runtime", "bun", "bin", "bun"), true) !== null &&
       readRegular(launcher, true) !== null &&
@@ -1342,10 +1329,11 @@ export const runInstaller = async (
   if (predecessor && currentOrderFootprintExists(locations)) {
     predecessorConflict(locations, legacy);
   }
+  const offlineTool = sourceKind === "GIT_CHECKOUT" ? "scripts/convert-work-items.ts" : offlineEntry;
   const conversionRoot = predecessor ? legacy.stateRoot : locations.stateRoot;
   if (footprintEntryExists(join(conversionRoot, "work-item-conversion.pending")))
     fail(
-      `Finish the offline WorkItem conversion with scripts/convert-work-items.ts --state-root ${conversionRoot} --apply before installation`,
+      `Finish the offline WorkItem conversion with ${offlineTool} --state-root ${conversionRoot} --apply before installation`,
     );
   const historyRoot = predecessor ? legacy.installRoot : locations.installRoot;
   const established =
@@ -1374,6 +1362,7 @@ export const runInstaller = async (
   );
   const prior = captureServiceState(locations, environment);
   let legacyMigration: LegacyGateweftMigration | null = null;
+  let cleanupBuild: (() => void) | null = null;
   let staging: string | null = null;
   let stagingIdentity: InstallerDirectoryIdentity | null = null;
   let launcherTemporary: string | null = null;
@@ -1432,33 +1421,29 @@ export const runInstaller = async (
     mkdirSync(locations.binDir, { recursive: true });
     staging = mkdtempSync(join(dirname(locations.installRoot), ".pontivus-order-install."));
     stagingIdentity = captureInstallerDirectory(staging);
+    const work = mkdtempSync(join(dirname(locations.installRoot), ".pontivus-order-build."));
+    const workIdentity = captureInstallerDirectory(work);
+    cleanupBuild = () => {
+      requireInstallerDirectory(work, workIdentity);
+      remove(work, { recursive: true });
+    };
     const installedBun = join(staging, "runtime", "bun", "bin", "bun");
-    for (const directory of [
-      dirname(installedBun),
-      join(staging, "runtime", "home"),
-      join(staging, "runtime", "config"),
-      join(staging, "runtime", "cache"),
-      join(staging, "downloads"),
-    ]) {
-      mkdirSync(directory, { recursive: true });
-    }
+    mkdirSync(dirname(installedBun), { recursive: true });
     step("installing pinned runtimes");
     copyFileSync(process.execPath, installedBun);
     chmodSync(installedBun, 0o755);
     if (runCommand([installedBun, "--version"], args.sourceRoot).trim() !== bunVersion) {
       fail(`materialized Bun version does not match ${bunVersion}`);
     }
-    const node = await installNode(staging, args.sourceRoot);
-    installOpenCode(staging, args.sourceRoot, installedBun, node);
-    step("installing and building Order");
-    buildApplication(staging, args.sourceRoot, args.sourceCommit, sourceKind, installedBun, node);
-    const shellRoot = join(staging, "app", "src", "shell");
-    processOwner = (await import(
-      pathToFileURL(join(shellRoot, "process.ts")).href
-    )) as typeof import("./shell/process.ts");
-    const invocationOwner = (await import(
-      pathToFileURL(join(shellRoot, "runtime.ts")).href
-    )) as typeof import("./shell/runtime.ts");
+    const node = await installNode(work, args.sourceRoot);
+    installOpenCode(join(staging, "runtime", "opencode", "opencode"), work, args.sourceRoot, installedBun, node);
+    step("preparing Order application");
+    const media = prepareDistribution(work, args.sourceRoot, args.sourceCommit, sourceKind, installedBun, node);
+    const tools = (await import(pathToFileURL(join(media, installerToolsEntry)).href)) as InstallerTools;
+    const app = join(staging, "app");
+    await tools.stageApplication(media, app, args.sourceCommit, installedBun);
+    processOwner = tools.processOwner;
+    const { invocationOwner } = tools;
     custody = createInstallerCustody(locations.home, environment, processOwner, invocationOwner, serviceEffects);
     if (predecessor) {
       legacyMigration = migrateLegacyGateweftInstallation(locations, environment, custody, rename);
@@ -1507,9 +1492,7 @@ export const runInstaller = async (
     requireInstallerFile(launcher, launcherIdentity);
 
     custody.require(locations.stateRoot);
-    setupModule = (await import(
-      pathToFileURL(join(locations.installRoot, "app", "src", "shell", "setup.ts")).href
-    )) as typeof import("./shell/setup.ts");
+    setupModule = tools.setupModule;
     configSnapshot = setupModule.captureInstallerConfigSnapshot(
       locations.stateRoot,
       (path) => {
@@ -1522,6 +1505,8 @@ export const runInstaller = async (
     });
     step("configuring Project-scoped provider, model and reference access");
     configuredSetup = await configureOrder(
+      tools,
+      media,
       locations,
       established,
       {
@@ -1713,13 +1698,7 @@ export const runInstaller = async (
       process.stdout.write("Order installer — verified additive SQLite v7 human-decision migration\n");
     }
     // Use the installed current readers after any layout relocation, before startup.
-    const installedShell = join(locations.installRoot, "app", "src", "shell");
-    const projects = (await import(
-      pathToFileURL(join(installedShell, "project.ts")).href
-    )) as typeof import("./shell/project.ts");
-    const documents = (await import(
-      pathToFileURL(join(installedShell, "work-item-source.ts")).href
-    )) as typeof import("./shell/work-item-source.ts");
+    const { projects, documents } = tools;
     const seen = new Set<string>();
     for (const root of configuredSetup.currentConfig.repositoryRoots) {
       if (!footprintEntryExists(join(root, "pontivus-order.toml"))) continue;
@@ -1727,9 +1706,7 @@ export const runInstaller = async (
       const result = documents.scanWorkItemSources(root, projectId, workItems.root);
       const failure = result.diagnostics[0];
       if (failure)
-        fail(
-          `${root}/${failure.path}: ${failure.detail}. Check standalone scripts/convert-work-items.ts before installation.`,
-        );
+        fail(`${root}/${failure.path}: ${failure.detail}. Check standalone ${offlineTool} before installation.`);
       for (const { metadata, path } of result.sources) {
         if (metadata.projectId !== projectId || seen.has(metadata.id)) fail(`Ambiguous WorkItem: ${root}/${path}`);
         seen.add(metadata.id);
@@ -2049,6 +2026,7 @@ export const runInstaller = async (
       const recovery: ServiceRecovery = unitRecovery;
       compensate(`service recovery retirement incomplete: ${recovery.path}`, () => releaseServiceRecovery(recovery));
     }
+    if (cleanupBuild !== null) compensate("build cleanup incomplete", cleanupBuild);
     if (staging !== null) {
       const path = staging;
       compensate(`staging cleanup incomplete: ${path}`, () => {
@@ -2095,6 +2073,7 @@ export const runInstaller = async (
 
   // Never roll back a committed installation because finalization failed.
   try {
+    cleanupBuild?.();
     // Predecessor selections are evidence, not implicitly adopted Settings.
     // Retain the exact private preimages for deliberate Project recovery.
     if (configSnapshot !== null && setupModule !== null && !configuredSetup?.conversion.configConverted)

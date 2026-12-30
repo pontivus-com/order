@@ -1,7 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
-  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -12,8 +11,11 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { AgentInstructionsConfigV3Schema } from "../src/core/contracts.ts";
+import { pathToFileURL } from "node:url";
+import { installerToolsEntry } from "../src/installer/layout.ts";
+import { buildApplication } from "./build-application.ts";
 
 const git = (...args: readonly string[]): string => execFileSync("git", args, { encoding: "utf8" }).trim();
 
@@ -52,10 +54,7 @@ mkdirSync(orderRoot, { recursive: true });
 try {
   const tracked = execFileSync("git", ["ls-files", "-z"], { encoding: "utf8" })
     .split("\0")
-    .filter((path) => path !== "")
-    .filter((path) => !path.startsWith(".github/"))
-    .filter((path) => !path.startsWith("tests/"))
-    .filter((path) => path !== "vitest.config.ts");
+    .filter((path) => path.startsWith("src/") && path.endsWith(".ts"));
 
   // Strict shipped v3: the packaged instruction asset must parse with the
   // current schema and must not carry a predecessor global model selection.
@@ -76,7 +75,7 @@ try {
     "src/installer/legacy-conversion.ts",
     "src/shell/installer-database.ts",
   ]);
-  for (const path of tracked.filter((path) => path.startsWith("src/") && path.endsWith(".ts"))) {
+  for (const path of tracked) {
     if (legacySpecifier.test(readFileSync(path, "utf8")) && !installerSubtree.has(path)) {
       throw new TypeError("old-format decoder reached by runtime source: " + path);
     }
@@ -103,18 +102,11 @@ try {
     }
   }
 
-  for (const path of tracked) {
-    const destination = join(orderRoot, path);
-    mkdirSync(dirname(destination), { recursive: true });
-    cpSync(path, destination);
-  }
-
-  execFileSync(
-    process.execPath,
-    ["scripts/generate-authority-catalog.ts", "generate", resolve("."), orderRoot, gitCommit],
-    { stdio: "inherit" },
-  );
-  cpSync("dist", join(orderRoot, "dist"), { recursive: true });
+  await buildApplication(resolve("."), orderRoot, gitCommit);
+  const tools = (await import(
+    pathToFileURL(join(orderRoot, installerToolsEntry)).href
+  )) as typeof import("./installer-tools.ts");
+  await tools.stageApplication(orderRoot, join(staging, "app"), gitCommit, process.execPath);
   writeFileSync(join(orderRoot, "RELEASE.json"), `${JSON.stringify({ version, gitCommit }, null, 2)}\n`);
 
   const tarPath = join(outputRoot, "pontivus-order.tar");
