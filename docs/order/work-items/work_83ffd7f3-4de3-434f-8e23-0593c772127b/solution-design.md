@@ -1,4 +1,4 @@
-<!-- Order template: change-design-v2; authority: GW-DOC-LIFECYCLE-CONTEXT-V2, GW-DOC-TECHNICAL-ARCHITECTURE-V2, GW-P1-DOD, GW-P1-FCIS, GW-P1-SOC, GW-P1-CANONICAL-OWNERSHIP, GW-P1-DRY, GW-DOC-TECHNICAL-ARCHITECTURE, GW-DOC-CANONICAL-CONTRACTS, GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM, GW-DOC-MARKDOWN-WORKBENCH, GW-DOC-WORK-LIFECYCLE, GW-DOC-SPECIFICATION-STANDARD, GW-DOC-WORKBENCH-UX, GW-DOC-OPENCODE-INTEGRATION-V1, GW-DOC-EXECUTION-CONTROL-PLANE, GW-DOC-VALIDATION-STANDARD, GW-DOC-INSTALLATION-READINESS -->
+<!-- Order template: change-design-v2; authority: GW-DOC-LIFECYCLE-CONTEXT-V2, GW-DOC-TECHNICAL-ARCHITECTURE-V2, GW-P1-DOD, GW-P1-FCIS, GW-P1-SOC, GW-P1-CANONICAL-OWNERSHIP, GW-P1-DRY, GW-DOC-LIFECYCLE-CONTEXT, GW-DOC-TECHNICAL-ARCHITECTURE, GW-DOC-CANONICAL-CONTRACTS, GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM, GW-FR-096-LIFECYCLE-AUTHORITY-DISPOSITION, GW-DOC-MARKDOWN-WORKBENCH, GW-DOC-WORK-LIFECYCLE, GW-DOC-SPECIFICATION-STANDARD, GW-DOC-WORKBENCH-UX, GW-DOC-OPENCODE-INTEGRATION-V1, GW-DOC-EXECUTION-CONTROL-PLANE, GW-DOC-VALIDATION-STANDARD, GW-DOC-INSTALLATION-READINESS -->
 
 # From Work request to verified completion
 
@@ -84,7 +84,8 @@ This is design notation. Braces denote closed objects. Unmarked fields are requi
 
 - `Text` is nonblank lossless Markdown using the existing Markdown text constraints. Narrative may contain headings, tables, quoted prompts and code examples. None introduces a field.
 - `Key` is a nonempty, case-sensitive string without whitespace or control characters. IDs are unique within each collection. Keys survive reordering. Never identify a row by its array position. A key rename requires updating all dependent references and fresh review. `TaskId` instead uses the exact ID from the existing signed task definition, including its validation rules.
-- `Ref` is a nonempty canonical AuthorityRef. A reference resolves as a whole against the selected authority. An embedded path or descriptive suffix is never stripped. `Refs` is an array of unique refs. Required defaults come from the applicable authority catalog.
+- `Ref` is a nonempty canonical AuthorityRef. Resolve the whole key for its declared purpose under `GW-DOC-LIFECYCLE-CONTEXT`. R2 ownership uses selected project P3. Mandatory Order pins use the admitted distribution. Explicit stage and task refs use the project binding when declared, otherwise the applicable Order binding. Never strip a suffix, collapse origins or fall back from an invalid binding. `Refs` is an array of unique refs.
+- A finding's `owner` identifies where resolution belongs. It grants no write permission. Only the existing edit and Return contracts select their respective targets.
 - `narrative` holds human reasoning. The existing authoring questions remain prompts and review obligations under `GW-DOC-SPECIFICATION-STANDARD`. No heading, placeholder, number of paragraphs or phrase answers a machine check. Leave optional narrative absent when the structured content is sufficient.
 - Names such as `WorkItemId`, `ProjectId`, `ConcernId` and `SignedTaskBlock` incorporate the corresponding existing canonical contracts. The notation introduces no aliases on the wire.
 
@@ -126,7 +127,15 @@ R2          = {requirements:Requirement+, narrative?:Text}
 
 One entry represents one independently assessable obligation. Split obligations when their owner, expected result or delegation differs. Use separate rows for separate applicable owners. State the observable local consequence in the statement. For defects include reproduction and preservation obligations as applicable. R3 compares them to the original request and evidence. The parser cannot determine whether an obligation is missing or a compound statement should be split.
 
-The ID links this R2 obligation to Plan coverage. A REFERENCE or DELTA points to an exact selected project key. A LOCAL row has no external owner and grants no automatic binding. Publishing a declaration from this R2 requires explicit registration against its resulting bytes. A consumer must name the registered owner. Only the signed task's `acceptanceRefs` identify executable criteria under `GW-DOC-CANONICAL-CONTRACTS` §38.1.
+The ID links an R2 obligation to Plan coverage. Only the signed task's `acceptanceRefs` identify executable criteria under `GW-DOC-CANONICAL-CONTRACTS` §38.1. Apply `GW-FR-096-LIFECYCLE-AUTHORITY-DISPOSITION` and the existing adoption and registration paths in `GW-DOC-CANONICAL-CONTRACTS` §§11 and 37.2.
+
+| Disposition | Consequence for this WorkItem |
+|---|---|
+| REFERENCE | Resolve the existing project P3 key and record the local consequence of the unchanged obligation. |
+| DELTA | Identify the same existing owner and describe the proposed change. Where the permanent source needs amendment, use a separate GOVERNANCE proposal against the selected P3 path and exact base. Require explicit adoption and re-resolve the resulting authority before relying on the change. Accepting R2 or registering a key cannot amend that source. |
+| LOCAL | Check that no selected owner already covers the obligation. Keep it private unless the human explicitly accepts registration for reuse. File selection alone has no effect. A subsequent consumer names the registered key. |
+
+For a missing binding, reuse `registrationRequest` on the eligible R2 proposal or R3 repair set. Verify one declaration against the exact resulting selected source, including simultaneous R2 edits. Reject collisions, remapping and removal. Recheck the prospective manifest at acceptance and current ownership at Design entry. An unresolved amendment cannot be satisfied by adding a binding or relabelling the obligation LOCAL.
 
 Example of one entry from the incident, with a local ID deliberately distinct from the selected project key:
 
@@ -170,7 +179,8 @@ Document-only marks a proposed scope decision. R3 challenges it against SOURCE a
 ### R3
 
 ```text
-Finding = {id:Key, owner:"R1"|"R2"|"DESIGN"|"PLAN", explanation:Text}
+Finding = {id:Key, owner:"SOURCE"|"R1"|"R2"|"DESIGN"|"PLAN"|
+                         "EXTERNAL_AUTHORITY"|"HUMAN_DECISION", explanation:Text}
 Subject = {kind:"AUTHORITY"|"SCOPE"|"PACKAGE"}
         | {kind:"REQUIREMENT", requirementId:Key}
         | {kind:"TASK", taskId:TaskId}
@@ -196,7 +206,16 @@ Flatten the groups and require exact set equality with each subject occurring on
 
 An interrupted response, absent subject, duplicate, unknown reference or unbound revision cannot yield CLEAR. Retain the attempt as evidence. Do not manufacture an assessment from a blank form. Only a complete, admitted response can project CLEAR with zero findings or FINDINGS with one or more. The existing proposal assessment is the sole runtime carrier of that projection. The validator establishes that the reviewer accounted for the selected inputs. It cannot establish that the reasoning is true. Independent judgment and human phase selection remain separate.
 
-Findings can be complete even when no safe fix exists. Show them with Return and revision available under the existing decision rules. A proposed Return targets a recorded finding and the selected artifact. Only an explicit input request opens a question. Repair is unavailable until the whole set can be applied. Neither CLEAR nor an extra model invocation is a prerequisite for human Advance.
+**Review completeness and repair eligibility are separate.** A finding can explain an unresolved source conflict, an external obligation or a missing human choice without supplying an edit. Identify the affected input or required decision in the existing explanation and check evidence. Cite the selected authority where available. Never invent a reference for a missing owner or parse the explanation to route a write.
+
+| Finding owner | Resolution path |
+|---|---|
+| R1, R2, DESIGN or PLAN | Restrict document edits to admitted artifacts and exact bases in these four roles. A missing binding for a valid declaration may use the existing registration path. A proposed Return must independently match an eligible reached stage, finding and artifact. |
+| SOURCE | Resolve through the originating request's guarded editing path. Re-evaluate downstream freshness against the changed source. |
+| EXTERNAL_AUTHORITY | Resolve a defect in the governing source at its owner through the authorized amendment process. An R3 repair cannot rewrite that source. |
+| HUMAN_DECISION | Present the choice to the authorized human. Only the existing explicit input or decision action can settle it. |
+
+The last three categories supply neither a repair member nor a Return target. If any finding requires resolution outside the set, retain the full assessment and withhold Accept findings for the entire revision. Do not publish a subset or substitute a nearby stage. After resolution, reassess the current inputs. The human may independently choose revision, a permitted Return or Advance subject to each action's own checks.
 
 ### Citation identity
 
@@ -218,9 +237,9 @@ The core evaluates identical material for the same purpose consistently. Recomme
 |---|---|---|
 | Create or revise | Match the submitted variant to its admitted path, owner, base and selected upstream revisions. Validate references and scope, including R2 without registration. | Preserve evidence. Withhold an acceptance recommendation on failure. A draft alone cannot advance. |
 | Advance R1 through PLAN | Check the exact proposal or eligible artifact, human-selected outcome, decision epoch and dependencies. Evaluate R2 additions against the prospective manifest. Validate Plan for review. | Publish the selected output and only explicitly authorized registration. Follow the existing kind-specific transition, including early terminal outcomes. |
-| Review R3 | Evaluate the selected package using the subject check above. Check each citation against the original base. | Reject contradictory input and CLEAR with repairs. Retain proposed edits and registration requests only on the immutable proposal. |
+| Review R3 | Evaluate the selected package using the subject check above. Check citations against their actual bases. A finding outside the edit roles needs no fabricated edit citation. | Admit a complete FINDINGS review even without a repair. Reject contradictory input and CLEAR with repairs. Retain proposed edits and registration requests only on the immutable proposal. |
 | Advance R3 | Require the current settled assessment and current package under delivery checks. A proposed repair cannot fill a missing task. A superseded assessment or bare file cannot qualify. | Publish only the review and reach sign-off. A live conversation and writable repair targets are unnecessary. |
-| Accept findings | Require current OPEN interaction, no outstanding question, exact whole-set consent and complete applicable corrections. Check prospective material for review, including registration, original citations, unchanged dependents and write guards. | Apply only the consented set. Revalidation may update dependencies without rewriting a file. Retire the assessment and start one independent review. |
+| Accept findings | Require the whole revision to be repairable, current OPEN interaction, no outstanding question and exact consent. Check the prospective set, including eligible registration, original citations, unchanged dependents and write guards. | Refuse before any write if one finding cannot be resolved. Otherwise apply the full consented set. Revalidation may update dependencies without rewriting a file. Retire the assessment and start one independent review. |
 | Return or revise | Bind the human action to the current owner and sequence. Resolve affected dependencies with the existing lifecycle rules. | Preserve prior evidence. Recompute currency before using any downstream output. Never infer acceptance from a replacement. |
 
 Keep `StageCompletion`, `StageDecision`, WorkItem decisions, revalidation receipts and repair consent in their existing streams. Replay proposal supersession, run lineage and human decisions there. A reviewer may challenge a requirement or task. Only its owning document can change it. Readiness evaluates the proposed package before execution. QA verifies evidence from actual execution.
@@ -267,10 +286,19 @@ A single file for all roles changes unrelated hashes. Editable sidecars need arb
 
 | Concern | Chosen integration | Failure rule |
 |---|---|---|
-| External P3 declarations and Order provisions | Use the same edition entry `{id:Ref, sourceSha256:Sha256, from:integer, to:integer}` for permanent prose. The source owner publishes the entries with the edition under version control. Validate nonempty half-open UTF-8 byte ranges at scalar boundaries. Include the edition index in material freshness. The manifest owns project key-to-path bindings. The Order selection catalog consumes provision IDs with its existing conditions and exclusions. WorkItem R2 sources supply declarations directly from row IDs. | Reject a missing, ambiguous, stale or out-of-bounds declaration before projection. Retain signed ranges for history. No fallback to prose search or implicit registration. |
+| Selected project P3 | The project source owner supplies declarations with the selected edition. Read R2 row IDs directly. For permanent sources use explicit machine declarations in the selected source itself. The existing manifest resolver owns source selection and key-to-path bindings. | An unbound declaration may be considered for registration. It cannot resolve a consumer reference until bound. Reject a binding to a missing, ambiguous or foreign declaration. |
+| Order provisions | The Order distribution producer carries the edition's selections in the existing `OrderAuthorityCatalog`. Apply its owner version, conditional defaults and exclusions through the existing selector. Retain the resulting `OrderAuthoritySource` on the selected ArtifactRef. | Reject mismatched editions, paths, digests and ranges. Never use a project alias to replace a mandatory Order pin. |
 | Feedback custody | At request preparation store the ordered causal and durable RunEvent IDs with the exact captured request digest in invocation evidence. Render from the selected immutable events once. Recover by verifying the digest, membership, ordering and admitted lineage for each list. | Missing or inconsistent evidence blocks reuse. Old captures keep their original read-only attribution. Changing a translated label cannot select a different event. |
 | Provider transport | Keep the explicit framing and complete-batch rejection in `src/shell/opencode-turn.ts`. For format 2, `src/core/provider-contract.ts:261–320` drops authored result from the header and adds the selected field path to a passage. Supply only roles and field choices from admitted bases. Decode exact bodies, validate the review and project the result before constructing the existing event. | Refuse duplicate owners, ambiguous framing, partial bodies and contradictory control events. A correction turn still requires FINDINGS. |
 | Eligibility and polling | In the proposed §18 contract add a required action to the exact proposal observation in `src/daemon/server.ts:584–608`. Use REVIEW for ordinary publication and REPAIR only for R3 findings. Include action in the query key. Keep the existing exact proposal response and typed errors. | Refuse an unsupported action. A repair refusal cannot veto Advance. An observation for an earlier sequence cannot grant permission. |
+
+### Edition selection and freshness
+
+The edition index is a transient lookup owned by the existing core authority resolver under `GW-DOC-LIFECYCLE-CONTEXT` and `GW-DOC-CANONICAL-CONTRACTS` §§5, 14, 37.1–37.2 and 39. It has no independent file, registry, identifier or mutation path. The project and Order carriers above remain separate. Only their validation of exact bytes and ranges is shared.
+
+Resolve the purpose and origin first. Derive the lookup from the selected artifact bytes and their verified digest. For a project declaration, use the explicit key and declaration location in those bytes. For Order, match the admitted catalog entry by exact ref, owner version, repository path, layer and source digest. Validate nonempty half-open UTF-8 byte spans at scalar boundaries within that edition. Preserve sorted, coalesced Order ranges. No search by heading, label or remembered path can repair a mismatch.
+
+Re-resolve at observation, adoption and sign-off against the applicable inputs. A changed binding, selected source, digest, applicable range or default selection invalidates dependent projections even when the key is unchanged. Use the existing dependency and approval freshness checks before further effects. Never allow a cached lookup to supply missing evidence.
 
 ## Compatibility/preservation
 
@@ -286,7 +314,8 @@ Propose `workItems.documentFormat = 2` in the project manifest. Absent means the
 | Open interaction or pending proposal | Preserve attempts, questions, order, messages, actor, selection and target identities. Carry compatible history as evidence. If a live proposal, request or obligation cannot continue with identical meaning, block conversion until resolved under the old installation. |
 | Interrupted write or repair | Reconcile the existing intent against original targets before conversion. Stop on unknown custody or foreign bytes. Never replay an old intent against renamed paths. |
 | Current signed execution or QA, including holds | Finish under the pinned installation or obtain the governed human handback first. Do not rebind an Approval, resume a signed task from converted bytes or discard a retained obligation. |
-| Historical signed material and terminal results | Preserve exact original files, approval, order, events, hashes and actor attribution. Use the pinned offline reader to extract read-only inspection material linked to original evidence. Never execute it or grant fresh consent. |
+| Historical signed material and terminal results | Preserve exact original files, approval, order, events, hashes and actor attribution. Resolve from the signed baseline manifest and retained closure, including the exact Order source version and ranges. Missing or inconsistent proof is unavailable. Never substitute today's catalog or working tree. Use the pinned offline reader only for read-only inspection. |
+| Converted authority inputs | Rebuild the transient lookup from the staged manifest, resulting project declarations and admitted target distribution. Verify each binding and selected range before switching. Block activation on ambiguous or unrepresentable inputs. Keep the old signed selection untouched. |
 
 Bind a restart journal outside discovery to the stopped database and project snapshots, intended paths, modes and hashes. Stage the complete replacement, including manifest selectors, reference paths and stored links. Verify identity counts, complete closure and discovery before switching. Recheck inputs under exclusive custody. On interruption resume only from exact preimages or verified postimages. On failed activation restore the matched repository and database snapshots together before reopening. Stop for reconciliation if any third state appears. No mixed productive readers or dependency on the conversion journal after activation.
 
@@ -323,7 +352,8 @@ These are proposed acceptance observations. They have not been executed.
 | Supply a duplicate obligation, an empty delegated set, an unknown authority or a binding on the wrong task | Reject at the exact field. No prose explanation substitutes for a missing key. |
 | Substitute a real but irrelevant proof or mark requested delivery document-only | Mechanical resolution alone makes no claim of adequacy. Independent review must challenge the mismatch. |
 | Submit no checks, omit one independent pair, duplicate a check, or change the selected base after review | No CLEAR result. A complete check set with zero findings may report CLEAR. Neither case implies human consent. |
-| Record an unresolved finding with no available repair | Preserve the complete review. Prevent set publication and leave the applicable human actions independent. |
+| Propose a DELTA on a stale P3 base and offer registration instead of an adopted amendment | Refuse the amendment and any reliance on the proposed bytes. Preserve the original authority and manifest. A LOCAL declaration stays private without explicit registration consent. |
+| Combine a valid PLAN edit with an external-authority finding. Repeat with SOURCE and a human choice. | Retain complete FINDINGS. Refuse whole-set repair without any file or manifest write. No invented Return target. Evaluate Advance independently. |
 | Review empty and mixed Plans | Empty review succeeds when otherwise valid. Delivery fails for zero tasks. Only signed tasks can execute. |
 | Give one task two acceptance references and supply evidence for the other one | The missing binding remains unproved. Shared legitimate targets reuse the same verified event. |
 | Sign, then change a material authority or only an unrelated file | Material drift prevents new effects. The unrelated edit leaves the approved baseline intact. |
@@ -333,6 +363,7 @@ These are proposed acceptance observations. They have not been executed.
 | Inspect a completed criterion after later edits | Resolve the approved revisions and exact evidence. No inspection write, implicit patch merge or delivery. |
 | Retry after provider loss, return upstream, interrupt repair, then recover twice | No stale approval, inferred consent, duplicate writes or duplicate reassessment. The explicit decision and exact revision determine recovery. |
 | Poll through refusal, pending refresh, connectivity loss and replacement | Stable relevant feedback and no stale enablement. |
-| Change an edition digest, translate a feedback header, or truncate a framed response | Reject the stale index, recover the same verified event selection despite wording changes, and refuse the partial response respectively. |
+| Keep the same key but change its selected source, supply an inconsistent catalog digest or point outside the edition | Reject the inconsistent selection before projection or cutover. Historical reads still use their own signed inputs. An absent retained source yields unavailable evidence. |
+| Translate a feedback header or truncate a framed response | Recover the same verified event selection despite wording changes. Refuse the partial response. |
 | Open a future version, both paths for one role or a live old-format obligation | Fail before mutation. Never retry with a different decoder or invent consent. |
 | Convert a clone containing signed evidence, interrupt and restore | Original approval remains bound to original bytes. Verify discovery, Git status, signed inspection and task reconstruction against the matching snapshot. |
