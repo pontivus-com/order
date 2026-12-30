@@ -355,6 +355,7 @@ const installNode = async (staging: string, sourceRoot: string): Promise<string>
   const archive = `node-v${nodeVersion}-linux-${nodeArch}.tar.xz`;
   const base = `https://nodejs.org/dist/v${nodeVersion}`;
   const downloads = join(staging, "downloads");
+  mkdirSync(downloads, { recursive: true });
   const archivePath = join(downloads, archive);
   const manifest = await downloadText(`${base}/SHASUMS256.txt`);
   const line = manifest.split(/\r?\n/).find((value) => value.endsWith(`  ${archive}`));
