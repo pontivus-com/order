@@ -1,7 +1,7 @@
 <!-- Order template: change-plan-v2; authority: GW-DOC-LIFECYCLE-CONTEXT-V2, GW-DOC-CANONICAL-CONTRACTS-V2, GW-DOC-SPECIFICATION-STANDARD-V2, GW-DOC-LIFECYCLE-CONTEXT, GW-DOC-CANONICAL-CONTRACTS, GW-DOC-SPECIFICATION-STANDARD, GW-DOC-TECHNICAL-ARCHITECTURE, GW-DOC-VALIDATION-STANDARD, GW-DOC-AGENT-OPERATING-RULES, GW-DOC-MINIMUM-CHANGE -->
 # Conversational Readiness implementation plan
 
-**Unsigned refactoring proposal** · [Request](work-request.md) · [Requirements](requirements.md) · [Design](solution-design.md) · [Deterministic Readiness refactoring](solution-design-addendum.md#5-deterministic-readiness-refactoring) · Baseline `f4d69931`
+**Unsigned refactoring proposal** · [Request](work-request.md) · [Requirements](requirements.md) · [Design](solution-design.md) · [Chapter 5](solution-design-addendum.md#5-deterministic-readiness-refactoring) baseline `f4d69931` · [Chapter 6](solution-design-addendum.md#6-readiness-response-encoding) baseline `79700051`
 
 ## Exact task units/dependencies/objectives
 
@@ -11,9 +11,9 @@ Keep one review, one displayed set of findings and one acceptance action. Reuse 
 
 | planTaskId | Independent on Approval.baselineCommit | Task-local authority | Dependencies | Change and owner | Verification and overlap |
 |---|---|---|---|---|---|
-| CR-READINESS | Yes | CR4, CR5, CR8 and the [addendum](solution-design-addendum.md#requirement-to-solution-map) | None | Core admission, daemon orchestration, shell transport, offline continuity and tests | One candidate. A3 integrates A1 and A2. A4 verifies the candidate. |
+| CR-READINESS | Yes | CR4, CR5, CR8 and the [addendum](solution-design-addendum.md#requirement-to-solution-map) | None | Core admission, daemon orchestration, shell transport, offline continuity and tests | A3 integrates A1 and A2. A4 verifies chapter 5. A5 integrates and verifies chapter 6 on that foundation. |
 
-Implement [chapter 5](solution-design-addendum.md#5-deterministic-readiness-refactoring) under GW-DOC-CANONICAL-CONTRACTS §§10–11.2, 21, 25–26 and 34.6 and GW-DOC-OPENCODE-INTEGRATION-V1 §§6–9. This task consumes those decisions and cannot amend governance.
+Apply GW-DOC-CANONICAL-CONTRACTS §§10–11.2, 21, 25–26, 34.6 and 37.2 and GW-DOC-OPENCODE-INTEGRATION-V1 §§6–9. This task consumes those decisions and cannot amend governance. At the chapter 6 baseline implement only A5. A1–A4 describe its existing dependencies.
 
 ### A1 — Simplify the review and input handling
 
@@ -36,6 +36,15 @@ Implement [chapter 5](solution-design-addendum.md#5-deterministic-readiness-refa
 
 Apply the [verification contract](#verification-contract) to the integrated changes. Update affected evidence in the existing shared fixtures. Script provider responses only to test Order's handling of them. Report independent reviewer performance separately.
 
+### A5 — Integrate the Readiness response
+
+Start after the [chapter 6 authority amendments](solution-design-addendum.md#6-readiness-response-encoding). Use the existing shared checkout. The following custody replaces the chapter 5 allocation for A5.
+
+1. **Core subagent** owns `src/core/provider-contract.ts` and any required reuse of field schemas in `src/core/contracts.ts`. Derive the header projection, contextual tag selection and pure assembly together. Share the exact inputs and failure distinctions with the coordinator and transport owner first.
+2. **Coordinator** owns `src/daemon/stage.ts` and `src/daemon/stage-prompt.ts`. Bind the shared captured inputs, remove conflicting R3 output instructions and preserve original correction obligations. **Transport subagent** owns `src/shell/opencode-turn.ts` and `src/daemon/provider-invocation.ts`. In parallel implement rendering, strict framing, body hashing, error routing and identical evidence reconstruction for all three request kinds.
+3. **Coordinator** owns the authorized test changes. Allow literal provider text through `tests/external-opencode-api.ts` without JSON stringification. Update the shared R3 journey responses and affected scope, registration, proposal and return fixtures. Replace the correction interceptor's assumptions that context text is a complete JSON event array and that the prompt requires echoed identities. Keep canonical event assertions and non-R3 mock behavior intact. Exercise independent wire samples without using the production renderer as the oracle.
+4. **Coordinator** joins the changes through the existing admission path, verifies the [A5 observations](#verification-contract) and checks dependency direction. Keep the production change within steps 1–2. No changes to workflow progression, approval, settlement, storage, conversion or presentation.
+
 ## Requirement/design traceability
 
 | Gap | Requirement | Owner and step |
@@ -44,6 +53,7 @@ Apply the [verification contract](#verification-contract) to the integrated chan
 | G2 · omitted requirements | CR4 · GW-FR-096-LIFECYCLE-AUTHORITY-DISPOSITION | A2 · core compares declarations and bindings |
 | G4 · ineffective corrections | CR4 · GW-FR-207-PROPOSAL-AUTHORITY-BOUNDARY | A3 · core checks material, daemon reuses publication |
 | G5 · independent proof | CR5 · GW-FR-001-GOVERNED-LIFECYCLE and GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW | A4 · integrated tests and independent assessment |
+| G6 · response integrity | CR4, CR5, CR8 · GW-FR-207-PROPOSAL-AUTHORITY-BOUNDARY and GW-FR-082-REPOSITORY-AND-DOCUMENT-CONTINUITY | A5 · one R3 projection, exact request evidence and canonical admission |
 | Retained events | CR8 · GW-FR-082-REPOSITORY-AND-DOCUMENT-CONTINUITY | A1 and A4 · standalone conversion and current readback |
 
 The remaining [Requirements](requirements.md#functional-authority-disposition-ledger) owners constrain preservation of chat, Markdown and current formats.
@@ -52,7 +62,7 @@ The remaining [Requirements](requirements.md#functional-authority-disposition-le
 
 Use the [existing boundaries](solution-design-addendum.md#technical-requirementsarchitecture). Keep decisions pure, reads and sequencing in the daemon and physical effects behind existing shell operations. No new state, persistence layer, browser authority or workflow branch. Return unresolved authority changes to their owner.
 
-### Delegation within CR-READINESS
+### Chapter 5 delegation within CR-READINESS
 
 Run the three subagents in parallel in the shared checkout. Each owns only the listed files within the task scope. Test ownership applies to authorized changes only.
 
@@ -65,7 +75,7 @@ Run the three subagents in parallel in the shared checkout. Each owns only the l
 
 ## Expected production and test/validation surface
 
-The task block below bounds the forecast. A4 updates only the affected fixtures and assertions under GW-DOC-AGENT-OPERATING-RULES. Preserve protected verification material under GW-DOC-CANONICAL-CONTRACTS §37.7.
+The task block below bounds the combined forecast. Apply the narrower A5 allocation for chapter 6. Test changes require exact authorization under GW-DOC-AGENT-OPERATING-RULES. Preserve protected verification material under GW-DOC-CANONICAL-CONTRACTS §37.7.
 
 ## Required deletions/replacements
 
@@ -74,6 +84,7 @@ The task block below bounds the forecast. A4 updates only the affected fixtures 
 | Immediate termination on a correctable R3 material error | One separately captured correction under the same trigger, existing citation guards and whole-package admission |
 | Repeated registration checks within the same admission | One comparison per snapshot, fresh checks across transaction boundaries |
 | Blanket revalidation by stage rank or registration presence | Actual dependency changes, canonical publication order |
+| R3 full-event wire array, closing-tag cleanup and instructions to echo bound identities | One chapter 6 encoding feeding the existing canonical event and package validators |
 
 ## Completion evidence
 
@@ -98,6 +109,8 @@ Use the existing named checks below for the [behavioral examples](solution-desig
 | A3 | R3-RP-SETTLEMENT | With identical document bytes vary only the dependency closure. Verify reuse, revalidation without a write and refusal when the dependent becomes invalid. Check preview against receipt. |
 | A3–A4 | R3-REGISTRATION-RECOVERY, R3-RP-SETTLEMENT, R3-RP-RECOVERY | Interrupt after a document but before the manifest and separately after publication before settlement. Restart and retry. Preserve foreign bytes, issue one receipt and start one linked reassessment. |
 | A4 | R3-RP-REVIEW | Fail reassessment after settlement. Retry only review. Preserve history, expose remaining findings and keep zero interactive without automatic advancement. |
+| A5 | R3-RP-PROPOSAL, R3-PREREQUISITE-SCOPE, R3-SCOPE-CLEAR | Verify [response integrity](solution-design-addendum.md#behavioral-checks) at the external API and core boundaries. Check declared fields against emitted instructions. Exercise an explanation, a question, CLEAR, framing failure, forbidden identity and material correction. Prove permission restoration and distinct evidence for each permitted follow-up. |
+| A5 | R3-REGISTRATION, R3-RP-SETTLEMENT, R3-RP-REVIEW | Compare literal document bytes, external and edited-source digests and the admitted proposal through preview, consent, settlement and fresh R3. Check historical feedback without re-rendering old requests. Preserve non-R3 behavior on the way to R3. |
 
 **After integration**, verify types, formatting, lint, build and dependency direction. For independent review use the same procedure with two different requests. Reviewing it must not demand execution permission. Requesting its execution must expose an empty task list or missing delegated output. For mixed work omit one requested output while leaving the other valid. Challenge a plausible but unsupported permission request, an ineffective gate and an unrelated edit in the same section. If the reviewer misses any of these, the simplification has not passed.
 
@@ -110,9 +123,10 @@ Use a separately authorized clean Readiness assessment on the exact installed ca
   "version": 1,
   "tasks": [{
     "id": "CR-READINESS",
-    "objective": "Unify requirement comparison and package admission, preserve citation guards and history, and bound proposal recovery under CR4, CR5 and CR8.",
+    "objective": "Unify requirement comparison and package admission, integrate Readiness document encoding with canonical validation, preserve citation guards and history, and bound proposal recovery under CR4, CR5 and CR8.",
     "dependsOn": [],
     "scope": [
+      "tests/external-opencode-api.ts",
       "scripts/convert-work-items.ts", "tests/convert-work-items.test.ts",
       "src/shell/opencode-turn.ts", "src/daemon/provider-invocation.ts",
       "src/daemon/authority.ts", "src/daemon/registration.ts", "src/daemon/proposal-publication.ts",
@@ -125,6 +139,7 @@ Use a separately authorized clean Readiness assessment on the exact installed ca
     ],
     "exclusions": [],
     "changeSurface": [
+      "tests/external-opencode-api.ts",
       "scripts/convert-work-items.ts", "tests/convert-work-items.test.ts",
       "src/shell/opencode-turn.ts", "src/daemon/provider-invocation.ts",
       "src/daemon/authority.ts", "src/daemon/registration.ts", "src/daemon/proposal-publication.ts",
