@@ -5,7 +5,9 @@
 
 ## Exact task units/dependencies/objectives
 
-**Dispatch withheld.** The [solution design meta-plan](solution-design.md#solution-design-meta-plan) tracks design closure. The steps below forecast the transition while that review is open. The [adoption decisions](solution-design.md#decisions-required-before-implementation) precede implementation.
+**Dispatch withheld.** Follow the [solution design meta-plan](solution-design.md#solution-design-meta-plan) starting with [R1 Research](research.md#current-stateabsence). T01–T35, specialist roles, paths, proof groups and the cumulative candidate are provisional forecasts. They do not define the scope of Research or establish that a refactor is necessary.
+
+After design review, derive the delivery plan from the accepted AS IS → TO BE differences. For each proposed change cite the R1 evidence, R2 obligation and reviewed design decision. Remove unsupported steps, retain preservation checks for unchanged behavior and revise dependencies, assignments and verification together. Trace every planned effect back to authority and every required outcome forward to proof before the fresh R3 review. The [adoption decisions](solution-design.md#decisions-required-before-implementation) precede implementation.
 
 | Task | Depends on | Action and evidence required to close |
 |---|---|---|
