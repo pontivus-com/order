@@ -196,10 +196,10 @@ For STAGE turns the producer rendering and consumer validator apply the same con
 
 The last rule guarantees a substantive conversational anchor whenever the resulting STAGE interaction is OPEN. A `HUMAN_INPUT_REQUESTED` question is itself the anchor for required input; block/completion turns do not create a reply surface.
 
-**R3 document framing.** After §8 completion concatenate the completed assistant message's text parts in order without separators. Require one response in the following form. Quoted literals are case-sensitive ASCII. LF is one byte. Each event is a single-line §25 JSON object. Order assembles the array in line order. Each body is a complete UTF-8 document.
+**R3 document framing.** After §8 completion concatenate the completed assistant message's text parts in order without separators. Require one response in the following form. Quoted literals are case-sensitive ASCII. LF is one byte. Each header line is a single §25 JSON object. Order expands lines in order before batch admission. Each body is a complete UTF-8 document.
 
 ~~~text
-response = event *( LF event ) *( LF marker LF body ) LF "@@" T " END"
+response = header-line *( LF header-line ) *( LF marker LF body ) LF "@@" T " END"
 marker   = "@@" T " " owner
 owner    = "R3" / "R1" / "R2" / "DESIGN" / "PLAN"
 ~~~
