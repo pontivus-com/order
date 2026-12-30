@@ -17,7 +17,7 @@ Specify one design for the entire workflow. Identify which facts belong in each 
 
 ## Current context
 
-The [investigation](../work_1a2720fa-709f-4a9b-8ed3-84e0b7007cdb/research.md) traced a Requirements refusal and unstable feedback. The [solution design](solution-design.md) evaluates the workflow at `4fa264f52e141c432554a929934880a0731132ee` against `GW-P1-DOD`, `GW-P1-SOC` and `GW-P1-DRY`.
+The [investigation](../work_1a2720fa-709f-4a9b-8ed3-84e0b7007cdb/research.md) traced a Requirements refusal and unstable feedback. The [solution design](solution-design.md) evaluates the workflow at `8cf29896a677e0ef14b1b92fcdf0f13a738c09cc` against `GW-P1-DOD`, `GW-P1-SOC` and `GW-P1-DRY`. It covers document consumers, evidence of a complete review and the transition between formats.
 
 ## Constraints/non-goals
 
