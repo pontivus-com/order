@@ -13,7 +13,7 @@ Keep one review, one displayed set of findings and one acceptance action. Reuse 
 |---|---|---|---|---|---|
 | CR-READINESS | Yes | CR4, CR5, CR8 and the [addendum](solution-design-addendum.md#requirement-to-solution-map) | None | Core admission, daemon orchestration, shell transport, offline continuity and tests | A1–A4 supply the chapter 5 foundation. Integrate A5 and A6 in one candidate. |
 
-Apply GW-DOC-CANONICAL-CONTRACTS §§10–11.2, 21, 25–26, 31, 34.6, 35.12 and 37.2 and GW-DOC-OPENCODE-INTEGRATION-V1 §§6–9. Implement A5 and A6 only. Before signing, register the two A6 resource paths and installer file below under the manifest’s foundation concern. Preserve the existing gates. The execution task cannot amend its own governing manifest.
+Apply GW-DOC-CANONICAL-CONTRACTS §§10–11.2, 21, 25–26, 31, 34.6, 35.12, 37.2, 37.7 and 40 and GW-DOC-OPENCODE-INTEGRATION-V1 §§6–9. Implement A5 and A6 only. A1–A4 describe existing dependencies. The declared foundation concern already supplies its required gates. No additional path mapping is required.
 
 ### A1 — Simplify the review and input handling
 
@@ -34,7 +34,7 @@ Apply GW-DOC-CANONICAL-CONTRACTS §§10–11.2, 21, 25–26, 31, 34.6, 35.12 and
 
 ### A4 — Verify the combined behavior
 
-Apply the [verification contract](#verification-contract) to the integrated changes. Update affected evidence in the existing shared fixtures. Script provider responses only to test Order's handling of them. Report independent reviewer performance separately.
+Use the [verification contract](#verification-contract) to preserve existing behavior. Script only external provider responses. Report independent reviewer performance separately.
 
 ### A5 — Integrate the Readiness response
 
@@ -42,8 +42,7 @@ Implement [chapter 6](solution-design-addendum.md#6-readiness-response-encoding)
 
 1. **Core subagent** owns `src/core/provider-contract.ts` and any required reuse of field schemas in `src/core/contracts.ts`. Derive the header projection, contextual tag selection and pure assembly together. Share the exact inputs and failure distinctions with the coordinator and transport owner first.
 2. **Coordinator** owns `src/daemon/stage.ts` and `src/daemon/stage-prompt.ts`. Bind the shared captured inputs, remove conflicting R3 output instructions and preserve original correction obligations. **Transport subagent** owns `src/shell/opencode-turn.ts` and `src/daemon/provider-invocation.ts`. In parallel implement rendering, strict framing, body hashing, error routing and identical evidence reconstruction for all three request kinds.
-3. **Coordinator** owns the authorized test changes. Allow literal provider text through `tests/external-opencode-api.ts` without JSON stringification. Update the shared R3 journey responses and affected scope, registration, proposal and return fixtures. Replace the correction interceptor's assumptions that context text is a complete JSON event array and that the prompt requires echoed identities. Keep canonical event assertions and non-R3 mock behavior intact. Exercise independent wire samples without using the production renderer as the oracle.
-4. **Coordinator** joins the changes through the existing admission path, verifies the [A5 observations](#verification-contract) and checks dependency direction. Keep the production change within steps 1–2. No changes to workflow progression, approval, settlement, storage, conversion or presentation.
+3. **Coordinator** joins the changes through existing admission, verifies the [A5 observations](#verification-contract) against the frozen baseline and checks dependency direction. Keep the production change within steps 1–2. No changes to workflow progression, approval, settlement, storage, conversion or presentation.
 
 ### A6 — Align Readiness instructions, upgrade and recovery
 
@@ -73,20 +72,26 @@ The remaining [Requirements](requirements.md#functional-authority-disposition-le
 
 Use the [existing boundaries](solution-design-addendum.md#technical-requirementsarchitecture). Keep decisions pure, reads and sequencing in the daemon and physical effects behind existing shell operations. No new state, persistence layer, browser authority or workflow branch. Return unresolved authority changes to their owner.
 
-### Chapter 5 delegation within CR-READINESS
+### Verification baseline before signing
 
-Run the three subagents in parallel in the shared checkout. Each owns only the listed files within the task scope. Test ownership applies to authorized changes only.
+The coordinator prepares one separately authorized verification change before selecting Approval.baselineCommit. Order resolves verification material across all manifest gates. The three shared files below are protected even when their selecting gates are absent from CR-READINESS. Preserve every existing gate, material reference and assertion.
 
-| Owner | Exclusive files | Handoff |
+- **External provider boundary.** In `tests/external-opencode-api.ts` pass literal assistant text unchanged and retain JSON serialization for other replies. In `tests/workflow-browser-journey.test.ts` supply current R3 wire examples at that boundary while preserving the fixture inputs used by callers. In `tests/stage-readiness-repair.test.ts` replace the correction interceptor’s old array parsing and identity echoes with independent literal responses for the actual request IDs. Preserve direct correction, consent and failure checks.
+- **Consumers.** Adapt affected R3 replies in `tests/readiness-scope.test.ts`, `tests/readiness-registration.test.ts` and `tests/workflow-r3-signoff-return.test.ts` at the same external boundary. Preserve canonical event, browser, registration and publication assertions. Keep non-R3 replies unchanged. Avoid using the production renderer as an oracle or building a second protocol implementation.
+- **Proof.** Add the focused checks below under GW-DOC-VALIDATION-STANDARD §6.1. In that baseline register each as a separate manifest gate with the existing exact Bun test selection and its source in `materialRefs`. Add its ID to this plan’s `gateIds` and corresponding `criterionProofs` targets. Move GW-FR-080-CONFIGURATION-CONTINUITY from `authorityRefs` to `acceptanceRefs` for adoption. Keep all existing proofs. Until these bindings resolve this block is an unsigned forecast.
+
+| Exact check and file under `tests/` | Gate ID | Criterion |
 |---|---|---|
-| Core subagent · A1, A3 | `contracts.ts`, `provider-contract.ts`, `stage-admission.ts`, `readiness-intent.test.ts` | Share the approved request kind, response constraints and admission signature with all consumers. |
-| Requirements subagent · A2, A3 | `governance.ts`, `stage-prompt.ts`, `readiness-registration.test.ts` | Supply comparison results and correction feedback. Confirm the R2 and R3 inputs with the coordinator. |
-| Transport and continuity subagent · A1, A3, A4 | `opencode-turn.ts`, `provider-invocation.ts`, `convert-work-items.ts`, `convert-work-items.test.ts` | Verify request identity and capture with the coordinator. Check historical readback independently of live transport. |
-| Coordinator · A3, A4 | `stage.ts`, `stage-settlement.ts`, `authority.ts`, `registration.ts`, `proposal-publication.ts`, `workflow-browser-journey.test.ts`, `readiness-scope.test.ts`, `workflow-r3-signoff-return.test.ts`, `stage-readiness-repair.test.ts`, `stage-publication-recovery.test.ts` | Integrate admission and shared fixtures, check compiler-resolved dependencies, coordinate verification once and commit the combined change. |
+| R3-RESPONSE-ENCODING · `readiness-response-encoding.test.ts` | `r3-response-encoding` | GW-FR-207-PROPOSAL-AUTHORITY-BOUNDARY |
+| R3-INSTRUCTION-ADOPTION · `readiness-instruction-adoption.test.ts` | `r3-instruction-adoption` | GW-FR-080-CONFIGURATION-CONTINUITY |
+| R3-EFFECTIVE-INSTRUCTIONS · `readiness-effective-instructions.test.ts` | `r3-effective-instructions` | GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW |
+| R3-REPAIR-SEQUENCE · `readiness-repair-sequence.test.ts` | `r3-repair-sequence` | GW-FR-207-PROPOSAL-AUTHORITY-BOUNDARY |
+
+Before signing, resolve the current PLAN and R3 material again. Check criterion bindings and confirm zero overlap between the task surface and protected material. Freeze that reviewed baseline for the candidate. Distinguish expected pre-implementation failures from fixture errors. Require the candidate to satisfy the unchanged checks.
 
 ## Expected production and test/validation surface
 
-The task block below bounds the combined forecast. Use the A5 and A6 allocations for current work. Test changes require exact authorization under GW-DOC-AGENT-OPERATING-RULES. Preserve protected verification material under GW-DOC-CANONICAL-CONTRACTS §37.7.
+The task block bounds production work to A5 and A6. Test changes and execution require exact authorization under GW-DOC-AGENT-OPERATING-RULES. The signed task consumes the verification baseline read-only.
 
 ## Required deletions/replacements
 
@@ -108,9 +113,9 @@ Keep document validation separate from executable admission. Confine predecessor
 
 ## Verification contract
 
-Use the existing named checks below for the [behavioral examples](solution-design-addendum.md#behavioral-checks). These are planned assertions. Follow the repository's test authorization and execution limits.
+The [behavioral examples](solution-design-addendum.md#behavioral-checks) below define expected observations. R3-CONVERSION covers retained WorkItems, R3-PREREQUISITE-SCOPE covers input admission, R3-RP-REVIEW covers reassessment and R3-RP-PROPOSAL covers direct correction. The separate baseline checks cover the new boundaries.
 
-| Step | Existing checks | Decisive observation |
+| Step | Check | Decisive observation |
 |---|---|---|
 | A1, A4 | R3-CONVERSION | Verify retained questions, answers, drafts and settled proposals. Preserve originals and event IDs. Check converted proposal, consent and receipt digests together. Reject either mismatched link before activation. Confirm current readback, no invented consent and an unchanged second pass. |
 | A1 | R2-INTENT-TRACE, R3-PREREQUISITE-SCOPE | Change and Defect preserve current intent and exclusions. Reject stale sources, retired fields, task bindings on proposals and deviations on questions. Before waiting, refuse a blank or foreign task or a missing or empty PLAN for a task question. Accept genuine clarification, a separate decision and an eligible task question. |
@@ -121,11 +126,11 @@ Use the existing named checks below for the [behavioral examples](solution-desig
 | A3 | R3-RP-SETTLEMENT | With identical document bytes vary only the dependency closure. Verify reuse, revalidation without a write and refusal when the dependent becomes invalid. Check preview against receipt. |
 | A3–A4 | R3-REGISTRATION-RECOVERY, R3-RP-SETTLEMENT, R3-RP-RECOVERY | Interrupt after a document but before the manifest and separately after publication before settlement. Restart and retry. Preserve foreign bytes, issue one receipt and start one linked reassessment. |
 | A4 | R3-RP-REVIEW | Fail reassessment after settlement. Retry only review. Preserve history, expose remaining findings and keep zero interactive without automatic advancement. |
-| A5 | R3-RP-PROPOSAL, R3-PREREQUISITE-SCOPE, R3-SCOPE-CLEAR | Verify [response integrity](solution-design-addendum.md#behavioral-checks) at the external API and core boundaries. Check declared fields against emitted instructions. Exercise an explanation, a question, CLEAR, framing failure, forbidden identity and material correction. Prove permission restoration and distinct evidence for each permitted follow-up. |
+| A5 | R3-RESPONSE-ENCODING | At the public provider boundary compare independent literal responses with the exact canonical events and document bytes in [response integrity](solution-design-addendum.md#behavioral-checks). Include an explanation, question, CLEAR, framing failure and forbidden identity. Distinguish repairable encoding from forbidden content. |
 | A5 | R3-REGISTRATION, R3-RP-SETTLEMENT, R3-RP-REVIEW | Compare literal document bytes, external and edited-source digests and the admitted proposal through preview, consent, settlement and fresh R3. Check historical feedback without re-rendering old requests. Preserve non-R3 behavior on the way to R3. |
-| A6 | R3-CONVERSION | Compare fresh and upgraded shipped definitions and provenance. Repeat without a write. Preserve local skills, Project overrides, models and retained bindings. Reject ambiguous definitions, invalid digests and stale writes without partial adoption. |
-| A6 | R3-PREREQUISITE-SCOPE, R3-RP-REVIEW | Inspect actual Change and Defect requests including skills, evidence and final projection. Check document-only and delegated scope, advisory headings and complete proposals. Verify same-Run binding after a settings change and current selection on independent reassessment. Compare signed and non-R3 selections with the baseline. |
-| A6 | R3-RP-PROPOSAL, R3-REGISTRATION | Use unrelated keys. After a framing error return a valid registration-only proposal missing required rows and references. Verify one complete correction, ordered evidence and a shared deadline. Contrast a complete re-encoding requiring no correction. Stop on failed formatting, invalid correction, repeated or reversed kinds, inconsistent captures, drift, timeout or interruption. No partial event, write or replay. |
+| A6 | R3-INSTRUCTION-ADOPTION | Through stopped installer adoption compare fresh and upgraded shipped definitions and provenance. Repeat without a write. Preserve local skills, Project overrides, models and retained bindings. Reject ambiguous definitions, invalid digests and stale writes without partial adoption. |
+| A6 | R3-EFFECTIVE-INSTRUCTIONS | Observe actual Change and Defect requests at the external API including skills, evidence and final projection. Check document-only and delegated scope, advisory headings and complete proposals. Change settings during a Run. Verify unchanged binding on dialogue and current selection on independent reassessment. Compare signed and non-R3 selections with the baseline. |
+| A6 | R3-REPAIR-SEQUENCE | Use unrelated keys. After a framing error return a valid registration-only proposal missing required rows and references. Verify one complete correction, ordered evidence, distinct IDs, tool denial, permission restoration and a shared deadline. Contrast a complete re-encoding requiring no correction. Stop on failed formatting, invalid correction, repeated or reversed kinds, inconsistent captures, drift, timeout or interruption. No partial event, write or replay. |
 
 **After integration**, verify types, formatting, lint, build and dependency direction. For independent review use the same procedure with two different requests. Reviewing it must not demand execution permission. Requesting its execution must expose an empty task list or missing delegated output. For mixed work omit one requested output while leaving the other valid. Challenge a plausible but unsupported permission request, an ineffective gate and an unrelated edit in the same section. If the reviewer misses any of these, the simplification has not passed.
 
@@ -143,31 +148,17 @@ Use a separately authorized clean Readiness assessment on the exact installed ca
     "scope": [
       "resources/agent-instructions.json", "resources/agent-skill-library.json", "src/installer/legacy-conversion.ts",
       "src/core/authority-selection.ts", "src/daemon/run-evidence.ts",
-      "tests/external-opencode-api.ts",
-      "scripts/convert-work-items.ts", "tests/convert-work-items.test.ts",
       "src/shell/opencode-turn.ts", "src/daemon/provider-invocation.ts",
-      "src/daemon/authority.ts", "src/daemon/registration.ts", "src/daemon/proposal-publication.ts",
-      "tests/stage-readiness-repair.test.ts", "tests/stage-publication-recovery.test.ts",
-      "src/core/contracts.ts", "src/core/provider-contract.ts",
-      "src/core/stage-admission.ts", "src/core/governance.ts",
-      "src/daemon/stage-prompt.ts", "src/daemon/stage.ts", "src/daemon/stage-settlement.ts",
-      "tests/readiness-intent.test.ts", "tests/readiness-scope.test.ts", "tests/readiness-registration.test.ts",
-      "tests/workflow-browser-journey.test.ts", "tests/workflow-r3-signoff-return.test.ts"
+      "src/daemon/authority.ts", "src/daemon/stage-prompt.ts", "src/daemon/stage.ts",
+      "src/core/contracts.ts", "src/core/provider-contract.ts", "src/core/stage-admission.ts"
     ],
     "exclusions": [],
     "changeSurface": [
       "resources/agent-instructions.json", "resources/agent-skill-library.json", "src/installer/legacy-conversion.ts",
       "src/core/authority-selection.ts", "src/daemon/run-evidence.ts",
-      "tests/external-opencode-api.ts",
-      "scripts/convert-work-items.ts", "tests/convert-work-items.test.ts",
       "src/shell/opencode-turn.ts", "src/daemon/provider-invocation.ts",
-      "src/daemon/authority.ts", "src/daemon/registration.ts", "src/daemon/proposal-publication.ts",
-      "tests/stage-readiness-repair.test.ts", "tests/stage-publication-recovery.test.ts",
-      "src/core/contracts.ts", "src/core/provider-contract.ts",
-      "src/core/stage-admission.ts", "src/core/governance.ts",
-      "src/daemon/stage-prompt.ts", "src/daemon/stage.ts", "src/daemon/stage-settlement.ts",
-      "tests/readiness-intent.test.ts", "tests/readiness-scope.test.ts", "tests/readiness-registration.test.ts",
-      "tests/workflow-browser-journey.test.ts", "tests/workflow-r3-signoff-return.test.ts"
+      "src/daemon/authority.ts", "src/daemon/stage-prompt.ts", "src/daemon/stage.ts",
+      "src/core/contracts.ts", "src/core/provider-contract.ts", "src/core/stage-admission.ts"
     ],
     "acceptanceRefs": [
       "GW-FR-082-REPOSITORY-AND-DOCUMENT-CONTINUITY",
@@ -199,7 +190,7 @@ Use a separately authorized clean Readiness assessment on the exact installed ca
       "GW-FR-068-LIVE-SAFE-MARKDOWN-PREVIEW", "GW-FR-221-READINESS-REVIEW-HIERARCHY",
       "GW-FR-242-DIALOGUE-REPLY-CONTEXT", "GW-FR-011-VERSIONED-AUTHORING-SCHEMAS"
     ],
-    "concernIds": ["core", "daemon", "foundation", "shell", "verification"]
+    "concernIds": ["core", "daemon", "foundation", "shell"]
   }]
 }
 ```

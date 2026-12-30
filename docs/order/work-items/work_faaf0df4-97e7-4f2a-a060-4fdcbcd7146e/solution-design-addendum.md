@@ -164,7 +164,7 @@ Before publication reject stale or incomplete sets without writes. On interrupti
 
 ### Implementation tasks
 
-The [implementation plan](implementation-plan.md#readiness-refactoring) owns A1–A4 for chapter 5 and [A5](implementation-plan.md#a5--integrate-the-readiness-response) for chapter 6.
+The [implementation plan](implementation-plan.md#readiness-refactoring) retains chapter 5 as the baseline. [A5](implementation-plan.md#a5--integrate-the-readiness-response) implements chapter 6 and [A6](implementation-plan.md#a6--align-readiness-instructions-upgrade-and-recovery) implements chapter 7 together. Establish the [verification baseline](implementation-plan.md#verification-baseline-before-signing) before signing under GW-DOC-CANONICAL-CONTRACTS §§37.7 and 40. Keep independent wire examples and protected provider fixtures outside the implementation candidate. Exercise one current R3 encoding without a fallback for old test responses.
 
 ### Behavioral checks
 
