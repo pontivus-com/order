@@ -8,6 +8,7 @@ import {
   type ProviderPreparedRequest,
   type ProviderTurnOutcome,
   ProviderTurnOutcomeSchema,
+  proposalContentIsExactUtf8,
   type Run,
   type RunEventId,
   type RunEventPayload,
@@ -17,9 +18,11 @@ import {
 } from "../core/contracts.ts";
 import type { RunEventPayloadJsonSchemaOptions } from "../core/provider-contract";
 import {
+  assembleReadinessEvents,
   providerEventJsonSchemaTextForRole,
   providerEventSchemaForRole,
   providerTagsForRole,
+  readinessDocumentLabels,
 } from "../core/provider-contract";
 
 import {
@@ -43,7 +46,7 @@ import {
   stopOpenCodeServer,
   terminalPollMillis,
 } from "./opencode.ts";
-import { nowIsoDateTime, sha256TextHex } from "./runtime.ts";
+import { nowIsoDateTime, sha256Text, sha256TextHex } from "./runtime.ts";
 
 export const openCodePromptId = (run: Pick<Run, "id" | "contextHash">, triggeringRunEventId: RunEventId): string =>
   "msg_" +
@@ -564,8 +567,80 @@ export const operationFreeProjection = (projection: ProviderOutputProjection): P
   });
 };
 
-const parseCanonicalProviderEvents = (text: string, projection: ProviderOutputProjection): readonly RunEventPayload[] =>
-  parseProviderJsonArray(text).map((value) => projection.canonicalParseEvent(value));
+const isReadiness = (projection: ProviderOutputProjection): boolean =>
+  projection.role === "STAGE" && projection.context.stageCompletion?.stage === "R3";
+
+const readinessPrefix = (promptId: string): string => {
+  if (!/^msg_[0-9a-f]{64}$/.test(promptId)) throw new TypeError("invalid Readiness prompt ID");
+  return `@@${promptId.slice(4, 36)}`;
+};
+
+// Scan decoded strings before JSON.parse can overwrite duplicate object keys.
+// The native parser remains the sole JSON grammar validator.
+const readinessHeader = (line: string): unknown => {
+  const objects: Set<string>[] = [];
+  try {
+    if (line.includes("\r")) throw new SyntaxError();
+    for (const token of line.matchAll(/"(?:[^"\\]|\\.)*"|[{}]/g)) {
+      if (token[0] === "{") objects.push(new Set());
+      else if (token[0] === "}") objects.pop();
+      else {
+        const value: string = JSON.parse(token[0]);
+        if (!proposalContentIsExactUtf8(value)) throw new SyntaxError();
+        const keys = objects.at(-1);
+        if (keys && /^[ \t]*:/.test(line.slice(token.index + token[0].length))) {
+          if (keys.has(value)) throw new SyntaxError();
+          keys.add(value);
+        }
+      }
+    }
+    return JSON.parse(line);
+  } catch {
+    // Parser excerpts can contain rejected material.
+    throw new SyntaxError("invalid Readiness JSON header");
+  }
+};
+
+/** OpenCode §9: only framing LFs belong to the transport. */
+export const parseReadinessResponse = (
+  text: string,
+  context: RunEventPayloadJsonSchemaOptions,
+  promptId: string,
+): readonly RunEventPayload[] => {
+  const prefix = readinessPrefix(promptId);
+  let boundary = text.indexOf("\n");
+  if (boundary < 0 || !proposalContentIsExactUtf8(text)) throw new SyntaxError("invalid Readiness encoding");
+  const header = readinessHeader(text.slice(0, boundary));
+  const bodies: { owner: string; content: string }[] = [];
+  for (;;) {
+    const start = boundary + 1;
+    if (!text.startsWith(prefix + " ", start)) throw new SyntaxError("invalid Readiness delimiter");
+    const end = text.indexOf("\n", start);
+    const owner = text.slice(start + prefix.length + 1, end < 0 ? undefined : end);
+    if (owner === "END" && end < 0) break;
+    if (end < 0 || owner === "END" || !/^\S+$/.test(owner)) throw new SyntaxError("invalid Readiness marker");
+    boundary = text.indexOf("\n" + prefix, end);
+    if (boundary <= end) throw new SyntaxError("missing Readiness framing LF or end marker");
+    bodies.push({ owner, content: text.slice(end + 1, boundary) });
+  }
+  const r2 = bodies.find(({ owner }) => owner === "R2");
+  try {
+    return assembleReadinessEvents(context, header, bodies, r2 && sha256Text(r2.content));
+  } catch (error) {
+    if (error && typeof error === "object" && "missingReadinessBody" in error && error.missingReadinessBody === true)
+      throw new SyntaxError("missing declared Readiness body");
+    throw new TypeError("Readiness response violates the admitted header or document selection");
+  }
+};
+
+const parseCanonicalProviderEvents = (
+  text: string,
+  projection: ProviderOutputProjection,
+  promptId: string,
+): readonly RunEventPayload[] =>
+  isReadiness(projection)
+    ? parseReadinessResponse(text, projection.context, promptId)
+    : parseProviderJsonArray(text).map((value) => projection.canonicalParseEvent(value));
 
 const validateProviderAdmission = (
   projection: ProviderOutputProjection,
@@ -597,31 +672,47 @@ const validateProviderAdmission = (
   return events;
 };
 
-const providerOutputContract = (projection: ProviderOutputProjection): string =>
-  [
+const providerOutputContract = (projection: ProviderOutputProjection, promptId: string): string => {
+  if (isReadiness(projection)) {
+    const prefix = readinessPrefix(promptId);
+    const markers = readinessDocumentLabels(projection.context).map((label) => `${prefix} ${label}`);
+    return [
+      "Output contract: first line only, a nonempty JSON array matching the event headers below. No fences or commentary.",
+      projection.context.r3Correction
+        ? "Return one complete replacement FINDINGS proposal and one nonblank AGENT_MESSAGE_FINAL. No other events."
+        : "At most one proposal or one question, never both. Unless asking for input, include one nonblank AGENT_MESSAGE_FINAL.",
+      "List distinct assessment.edits owners in marker order. Use [] for CLEAR or registration alone. Edits or registration require FINDINGS.",
+      "With a proposal, follow the header with the R3 marker and complete review, then one marker and complete document per assessment.edits owner in order. Without a proposal, omit all documents.",
+      "Use only these exact marker lines in this order, skipping unselected owners:",
+      ...markers,
+      "Separate header, markers and bodies by one LF. Preserve all body bytes, adding a framing LF even after a final newline.",
+      `Always finish with this exact line, no trailing bytes or newline: ${prefix} END`,
+      `Event header schema: ${projection.schemaText}`,
+    ].join("\n");
+  }
+  return [
     "Output contract:",
     "Return only a JSON array. Every array item must satisfy the canonical RunEventPayload JSON Schema below.",
     `For role ${projection.role}, only these event tags are admitted: ${projection.tags.join(", ")}.`,
     "Do not rename fields, add wrapper keys, or substitute synonyms.",
     "Evidence references are immutable same-Run identities supplied by Order. Use only exact offered references in the schema (empty arrays when none are offered), including nested QA assessments. Cite repository files, lines and revisions in narrative or artifact content; never invent Run evidence paths or hashes.",
-    projection.context.r3Correction
-      ? "Return exactly one R3 ARTIFACT_PROPOSAL_CREATED with the complete replacement FINDINGS assessment and one nonblank AGENT_MESSAGE_FINAL with evidence. No other events."
-      : projection.role === "STAGE"
-        ? [
-            "STAGE turn grammar: return a non-empty batch with at most one AGENT_MESSAGE_FINAL, HUMAN_INPUT_REQUESTED, STAGE_OUTCOME_PROPOSED, STAGE_COMPLETED, and lifecycle ARTIFACT_PROPOSAL_CREATED.",
-            "HUMAN_INPUT_REQUESTED, STAGE_OUTCOME_PROPOSED, and STAGE_COMPLETED are mutually exclusive controlling events; each occurs at most once.",
-            "STAGE_OUTCOME_PROPOSED carries only { completion }, the StageCompletion allowed by the owning stage and pinned schema. It is a nonterminal suggestion and never selects a WorkItem phase.",
-            "STAGE_COMPLETED settles only the assistance Run against exact offered output; it never selects or approves a WorkItem phase.",
-            "ARTIFACT_PROPOSAL_CREATED is a working draft, not a turn lock: it may accompany HUMAN_INPUT_REQUESTED or STAGE_OUTCOME_PROPOSED, never STAGE_COMPLETED.",
-            "ARTIFACT_PROPOSAL_CREATED carries content: the complete desired document text against the pinned base (or against absence when no base exists), plus explicit supersedesProposalEventId = null for the first draft, or the exact current unaccepted head event id for a replacement; state the full resulting document text, never diff, hunk, or patch text, and never a patch chain.",
-            "Every AGENT_MESSAGE_FINAL must include text and evidence, even alongside HUMAN_INPUT_REQUESTED. Use evidence: [] when no evidence is cited. A non-controlling turn and a STAGE_OUTCOME_PROPOSED each require exactly one non-blank AGENT_MESSAGE_FINAL stating the rationale. STAGE_COMPLETED with selected operator input also requires a non-blank final-message rationale; otherwise it needs no reply message. HUMAN_INPUT_REQUESTED is itself the conversational anchor.",
-            "OBSERVATION_RECORDED is observational and never satisfies the conversational-anchor rule.",
-          ].join(" ")
-        : "",
+    projection.role === "STAGE"
+      ? [
+          "STAGE turn grammar: return a non-empty batch with at most one AGENT_MESSAGE_FINAL, HUMAN_INPUT_REQUESTED, STAGE_OUTCOME_PROPOSED, STAGE_COMPLETED, and lifecycle ARTIFACT_PROPOSAL_CREATED.",
+          "HUMAN_INPUT_REQUESTED, STAGE_OUTCOME_PROPOSED, and STAGE_COMPLETED are mutually exclusive controlling events; each occurs at most once.",
+          "STAGE_OUTCOME_PROPOSED carries only { completion }, the StageCompletion allowed by the owning stage and pinned schema. It is a nonterminal suggestion and never selects a WorkItem phase.",
+          "STAGE_COMPLETED settles only the assistance Run against exact offered output; it never selects or approves a WorkItem phase.",
+          "ARTIFACT_PROPOSAL_CREATED is a working draft, not a turn lock: it may accompany HUMAN_INPUT_REQUESTED or STAGE_OUTCOME_PROPOSED, never STAGE_COMPLETED.",
+          "ARTIFACT_PROPOSAL_CREATED carries content: the complete desired document text against the pinned base (or against absence when no base exists), plus explicit supersedesProposalEventId = null for the first draft, or the exact current unaccepted head event id for a replacement; state the full resulting document text, never diff, hunk, or patch text, and never a patch chain.",
+          "Every AGENT_MESSAGE_FINAL must include text and evidence, even alongside HUMAN_INPUT_REQUESTED. Use evidence: [] when no evidence is cited. A non-controlling turn and a STAGE_OUTCOME_PROPOSED each require exactly one non-blank AGENT_MESSAGE_FINAL stating the rationale. STAGE_COMPLETED with selected operator input also requires a non-blank final-message rationale; otherwise it needs no reply message. HUMAN_INPUT_REQUESTED is itself the conversational anchor.",
+          "OBSERVATION_RECORDED is observational and never satisfies the conversational-anchor rule.",
+        ].join(" ")
+      : "",
     `Canonical role-specific RunEventPayload JSON Schema: ${projection.schemaText}`,
   ]
     .filter((value) => value.length > 0)
     .join("\n");
+};
 
 export type AgentActivityEvent = Extract<RunEventPayload, { tag: "AGENT_ACTIVITY_RECORDED" }>;
 
@@ -793,7 +884,7 @@ const runPromptToText = async (
   sessionID: string,
   promptId: string,
   prompt: string,
-  timeoutMillis: number,
+  deadline: number,
   expectedModel: OpenCodeModelRef,
   expectedPermissions: readonly PermissionRule[],
   onActivity?: AgentActivitySink,
@@ -803,7 +894,6 @@ const runPromptToText = async (
   beforeSubmission?: () => void,
   cancellationSignal?: AbortSignal,
 ): Promise<string> => {
-  const deadline = Date.now() + timeoutMillis;
   let before: SessionInfo;
   try {
     before = await withTurnDeadline(deadline, cancellationSignal, (signal) =>
@@ -934,15 +1024,21 @@ const runPromptToText = async (
   }
 };
 
-export const productiveRequestText = (projection: ProviderOutputProjection | RunRole, prompt: string): string =>
-  [prompt, providerOutputContract(asProviderOutputProjection(projection))].join("\n\n");
+export const productiveRequestText = (
+  projection: ProviderOutputProjection | RunRole,
+  prompt: string,
+  promptId: string,
+): string => [prompt, providerOutputContract(asProviderOutputProjection(projection), promptId)].join("\n\n");
 
-export const formatRepairPrompt = (projection: ProviderOutputProjection | RunRole): string =>
-  [
-    "Re-encode the immediately preceding answer for JSON formatting only: preserve every content string's bytes exactly, including its line endings; do not append or trim text and do not normalize line endings.",
-    "Return only a valid JSON array. Do not add commentary, markdown fences, or new substantive content.",
-    providerOutputContract(asProviderOutputProjection(projection)),
+export const formatRepairPrompt = (projection: ProviderOutputProjection | RunRole, promptId: string): string => {
+  const output = asProviderOutputProjection(projection);
+  return [
+    isReadiness(output)
+      ? "Re-encode the preceding answer using the new delimiters below. Preserve every document byte and all decisions. Add no substantive content."
+      : "Re-encode the immediately preceding answer for JSON formatting only: preserve every content string's bytes exactly, including its line endings; do not append or trim text and do not normalize line endings.\n\nReturn only a valid JSON array. Do not add commentary, markdown fences, or new substantive content.",
+    providerOutputContract(output, promptId),
   ].join("\n\n");
+};
 
 const requireCorrectionDeadline = (
   output: ProviderOutputProjection,
@@ -984,9 +1080,11 @@ export const runOpenCodeTurn = async (
   const output = asProviderOutputProjection(projection ?? role);
   const correction = output.context.r3Correction === true;
   if (output.role !== role) throw new TypeError("OpenCode projection role differs from admitted Run");
-  const correctionDeadline = correction
+  const turnDeadline = correction
     ? requireCorrectionDeadline(output, originalStartedAt, onCapture, assertAdmittedOwner)
-    : undefined;
+    : isReadiness(output)
+      ? (originalStartedAt ?? Date.now()) + productiveTurnTimeoutMillis
+      : undefined;
   // Productive admission uses the exact supplied projection; a successful
   // deny-all repair switches admission to the operation-free projection.
   let admissionProjection = output;
@@ -1045,7 +1143,7 @@ export const runOpenCodeTurn = async (
     const productivePermissions = binding.permissions;
     assertOwner();
     try {
-      const admissionDeadline = () => Math.min(Date.now() + startupTimeoutMillis, correctionDeadline ?? Infinity);
+      const admissionDeadline = () => Math.min(Date.now() + startupTimeoutMillis, turnDeadline ?? Infinity);
       const observed = await withTurnDeadline(admissionDeadline(), cancellationSignal, (signal) =>
         server.client.mcp.list({ location: { directory: server.workspace } }, { signal }),
       );
@@ -1090,7 +1188,7 @@ export const runOpenCodeTurn = async (
     };
     const submit = async (kind: RequestKind, id: string, text: string) => {
       const restricted = kind !== "PRODUCTIVE";
-      const deadline = correctionDeadline ?? Date.now() + productiveTurnTimeoutMillis;
+      const deadline = turnDeadline ?? Date.now() + productiveTurnTimeoutMillis;
       const permissions = restricted ? [denyAllRule()] : productivePermissions;
       if (restricted) await setProfile(permissions, deadline);
       const result = await runPromptToText(
@@ -1098,7 +1196,7 @@ export const runOpenCodeTurn = async (
         sessionID,
         id,
         text,
-        deadline - Date.now(),
+        deadline,
         admittedModel,
         permissions,
         restricted ? undefined : onActivity,
@@ -1114,29 +1212,30 @@ export const runOpenCodeTurn = async (
     const text = await submit(
       correction ? "R3_CORRECTION" : "PRODUCTIVE",
       promptId,
-      productiveRequestText(output, prompt),
+      productiveRequestText(output, prompt, promptId),
     );
 
     try {
-      events = parseCanonicalProviderEvents(text, output);
+      events = parseCanonicalProviderEvents(text, output, promptId);
     } catch (error) {
+      if (isReadiness(output) && !(error instanceof SyntaxError))
+        throw providerTurnFailure("INVALID_OUTPUT", "ADMISSION", error);
       if (correction) throw providerTurnFailure("INVALID_OUTPUT", "PARSE", error);
       formatRepairAttempted = true;
       formatRepairSucceeded = false;
       const repairOutput = operationFreeProjection(output);
-      const repairedText = await submit(
-        "FORMAT_REPAIR",
-        formatRepairPromptId(promptId),
-        formatRepairPrompt(repairOutput),
-      ).catch((error: unknown) => {
-        if (isProviderTurnFailure(error)) {
-          throw providerTurnFailure(error.providerOutcome, "FORMAT_REPAIR", error);
-        }
-        throw providerTurnFailure("FAILED", "FORMAT_REPAIR", error);
-      });
+      const repairId = formatRepairPromptId(promptId);
+      const repairedText = await submit("FORMAT_REPAIR", repairId, formatRepairPrompt(repairOutput, repairId)).catch(
+        (error: unknown) => {
+          if (isProviderTurnFailure(error)) {
+            throw providerTurnFailure(error.providerOutcome, "FORMAT_REPAIR", error);
+          }
+          throw providerTurnFailure("FAILED", "FORMAT_REPAIR", error);
+        },
+      );
 
       try {
-        events = parseCanonicalProviderEvents(repairedText, repairOutput);
+        events = parseCanonicalProviderEvents(repairedText, repairOutput, repairId);
         if (events.some((event) => event.tag === "OPERATION_REQUESTED")) {
           throw new TypeError("deny-all format repair cannot emit OPERATION_REQUESTED (zero operation capability)");
         }
@@ -1157,7 +1256,11 @@ export const runOpenCodeTurn = async (
     try {
       events = validateProviderAdmission(admissionProjection, events);
     } catch (error) {
-      throw providerTurnFailure("INVALID_OUTPUT", "ADMISSION", error);
+      throw providerTurnFailure(
+        "INVALID_OUTPUT",
+        "ADMISSION",
+        isReadiness(admissionProjection) ? new TypeError("Readiness contextual admission failed") : error,
+      );
     }
     if (formatRepairAttempted) formatRepairSucceeded = true;
   } catch (error) {

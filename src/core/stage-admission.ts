@@ -1,10 +1,10 @@
 import {
   canonicalJson,
+  classifyStageInput,
+  currentReadinessFinding,
+  isProviderTurnTrigger,
   latestCurrentStageRun,
   orderedEvents,
-  currentReadinessFinding,
-  classifyStageInput,
-  isProviderTurnTrigger,
 } from "./canonical.ts";
 import {
   type AdmittedArtifactProposalTuple,
@@ -12,11 +12,13 @@ import {
   type ArtifactProposalCreatedContent,
   type ArtifactRef,
   type ArtifactRefId,
-  type CandidateReviewEvent,
   artifactProposalMatchesAdmittedTuple,
+  type CandidateReviewEvent,
   type EvidenceRef,
-  type ReadinessGap,
+  type ProviderPreparedRequest,
   type ReadinessEdit,
+  type ReadinessGap,
+  type ReadinessReturnTarget,
   type ReconcileWorkItemAuthority,
   type ReconcileWorkItemSourcesCommand,
   type ResumeWorkItem,
@@ -25,7 +27,6 @@ import {
   type RunEventId,
   type RunEventPayload,
   type RunId,
-  type ReadinessReturnTarget,
   type Sha256,
   type StageCompletion,
   StageCompletionSchema,
@@ -40,6 +41,7 @@ import {
   type WorkItemSourceSnapshot,
   type WorkStage,
 } from "./contracts.ts";
+import { conformanceEventMatchesRepair } from "./governance.ts";
 import {
   artifactDirectEditIsAllowed,
   artifactReturnOwner,
@@ -48,13 +50,12 @@ import {
   stageCompletionDestination,
   stageRank,
 } from "./lifecycle.ts";
-import { conformanceEventMatchesRepair } from "./governance.ts";
 import { markdownSections, pinnedMarkdownBlocks } from "./markdown-blocks.ts";
 import { providerTagsForRole } from "./provider-contract.ts";
 import {
   allowedR1CompletionsForSchema,
-  prospectiveR1CompletionsForSchema,
   projectRequirementOwners,
+  prospectiveR1CompletionsForSchema,
 } from "./work-item-source.ts";
 
 export type { UpstreamReturnStage } from "./contracts.ts";
@@ -1623,6 +1624,17 @@ export const requireScopeEvidence = (...args: Parameters<typeof scopeEvidenceGap
   if (scopeEvidenceGaps(...args).length)
     throw new TypeError("scope deviation leaves the cited section unchanged or missing a replacement");
 };
+
+// §25. The caller proves the prior submission and, for a correction, the
+// successful batch and material rejection. A correction is always terminal.
+export const providerFollowUpAllowed = (
+  run: Pick<Run, "role" | "stage">,
+  prior: ProviderPreparedRequest["kind"],
+  next: Exclude<ProviderPreparedRequest["kind"], "PRODUCTIVE">,
+): boolean =>
+  next === "FORMAT_REPAIR"
+    ? prior === "PRODUCTIVE"
+    : run.role === "STAGE" && run.stage === "R3" && prior !== "R3_CORRECTION";
 
 // Call only after the ordinary complete-batch checks. An observation, input
 // request or other extra event precludes automatic correction.

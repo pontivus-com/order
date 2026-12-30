@@ -216,6 +216,17 @@ export const currentFileArtifact = async (
   return inspected;
 };
 
+export const selectedProjectRequirements = (artifacts: readonly ArtifactRef[]) => {
+  const selected = new Map<ArtifactRef["repositoryPath"], ArtifactRef>();
+  for (const artifact of artifacts) {
+    if (artifact.orderSource || artifact.authorityLayer !== "P3") continue;
+    const prior = selected.get(artifact.repositoryPath);
+    if (prior && prior.sha256 !== artifact.sha256) throw new TypeError("conflicting selected P3 source identities");
+    selected.set(artifact.repositoryPath, artifact);
+  }
+  return selected;
+};
+
 export type ResolvedContext = Readonly<{
   source: WorkItemSourceSnapshot;
   authority: ResolvedProjectAuthority;

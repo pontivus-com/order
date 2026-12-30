@@ -66,7 +66,7 @@ import {
   type OrderConfig,
   OrderConfigSchema,
 } from "./legacy-codecs.ts";
-import { shippedV3Configuration } from "../shell/agent-instructions-config.ts";
+import { assertInstructionCatalogIntegrity, shippedV3Configuration } from "../shell/agent-instructions-config.ts";
 import { type InstallerConfigPublication, type InstallerConfigSnapshot, readOrderConfig } from "../shell/config.ts";
 import {
   type InstallerManifestCustody,
@@ -338,7 +338,7 @@ const readSavedAgentInstructionsBytes = (stateRoot: string): Uint8Array | null =
 
 import { parseAgentInstructionsConfig } from "./legacy-codecs.ts";
 
-// Exact v3 definitions from a76a900e, 165e6510, 4b8107d0, e1fee074 and acb5e587. Hash the whole
+// Exact v3 definitions from a76a900e, 165e6510, 4b8107d0, e1fee074, acb5e587 and 291e6bfa. Hash the whole
 // definition including id, name and origin so a local edit never matches by id.
 const previousShippedSkills = new Set<string>([
   "sha256:ee663bee298944e8b25fa0c5e716728515999ee88324c1a587c8b60bbf8c7795", // research
@@ -410,7 +410,10 @@ const previousShippedSkills = new Set<string>([
   "sha256:707ffadeb38c20bf2330f9decc242e9886c7263e53d221c30ebe219a368f1005", // moka/model-check-design
   "sha256:06326a021dc7a1b34545779864308390796294c61b6ebde484533b7017e037cf", // moka/mutation-testing
   "sha256:f8138e673d27939efbfeb49a8d04188d2806100bc8ccfd0d08921dd028a48a55", // moka/property-testing
+  "sha256:861db660b312877821187092bf38dfe4d3681fa8cfb2f08af43919f4d3b734d4", // planning
 ]);
+
+const previousR3Prompt = "sha256:b4e3d797fab1f537f34818dab63739a46fd9a6028d5442789f2e232a532a59cc";
 
 export type SavedAgentInstructionsPreimage = Readonly<{
   bytes: Uint8Array;
@@ -442,13 +445,24 @@ export const convertAgentInstructionsForAdoption = (
 ): AgentInstructionsAdoption => {
   if (source.version === 3) {
     const shipped = shippedV3Configuration();
+    const currentR3 = shipped.prompts.find((prompt) => prompt.id === "r3");
+    const savedR3 = source.prompts.find((prompt) => prompt.id === "r3");
+    if (!currentR3 || !savedR3) throw new TypeError("missing shipped R3 prompt");
+    const saved = canonicalJson(savedR3);
+    if (saved !== canonicalJson(currentR3) && sha256Text(saved) !== previousR3Prompt)
+      throw new TypeError("unrecognized shipped R3 prompt");
+    const prompts = source.prompts.map((prompt) => (prompt === savedR3 ? currentR3 : prompt));
     const skills = source.skills.map((skill) => {
       if (!previousShippedSkills.has(sha256Text(canonicalJson(skill)))) return skill;
       const replacement = shipped.skills.find((item) => item.id === skill.id);
       if (!replacement) throw new TypeError(`missing replacement for shipped skill ${skill.id}`);
       return replacement;
     });
-    return { config: AgentInstructionsConfigV3Schema.parse({ ...source, skills }), legacyModelSelection: undefined };
+    const config = AgentInstructionsConfigV3Schema.parse({ ...source, skills, prompts });
+    if (config.skills.find((skill) => skill.id === "planning")?.origin.kind !== "CURATED")
+      throw new TypeError("missing curated planning skill");
+    assertInstructionCatalogIntegrity(config, shipped);
+    return { config, legacyModelSelection: undefined };
   }
   // Global edits have no proved Project owner. Keep their protected original
   // and expose only the shipped v3 baseline until an explicit Project Save.
@@ -726,7 +740,7 @@ export const convertLegacyStateForInstall = async (input: LegacyConversionInput)
   }
 
   // Read instructions independently of the config version. A current v3
-  // document without predecessor skills needs no write. An unprovable or
+  // document without predecessor definitions needs no write. An unprovable or
   // unsupported document throws here, refusing conversion while the original
   // bytes, SHA and rollback custody remain intact. No historical global model,
   // workflow, prompt, skill or reference grant is adopted into a Project here.

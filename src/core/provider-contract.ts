@@ -1,14 +1,19 @@
 import {
   type AdmittedArtifactProposalTuple,
+  ArtifactProposalCreatedContentSchema,
   type ArtifactRefId,
   artifactProposalMatchesAdmittedTuple,
   type CandidateReviewEventId,
   type EvidenceRef,
   evidenceRefsInPayload,
   type GateId,
+  HumanInputRequestedSchema,
   type OperationClassification,
   type OperationId,
   qaAssessmentsAreAdmitted,
+  readinessAssessmentSchema,
+  type RepositoryPath,
+  type RunEventPayload,
   RunEventPayloadSchema,
   type RunEventPayloadTag,
   type RunRole,
@@ -24,6 +29,7 @@ const evidenceRefMatches = (left: EvidenceRef, right: EvidenceRef): boolean =>
 
 export type RunEventPayloadJsonSchemaOptions = Readonly<{
   r3Correction?: true;
+  readinessSources?: ReadonlyMap<RepositoryPath, Sha256>;
   scopeSourceSha256?: Sha256;
   stageBlockedOwningStage?: WorkStage;
   requireReviewerMinimumChange?: boolean;
@@ -88,7 +94,11 @@ export const providerTagsForRole = (
   role: RunRole,
   context: RunEventPayloadJsonSchemaOptions = {},
 ): readonly RunEventPayloadTag[] => {
-  if (!context.r3Correction) return roleProviderTags[role];
+  if (!context.r3Correction) {
+    if (role === "STAGE" && context.stageCompletion?.stage === "R3")
+      return roleProviderTags.STAGE.filter((tag) => tag !== "STAGE_COMPLETED" && tag !== "STAGE_OUTCOME_PROPOSED");
+    return roleProviderTags[role];
+  }
   if (
     role !== "STAGE" ||
     context.stageCompletion?.stage !== "R3" ||
@@ -141,11 +151,13 @@ const providerEventSchemaOptionsForRole = (
   role === "STAGE"
     ? {
         stageCompletion: context.stageCompletion,
+        readinessSources: context.readinessSources,
         r3Correction: context.r3Correction,
         scopeSourceSha256: context.scopeSourceSha256,
-        admittedProposalTuples: context.r3Correction
-          ? context.admittedProposalTuples?.filter((tuple) => tuple.role === "R3")
-          : context.admittedProposalTuples,
+        admittedProposalTuples:
+          context.stageCompletion?.stage === "R3"
+            ? context.admittedProposalTuples?.filter((tuple) => tuple.role === "R3")
+            : context.admittedProposalTuples,
         draftHeadEventId: context.draftHeadEventId,
         admittedEvidenceRefs: context.admittedEvidenceRefs ?? [],
       }
@@ -208,6 +220,142 @@ const jsonSchemaTag = (branch: z.core.JSONSchema.JSONSchema): string | null => {
   return tag.const;
 };
 
+const editOrder = readinessAssessmentSchema.shape.edits.unwrap().element.shape.owner.options;
+
+const readinessCapture = (context: RunEventPayloadJsonSchemaOptions) => {
+  const tuples = context.admittedProposalTuples?.filter((tuple) => tuple.role === "R3");
+  const target = tuples?.[0];
+  const bases = target?.editBases;
+  const { draftHeadEventId, readinessSources } = context;
+  if (
+    context.stageCompletion?.stage !== "R3" ||
+    tuples?.length !== 1 ||
+    target?.authorityLayer !== null ||
+    !bases ||
+    draftHeadEventId === undefined ||
+    context.scopeSourceSha256 === undefined ||
+    !readinessSources ||
+    new Set(bases.map((base) => base.owner)).size !== bases.length ||
+    new Set(bases.map((base) => base.targetPath)).size !== bases.length
+  )
+    throw new TypeError("Missing or ambiguous Readiness capture");
+  const r2 = bases.find((base) => base.owner === "R2");
+  if (r2 && readinessSources.has(r2.targetPath) && readinessSources.get(r2.targetPath) !== r2.baseSha256)
+    throw new TypeError("Conflicting Readiness requirements source");
+  return { target, bases, draftHeadEventId, readinessSources };
+};
+
+const offeredOwners = (bases: AdmittedArtifactProposalTuple["editBases"]) =>
+  editOrder.filter((owner) => bases?.some((base) => base.owner === owner));
+
+export const readinessDocumentLabels = (context: RunEventPayloadJsonSchemaOptions): readonly string[] => [
+  "R3",
+  ...offeredOwners(readinessCapture(context).bases),
+];
+
+// Only the two headers with Order-owned fields differ from canonical events.
+// Advertise and parse the same strict substitutions, then restore captured identities.
+const readinessHeaderSchemas = (context: RunEventPayloadJsonSchemaOptions) => {
+  const proposal = ArtifactProposalCreatedContentSchema;
+  const scope = proposal.shape.scopeEvidence.unwrap().omit({ sourceSha256: true });
+  const selection = proposal.shape.registrationRequest.unwrap().unwrap().element.omit({ sourceSha256: true });
+  const owners = offeredOwners(context.admittedProposalTuples?.find((tuple) => tuple.role === "R3")?.editBases);
+  const sources = [...(context.readinessSources?.keys() ?? [])];
+  return {
+    ARTIFACT_PROPOSAL_CREATED: proposal.pick({ tag: true, rationale: true }).extend({
+      assessment: readinessAssessmentSchema.extend({
+        result: context.r3Correction ? z.literal("FINDINGS") : readinessAssessmentSchema.shape.result,
+        edits: z.array(owners.length ? z.enum(owners) : z.never()).max(owners.length),
+      }),
+      scopeEvidence: context.scopeSourceSha256 ? scope.omit({ question: true }) : z.never().optional(),
+      registrationRequest: sources.length
+        ? z
+            .array(selection.extend({ source: z.enum(sources) }))
+            .min(1)
+            .optional()
+        : z.never().optional(),
+    }),
+    HUMAN_INPUT_REQUESTED: HumanInputRequestedSchema.extend({
+      scopeEvidence: context.scopeSourceSha256
+        ? scope.extend({ deviations: z.array(scope.shape.deviations.unwrap().element).max(0) })
+        : z.never().optional(),
+    }),
+  };
+};
+
+export const assembleReadinessEvents = (
+  context: RunEventPayloadJsonSchemaOptions,
+  header: unknown,
+  bodies: readonly Readonly<{ owner: string; content: string }>[],
+  r2Sha256?: Sha256,
+): readonly RunEventPayload[] => {
+  const { target, bases, draftHeadEventId, readinessSources } = readinessCapture(context);
+  const schemas = readinessHeaderSchemas(context);
+  const allowed = providerTagsForRole("STAGE", context);
+  const entries = z
+    .array(z.looseObject({ tag: z.enum(allowed) }))
+    .min(1)
+    .parse(header);
+  const proposals = entries.filter((entry) => entry.tag === "ARTIFACT_PROPOSAL_CREATED");
+  if (proposals.length > 1) throw new TypeError("Multiple Readiness proposals");
+  const proposal = proposals.length ? schemas.ARTIFACT_PROPOSAL_CREATED.parse(proposals[0]) : undefined;
+  const owners = proposal?.assessment.edits ?? [];
+  const expected = proposal ? ["R3", ...owners] : [];
+  const positions = bodies.map(({ owner }) => expected.indexOf(owner));
+  if (
+    owners.some((owner, i) => i > 0 && editOrder.indexOf(owner) <= editOrder.indexOf(owners[i - 1])) ||
+    positions.some((pos, i) => pos < 0 || (i > 0 && pos <= positions[i - 1]))
+  )
+    throw new TypeError("Unexpected or unordered Readiness document");
+  if (bodies.length < expected.length) {
+    // Missing bytes are repairable only when the rest of the header is admissible.
+    const other = entries.filter((entry) => entry.tag !== "ARTIFACT_PROPOSAL_CREATED");
+    const canonical = providerEventSchemaForRole("STAGE", context);
+    const messages = other
+      .map((entry) => canonical.parse(entry))
+      .filter((event) => event.tag === "AGENT_MESSAGE_FINAL");
+    if (
+      messages.length !== 1 ||
+      !messages[0].text.trim() ||
+      (proposal?.assessment.result === "CLEAR" &&
+        (owners.length || proposal.registrationRequest || proposal.scopeEvidence?.deviations.length))
+    )
+      throw new TypeError("Contradictory Readiness header");
+    throw Object.assign(new TypeError("Missing declared Readiness document"), { missingReadinessBody: true });
+  }
+  return entries.map((entry) => {
+    if (entry.tag !== "ARTIFACT_PROPOSAL_CREATED" && entry.tag !== "HUMAN_INPUT_REQUESTED")
+      return RunEventPayloadSchema.parse(entry);
+    const value = entry.tag === "HUMAN_INPUT_REQUESTED" ? schemas.HUMAN_INPUT_REQUESTED.parse(entry) : proposal!;
+    const scope = value.scopeEvidence
+      ? { scopeEvidence: { ...value.scopeEvidence, sourceSha256: context.scopeSourceSha256 } }
+      : {};
+    if (value.tag === "HUMAN_INPUT_REQUESTED") return RunEventPayloadSchema.parse({ ...value, ...scope });
+    const edits = owners.map((owner, index) => ({
+      ...bases.find((base) => base.owner === owner)!,
+      content: bodies[index + 1].content,
+    }));
+    const editedRequirements = edits.find((edit) => edit.owner === "R2");
+    const additions = value.registrationRequest?.map(({ key, source }) => ({
+      key,
+      source,
+      sourceSha256: source === editedRequirements?.targetPath ? r2Sha256 : readinessSources.get(source),
+    }));
+    return RunEventPayloadSchema.parse({
+      ...value,
+      ...scope,
+      role: target.role,
+      authorityLayer: target.authorityLayer,
+      targetPath: target.targetPath,
+      baseSha256: target.baseSha256,
+      supersedesProposalEventId: draftHeadEventId,
+      content: bodies[0].content,
+      assessment: { result: value.assessment.result, edits },
+      ...(additions ? { registrationRequest: additions } : {}),
+    });
+  });
+};
+
 const projectRunEventPayloadJsonSchema = (
   allowedTags: readonly RunEventPayloadTag[],
   options: RunEventPayloadJsonSchemaOptions,
@@ -241,7 +389,7 @@ const projectRunEventPayloadJsonSchema = (
     }
     return null;
   };
-  const scopeSchema = (schema: unknown, stage: WorkStage | "INPUT") => {
+  const scopeSchema = (schema: unknown) => {
     if (!isJsonSchemaObject(schema) || !isJsonSchemaObject(schema.properties?.deviations))
       throw new TypeError("missing canonical scope evidence");
     const fields = schema.properties;
@@ -250,43 +398,20 @@ const projectRunEventPayloadJsonSchema = (
       properties: {
         ...fields,
         sourceSha256: constField(fields.sourceSha256, options.scopeSourceSha256!, "scope source"),
-        deviations: stage === "R3" ? fields.deviations : { ...schema.properties.deviations, maxItems: 0 },
-        question: stage === "INPUT" ? fields.question : false,
+        deviations: { ...schema.properties.deviations, maxItems: 0 },
+        question: false,
       },
     };
   };
-  const constrainAssessment = (schema: unknown, bases: AdmittedArtifactProposalTuple["editBases"]) => {
-    if (!isJsonSchemaObject(schema)) throw new TypeError("canonical R3 assessment is missing");
-    const edits = schema.properties?.edits;
-    if (!isJsonSchemaObject(edits) || !isJsonSchemaObject(edits.items))
-      throw new TypeError("canonical R3 edit schema is missing");
-    const item = edits.items;
-    const fields = item.properties ?? {};
-    const choices = bases?.map((base) => ({
-      ...item,
-      properties: {
-        ...fields,
-        revalidate: false,
-        owner: constField(fields.owner, base.owner, "edit.owner"),
-        artifactRefId: constField(fields.artifactRefId, base.artifactRefId, "edit.artifactRefId"),
-        targetPath: constField(fields.targetPath, base.targetPath, "edit.targetPath"),
-        baseSha256: constField(fields.baseSha256, base.baseSha256, "edit.baseSha256"),
-      },
-    }));
-    return {
-      ...schema,
-      properties: {
-        ...schema.properties,
-        ...(options.r3Correction
-          ? { result: constField(schema.properties?.result, "FINDINGS", "assessment.result") }
-          : {}),
-        edits: choices?.length ? { ...edits, items: { anyOf: choices } } : { ...edits, maxItems: 0 },
-      },
-    };
-  };
+  const headers =
+    role === "STAGE" && options.stageCompletion?.stage === "R3" ? readinessHeaderSchemas(options) : undefined;
   const projected = branches.flatMap((branch) => {
     const tag = jsonSchemaTag(branch);
     if (!allowed.has(tag ?? "")) return [];
+    if (headers && (tag === "ARTIFACT_PROPOSAL_CREATED" || tag === "HUMAN_INPUT_REQUESTED")) {
+      const { $schema, ...schema } = z.toJSONSchema(headers[tag], { unrepresentable: "any" });
+      return [schema];
+    }
     const properties = branch.properties;
     if (properties === undefined) return [branch];
     // P6 §25: one correlated tuple per admitted proposal. Expanding the single
@@ -298,18 +423,17 @@ const projectRunEventPayloadJsonSchema = (
         ...branch,
         required: [
           ...(branch.required ?? []),
-          ...(tuple.role === "R3" ? ["assessment"] : []),
           ...(options.scopeSourceSha256 && tuple.role === options.stageCompletion?.stage ? ["scopeEvidence"] : []),
         ],
         properties: {
           ...properties,
           scopeEvidence:
             options.scopeSourceSha256 && tuple.role === options.stageCompletion?.stage
-              ? scopeSchema(properties.scopeEvidence, options.stageCompletion.stage)
+              ? scopeSchema(properties.scopeEvidence)
               : false,
           registration: false,
-          registrationRequest: tuple.role === "R2" || tuple.role === "R3" ? properties.registrationRequest : false,
-          assessment: tuple.role === "R3" ? constrainAssessment(properties.assessment, tuple.editBases) : false,
+          registrationRequest: tuple.role === "R2" ? properties.registrationRequest : false,
+          assessment: false,
           role: constField(properties.role, tuple.role, "role"),
           authorityLayer: constField(properties.authorityLayer, tuple.authorityLayer, "authorityLayer"),
           targetPath: constField(properties.targetPath, tuple.targetPath, "targetPath"),
@@ -524,11 +648,7 @@ const projectRunEventPayloadJsonSchema = (
     }
 
     const required = new Set(branch.required ?? []);
-    if (tag === "HUMAN_INPUT_REQUESTED") {
-      const scoped = options.scopeSourceSha256 && options.stageCompletion?.stage === "R3";
-      if (scoped) required.add("scopeEvidence");
-      projectedProperties.scopeEvidence = scoped ? scopeSchema(properties.scopeEvidence, "INPUT") : false;
-    }
+    if (tag === "HUMAN_INPUT_REQUESTED") projectedProperties.scopeEvidence = false;
     if ((tag === "REVIEW_PASSED" || tag === "REVIEW_FAILED") && options.qaFindingIds !== undefined) {
       const existing = properties.qaAssessments;
       if (!isJsonSchemaObject(existing)) {

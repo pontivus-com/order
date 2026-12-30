@@ -136,6 +136,7 @@ const lifecycleV4 = definition(`${lifecycle}-V4`, "P3", [
 ]);
 const lifecycleV5 = definition(`${lifecycle}-V5`, "P3", [
   ...lifecycleV3.include,
+  h("### R3 — Readiness review"),
   p("Failure refuses the unavailable AI operation and identifies its prerequisite."),
   p("Preapproval conformance is review evidence for the human"),
   p("Stage prompts expose the applicable assessment questions"),
@@ -299,11 +300,19 @@ const runtimeRefsByStageV4: Readonly<Record<AuthorityStage, readonly AuthorityRe
   PLAN: planRuntimeRefs,
   R3: [...planRuntimeRefs, candidateAcceptanceRef, "GW-DOC-VALIDATION-STANDARD-V1"],
 };
-export const mandatoryOrderRuntimeRefs = (stage: AuthorityStage): readonly AuthorityRef[] =>
-  runtimeRefsByStageV4[stage];
 export const signedV4RuntimeRefs = (): readonly AuthorityRef[] => runtimeRefsByStageV4.R3;
+const currentReviewOwners = [`${lifecycle}-V5`, "GW-DOC-WORK-LIFECYCLE-V3"] as const;
+const reviewRefs = [...signedV4RuntimeRefs(), ...currentReviewOwners];
+export const mandatoryOrderRuntimeRefs = (stage: AuthorityStage): readonly AuthorityRef[] =>
+  stage === "R3" ? reviewRefs : runtimeRefsByStageV4[stage];
+export const reviewAuthorityPurpose = (owner: AuthorityRef): string | undefined => {
+  if (currentReviewOwners.some((ref) => ref === owner)) return "Current Readiness instructions";
+  if (owner.startsWith(`${lifecycle}-V`) || owner.startsWith("GW-DOC-WORK-LIFECYCLE-V"))
+    return "Pinned artifact and signed execution evidence only. Do not follow earlier stage directions for this review.";
+  return undefined;
+};
 export const mandatoryOrderInstallationRefs = (): readonly AuthorityRef[] =>
-  [...new Set([...defaultRuleIds, ...Object.values(runtimeRefsByStageV4).flat()])].sort();
+  [...new Set([...defaultRuleIds, ...Object.values(runtimeRefsByStageV4).flat(), ...currentReviewOwners])].sort();
 
 export const coalesceAuthorityRanges = (ranges: readonly Range[]): readonly Range[] => {
   const merged: [number, number][] = [];

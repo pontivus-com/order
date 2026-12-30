@@ -1,4 +1,5 @@
 import { canonicalJson } from "../core/canonical.ts";
+import { reviewAuthorityPurpose } from "../core/authority-selection.ts";
 import {
   type ArtifactRef,
   type CandidateReviewEvent,
@@ -226,6 +227,7 @@ export const renderArtifacts = async (
   workItem: WorkItem,
   artifacts: readonly ArtifactRef[],
   stateRoot?: string,
+  review = false,
 ): Promise<string> => {
   const chunks: string[] = [];
   const orderGroups = new Map<string, ArtifactRef[]>();
@@ -261,6 +263,7 @@ export const renderArtifacts = async (
     const bytes = await readArtifactBytes(stateRoot, workItem.repositoryRoot, first);
     for (const artifact of group) verifyOrderAuthorityBytes(artifact, bytes);
     const bindings = group.map((artifact) => artifact.orderSource!);
+    const purpose = review ? reviewAuthorityPurpose(bindings[0]!.ownerVersion) : undefined;
     const ranges = bindings.flatMap((source) => source.ranges).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
     const merged: [number, number][] = [];
     for (const [start, end] of ranges) {
@@ -269,7 +272,7 @@ export const renderArtifacts = async (
       else merged.push([start, end]);
     }
     chunks.push(
-      "--- Order authority (read-only): " +
+      (purpose ? `--- ${purpose} — ` : "--- Order authority (read-only): ") +
         first.repositoryPath +
         " ---\n" +
         canonicalJson({

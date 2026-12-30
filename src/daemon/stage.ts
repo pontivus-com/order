@@ -1,4 +1,4 @@
-import { currentArtifactBytesMatch } from "./authority.ts";
+import { currentArtifactBytesMatch, selectedProjectRequirements } from "./authority.ts";
 import { revalidateWorkItemSource } from "./work-item-source.ts";
 import { parseSignedTaskBlockFromPlan } from "../core/execution.ts";
 import { readArtifactBytes } from "../shell/authority-bytes.ts";
@@ -113,7 +113,6 @@ import {
 } from "./proposal-publication.ts";
 import {
   createInvocationEvidenceSink,
-  providerTurnUsedFormatRepair,
   r3MaterialRejectionPath,
   readConfirmedProviderTurnEvidence,
   stageTurnWasUninvoked,
@@ -509,7 +508,11 @@ export const runStageTurn = async (
     );
     const capturedDraftHeadEventId =
       currentUnacceptedDraftHead(draftInputForStageRun(runtime, run))?.proposal.id ?? null;
+    const requirements = runStage === "R3" ? selectedProjectRequirements(context.artifacts) : undefined;
     const stageProjectionOptions: RunEventPayloadJsonSchemaOptions = {
+      ...(requirements && {
+        readinessSources: new Map(Array.from(requirements, ([path, source]) => [path, source.sha256] as const)),
+      }),
       scopeSourceSha256: stageRequiresScopeEvidence(workItem.schemaId, runStage) ? context.source.sha256 : undefined,
       stageBlockedOwningStage: runStage,
       admittedProposalTuples: promptTuples,
@@ -542,6 +545,7 @@ export const runStageTurn = async (
       resolveBoundInstructionMethod(runtime, run, null, key),
       promptTuples,
       capturedDraftHeadEventId,
+      requirements,
     );
     const binding = instructionBindingEvidenceForRun(runtime, run);
     if (binding === null) throw new TypeError("productive stage requires exact instruction binding");
@@ -638,7 +642,7 @@ export const runStageTurn = async (
         assertOwner,
         active.cancellation.signal,
         correction?.projection ?? projection,
-        correction ? startedAt : undefined,
+        runStage === "R3" ? startedAt : undefined,
       );
       const cancelled = cancelledStageRun(runtime, run.id);
       if (cancelled !== null) return cancelled;
@@ -703,7 +707,7 @@ export const runStageTurn = async (
       );
       if ("gaps" in reaction) {
         const { gaps } = reaction;
-        if (!candidate || runStage !== "R3" || providerTurnUsedFormatRepair(runtime, run, triggeringEventId))
+        if (!candidate || runStage !== "R3")
           throw new TypeError("Readiness material failed validation: " + canonicalJson(gaps));
         const tuple = promptTuples.find((t) => t.role === "R3");
         const manifestHash = context.artifacts.find((a) => a.role === "PROJECT_MANIFEST")?.sha256;

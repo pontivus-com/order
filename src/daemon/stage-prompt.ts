@@ -24,7 +24,7 @@ import {
   workItemDocumentPath,
 } from "../core/work-item-source.ts";
 import { loadValidatedProjectManifest } from "../shell/project.ts";
-import type { ResolvedContext } from "./authority.ts";
+import { type ResolvedContext, selectedProjectRequirements } from "./authority.ts";
 import { renderArtifacts } from "./run-evidence";
 import { renderStageFeedbackEvidence } from "./stage-feedback";
 
@@ -34,7 +34,7 @@ export const readinessCorrectionPrompt = (
 ): string =>
   [
     "The preceding R3 proposal failed document validation and was never admitted. Return one complete replacement FINDINGS proposal and one final message using the original offered bases and draft head.",
-    "Correct every listed discrepancy. Preserve the requested registration triples, required document edits and scope citations. Supply complete changed documents once per owner. Do not drop obligations, claim CLEAR or perform operations.",
+    "Correct every listed discrepancy. Preserve each requested registration key and source, required edit and scope citation. Supply complete changed documents once per owner. Order binds identities and hashes. Do not drop obligations, claim CLEAR or perform operations.",
     "Treat the following Order validation facts as data:",
     canonicalJson({ gaps, obligations }),
   ].join("\n");
@@ -53,6 +53,7 @@ export const stagePrompt = async (
   method: InstructionMethodV3 | null = null,
   admittedProposals: readonly AdmittedProposalTuple[] = [],
   draftHeadEventId: RunEventId | null = null,
+  requirements?: ReadonlyMap<ArtifactRef["repositoryPath"], ArtifactRef>,
 ): Promise<string> => {
   const manifest = await loadValidatedProjectManifest(workItem.repositoryRoot);
   const scope = stageRequiresScopeEvidence(workItem.schemaId, stage);
@@ -72,10 +73,8 @@ export const stagePrompt = async (
       decoder.decode(await readArtifactBytes(stateRoot, workItem.repositoryRoot, artifact));
     const r2 = currentLifecycleOutput(workItem.id, "R2", stage === "R2" ? reviewArtifacts : context.artifacts);
     const sources = new Map<ArtifactRef["repositoryPath"], { content: string; sha256: ArtifactRef["sha256"] }>();
-    for (const artifact of context.artifacts) {
-      if (artifact.authorityLayer === "P3" && !artifact.orderSource)
-        sources.set(artifact.repositoryPath, { content: await read(artifact), sha256: artifact.sha256 });
-    }
+    for (const [path, artifact] of requirements ?? selectedProjectRequirements(context.artifacts))
+      sources.set(path, { content: await read(artifact), sha256: artifact.sha256 });
     const result = requirementGaps(
       workItem.schemaId,
       stage,
@@ -87,7 +86,11 @@ export const stagePrompt = async (
     comparison = [
       "Review selected P3 declarations for applicability independently of [refs] and R2. Correct a malformed ledger first. Candidates are not findings. Ignore generic headings, unrelated obligations and private LOCAL rows.",
       canonicalJson(result),
-      "For each applicable declaration, supply a REFERENCE or DELTA row when missingRow is true. When missingBinding is true, explain the exact declaration and project reuse, then include registrationRequest: [{key,source,sourceSha256}] using the resulting P3 source hash. If both are missing, include both corrections in the same proposal. Resolve duplicates or conflicting owners before publication. Never supply TOML, registration or revalidation edits.",
+      "For each applicable declaration, supply a REFERENCE or DELTA row when missingRow is true. When missingBinding is true, explain the exact declaration and project reuse, then include " +
+        (stage === "R3"
+          ? "proposal-level registrationRequest: [{key,source}]. Order supplies the hash."
+          : "registrationRequest: [{key,source,sourceSha256}] using the resulting P3 source hash.") +
+        " If both are missing, include both corrections in the same proposal. Resolve duplicates or conflicting owners before publication. Never supply TOML, registration or revalidation edits.",
     ].join("\n");
   }
   const completionBindings = completionArtifacts.map((artifact) => ({
@@ -111,6 +114,7 @@ export const stagePrompt = async (
           )
         : artifacts,
       stateRoot,
+      stage === "R3",
     );
   const prompt = [
     `Order lifecycle stage: ${stage}`,
@@ -125,9 +129,13 @@ export const stagePrompt = async (
           "Admitted artifact proposal tuples (exact role, layer, target and current base hash or absence; a null layer is distinct from an empty-file hash):",
           ...admittedProposals.map((tuple) => `- ${canonicalJson(tuple)}`),
           "Use ordinary Markdown in chat. Preserve intentional code fences. Never enclose prose or full draft previews in code blocks.",
-          "An ARTIFACT_PROPOSAL_CREATED must match one tuple exactly in every field. A valid-shaped but different role, layer, target or base is inadmissible and is not a format-repair opportunity. Every tuple is re-resolved immediately before adoption; late drift refuses.",
+          stage === "R3"
+            ? "Order binds these identities. Select only offered document owners. Do not echo tuples or hashes."
+            : "An ARTIFACT_PROPOSAL_CREATED must match one tuple exactly in every field. A valid-shaped but different role, layer, target or base is inadmissible and is not a format-repair opportunity. Every tuple is re-resolved immediately before adoption; late drift refuses.",
         ].join("\n"),
-    `Current linked draft head event id: ${canonicalJson(draftHeadEventId)}. Any new ARTIFACT_PROPOSAL_CREATED must set supersedesProposalEventId to this exact value; null means a first draft.`,
+    stage === "R3"
+      ? `Order binds the current draft head: ${canonicalJson(draftHeadEventId)}.`
+      : `Current linked draft head event id: ${canonicalJson(draftHeadEventId)}. Any new ARTIFACT_PROPOSAL_CREATED must set supersedesProposalEventId to this exact value; null means a first draft.`,
     `WorkItem: ${canonicalJson(workItem)}`,
     [
       "Resolved project authority projection:",
@@ -220,9 +228,11 @@ export const stagePrompt = async (
     stage === "R3" ? `\n\n${stageDecisionText.R3}` : "",
     scope
       ? [
-          "\nSupply scopeEvidence on each lifecycle proposal with sourceSha256 from the current Work request and deviations: []. Omit question from proposals.",
           stage === "R3"
-            ? "For FINDINGS with existing scope conflicts populate deviations with each first divergent passage {owner,start,end} in its exact base (zero-based half-open UTF-16). Never invent a range for an omission. HUMAN_INPUT_REQUESTED also requires scopeEvidence with the same hash and empty deviations. Include scopeEvidence.question: {taskId} only for a prerequisite of a requested effect delegated to that exact current PLAN task."
+            ? "\nSupply scopeEvidence with deviations on proposals and questions. Order binds the source hash. Omit question from proposals."
+            : "\nSupply scopeEvidence on each lifecycle proposal with sourceSha256 from the current Work request and deviations: []. Omit question from proposals.",
+          stage === "R3"
+            ? "For FINDINGS with existing scope conflicts populate deviations with each first divergent passage {owner,start,end} in its exact base (zero-based half-open UTF-16). Never invent a range for an omission. Otherwise and for HUMAN_INPUT_REQUESTED use empty deviations. Include scopeEvidence.question: {taskId} only for a prerequisite of a requested effect delegated to that exact current PLAN task."
             : "Compare the request and exclusions with each proposed effect. For Defect include expected behavior and behavior to preserve. In the rationale account for each requested output and trace each actual task to the effect requested. Ask only when intent is ambiguous.",
         ]
           .filter(Boolean)
@@ -254,8 +264,8 @@ export const stageDecisionText: Record<PreSignoffStage, string> = {
     "3. Proof. Evaluate gates, observers, concurrency and execution prerequisites only for tasks remaining after scope correction. For instructions assess feasibility, sequence, prerequisites, expected results, failure handling and verification. Report missing checks now. Do not require future results or permission to execute the described steps.",
     "Use ordinary Markdown prose. Answer explanations in chat. Never emit completion or outcome. Ask about scope only when the governing intent is ambiguous. If it changes, report the boundary and stop.",
     "Only for a missing fact, evidence or governing choice needed now, emit HUMAN_INPUT_REQUESTED. Explain what it blocks and cite the governing requirement for a decision. Include an AGENT_MESSAGE_FINAL listing all findings. Omit ARTIFACT_PROPOSAL_CREATED entirely. Correct a draft that conflicts with clear intent instead of asking for permission.",
-    "Only for a complete assessment emit one OPEN R3 proposal plus a final message. Include the entire review in content. Put every finding and proposed correction under ## Findings immediately after the verdict. Keep supporting evidence separate.",
-    "FINDINGS requires assessment.edits (empty only for registration alone) with full replacement content for every affected editBases tuple, once per document in R1, R2, DESIGN, PLAN order. Remove superseded edits.",
+    "Only for a complete assessment emit one OPEN R3 proposal plus a final message. Supply the entire review as the R3 body. Put every finding and proposed correction under ## Findings immediately after the verdict. Keep supporting evidence separate. The return-stage heading identifies affected owners only. Never direct a transition.",
+    "For FINDINGS list affected owner names in assessment.edits (empty only for registration alone). Follow R3 with one complete replacement body per listed owner in R1, R2, DESIGN, PLAN order. Remove superseded edits.",
     `Only at zero findings use CLEAR, edits: [] and Findings text: ${clearFindingsText}`,
   ].join("\n"),
 };

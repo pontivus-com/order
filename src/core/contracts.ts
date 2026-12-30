@@ -1861,6 +1861,13 @@ const OperationResultSchema = z.union([
 ]);
 export type OperationResultPayload = Readonly<z.infer<typeof OperationResultSchema>>;
 
+export const HumanInputRequestedSchema = z.strictObject({
+  tag: z.literal("HUMAN_INPUT_REQUESTED"),
+  category: HumanInputCategorySchema,
+  question: z.string(),
+  scopeEvidence: scopeEvidence.optional(),
+});
+
 const RunEventPayloadBaseSchema = z.union([
   z.strictObject({
     tag: z.literal("STAGE_STARTED"),
@@ -1923,12 +1930,7 @@ const RunEventPayloadBaseSchema = z.union([
     acceptedDecisionEventId: RunEventIdSchema,
   }),
   z.strictObject({ tag: z.literal("AGENT_MESSAGE_FINAL"), text: z.string(), evidence: evidenceArray }),
-  z.strictObject({
-    tag: z.literal("HUMAN_INPUT_REQUESTED"),
-    category: HumanInputCategorySchema,
-    question: z.string(),
-    scopeEvidence: scopeEvidence.optional(),
-  }),
+  HumanInputRequestedSchema,
   z.strictObject({
     tag: z.literal("HUMAN_INPUT_RECEIVED"),
     requestEventId: RunEventIdSchema.nullable(),

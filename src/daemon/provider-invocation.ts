@@ -15,6 +15,7 @@ import {
   type RunEventId,
   type RunId,
 } from "../core/contracts.ts";
+import { providerFollowUpAllowed } from "../core/stage-admission.ts";
 import {
   formatRepairPrompt,
   formatRepairPromptId,
@@ -152,8 +153,13 @@ export const createInvocationEvidenceSink = (
         admittedProviderTurnTrigger(runtime, latest, trigger);
         if (event.kind !== "PRODUCTIVE") {
           const history = listRunEvents(runtime, run.id);
-          if (hasProviderCapture(history, repairPromptId, correctionId))
-            throw new TypeError("follow-up already prepared for this trigger");
+          const prior = hasProviderCapture(history, correctionId)
+            ? "R3_CORRECTION"
+            : hasProviderCapture(history, repairPromptId)
+              ? "FORMAT_REPAIR"
+              : "PRODUCTIVE";
+          if (!providerFollowUpAllowed(run, prior, event.kind))
+            throw new TypeError("invalid follow-up sequence for this trigger");
           if (correctionEvidence) {
             verifiedMaterialCapture(runtime, run, history, productivePromptId, correctionEvidence);
             readConfirmedProviderTurnEvidence(
@@ -418,7 +424,9 @@ export const readConfirmedProviderTurnEvidence = (
   const productive = confirmed(
     productiveId,
     "PRODUCTIVE",
-    prompt === null || currentProjection === null ? null : productiveRequestText(currentProjection, prompt),
+    prompt === null || currentProjection === null
+      ? null
+      : productiveRequestText(currentProjection, prompt, productiveId),
     trigger.sequence,
   );
   const repair = diagnostic.formatRepairAttempted
@@ -427,7 +435,7 @@ export const readConfirmedProviderTurnEvidence = (
         "FORMAT_REPAIR",
         prompt === null || currentProjection === null
           ? null
-          : formatRepairPrompt(operationFreeProjection(currentProjection)),
+          : formatRepairPrompt(operationFreeProjection(currentProjection), repairId),
         productive.sequence,
       )
     : null;
@@ -443,8 +451,11 @@ export const readConfirmedProviderTurnEvidence = (
   const correctionId = r3CorrectionPromptId(productiveId);
   const correctionRoot = `provider/${correctionId}/`;
   if (!correction && !hasProviderCapture(history, correctionId)) return refs;
-  if (repair || (correction ? !correction.projection.context.r3Correction : currentProjection !== null))
-    throw new TypeError("unexpected or chained correction");
+  if (
+    !providerFollowUpAllowed(run, repair ? "FORMAT_REPAIR" : "PRODUCTIVE", "R3_CORRECTION") ||
+    (correction ? !correction.projection.context.r3Correction : currentProjection !== null)
+  )
+    throw new TypeError("unexpected Readiness correction");
   const rejected = verifiedMaterialCapture(runtime, run, history, productiveId, correction?.evidence);
   const outcome = captured(correctionRoot + "diagnostic.json");
   const record = successfulDiagnostic(runtime, run, outcome.ref, correctionId, sessionId);
@@ -457,7 +468,7 @@ export const readConfirmedProviderTurnEvidence = (
   const followUp = confirmed(
     correctionId,
     "R3_CORRECTION",
-    correction ? productiveRequestText(correction.projection, correction.prompt) : null,
+    correction ? productiveRequestText(correction.projection, correction.prompt, correctionId) : null,
     rejected.event.sequence,
     outcome.event.sequence,
   );
