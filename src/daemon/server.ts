@@ -132,12 +132,7 @@ import {
   startSavedOpenCodeAccountLogin,
   stopSavedOpenCodeAccountControl,
 } from "./opencode-account.ts";
-import {
-  adoptArtifactProposal,
-  observeProposalAdoptionEligibility,
-  readArtifactProposalTarget,
-  rejectArtifactProposal,
-} from "./proposal-publication.ts";
+import { adoptArtifactProposal, readArtifactProposalTarget, rejectArtifactProposal } from "./proposal-publication.ts";
 import { resumeQaVerification } from "./qa-settlement";
 import { cancelRun } from "./run-control";
 import {
@@ -173,7 +168,7 @@ import {
 import { connectedRepositoryStates } from "./settings-readiness.ts";
 import { sourceDiagnosticForFailure } from "./source-observation.ts";
 import { startStageRun, submitStageDecision } from "./stage.ts";
-import { submitReadinessRepair } from "./stage-settlement.ts";
+import { observeProposalAdoptionEligibility, submitReadinessRepair } from "./stage-settlement.ts";
 import { observeStageAuthorityCurrentness } from "./stage-currentness.ts";
 
 const connectTokenLifetimeMillis = 60_000;

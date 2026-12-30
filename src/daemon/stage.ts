@@ -4,7 +4,7 @@ import { parseSignedTaskBlockFromPlan } from "../core/execution.ts";
 import { readArtifactBytes } from "../shell/authority-bytes.ts";
 import { selectProjectEffectiveMethod } from "../core/agent-instructions.ts";
 import { latestCurrentStageRun } from "../core/canonical";
-import { prepareProposalRegistration, publicationPaths } from "./registration.ts";
+import { prepareProposalRegistration } from "./registration.ts";
 import { RunEventPayloadSchema } from "../core/contracts.ts";
 import { canonicalJson, currentReadinessFinding } from "../core/canonical.ts";
 import {
@@ -54,6 +54,7 @@ import {
   stageRunInputRefusal,
   unsettledHumanStagePublications,
   stageRunInteraction,
+  publicationPaths,
   stageStartOwnerIsAdmitted,
   unfinishedAcceptedDecisionForWorkItem,
   unfinishedAcceptedStageCustody,
@@ -2170,7 +2171,7 @@ const continueAcceptedStageUnlocked = async (
       if (proposal.event.tag !== "ARTIFACT_PROPOSAL_CREATED") throw new TypeError("invalid accepted target");
       if (proposalDisposition(runtime, proposal) === null) {
         if (proposalAdoptionRequest(runtime, proposal) !== null) return null;
-        await withRepositoryMutation(runtime, owner.repositoryRoot, publicationPaths(proposal.event), () =>
+        await withRepositoryMutation(runtime, owner.repositoryRoot, publicationPaths(proposal.event, "REVIEW"), () =>
           adoptArtifactProposalUnlocked(runtime, proposal.id, false, decision.id),
         );
       }
@@ -2218,7 +2219,7 @@ export const submitStageDecision = (
         await withRepositoryMutation(
           owner,
           getWorkItem(owner, workItemId).repositoryRoot,
-          publicationPaths(proposal.event),
+          publicationPaths(proposal.event, "REVIEW"),
           () => adoptArtifactProposalUnlocked(owner, proposal.id, false, receipt.id),
           proposal.id,
         );

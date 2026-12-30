@@ -1,7 +1,5 @@
 import {
   checkRegistration,
-  manifestPath,
-  publicationPaths,
   publishRegistration,
   inspectRegistrationIntent,
   registrationIntent,
@@ -44,6 +42,8 @@ import {
   deriveProposalDecision,
   latestStageAuthorityDecision,
   nextStageRunStatus,
+  manifestPath,
+  publicationPaths,
   proposalDecisionMatchesPhase,
   repairEvidenceForReceipt,
   repairEvidencePath,
@@ -295,14 +295,14 @@ export const verifyStageProposalApplicability = async (
 /** The Run that currently owns the operator interaction is distinct from the
  * Run that owns the proposal event and from the Run that carries its durable
  * intent/disposition. Resolve it once from the canonical current-stage owner. */
-const operatorStageRunFor = (runtime: CoordinatorRuntime, run: Run): Run => {
+export const operatorStageRunFor = (runtime: CoordinatorRuntime, run: Run): Run => {
   const workItem = getWorkItem(runtime, run.workItemId);
   return latestCurrentStageRun(workItem, listRuns(runtime, workItem.id)) ?? run;
 };
-const runLatestSequence = (runtime: CoordinatorRuntime, runId: RunId): number =>
+export const runLatestSequence = (runtime: CoordinatorRuntime, runId: RunId): number =>
   listRunEvents(runtime, runId).reduce((latest, event) => Math.max(latest, event.sequence), 0);
 
-const requireCurrentProposalDecision = (
+export const requireCurrentProposalDecision = (
   runtime: CoordinatorRuntime,
   proposal: RunEvent,
   run: Run,
@@ -437,7 +437,7 @@ export const admitPendingArtifactProposal = async (
       requireRepositoryMutationAvailable(
         runtime,
         workItem.repositoryRoot,
-        publicationPaths(proposalPayload),
+        publicationPaths(proposalPayload, "REVIEW"),
         proposal.id,
       );
     return { workItem, project, authority, tuples, verification };
@@ -482,7 +482,7 @@ export const admitPendingArtifactProposal = async (
     requireRepositoryMutationAvailable(
       runtime,
       workItem.repositoryRoot,
-      publicationPaths(proposalPayload),
+      publicationPaths(proposalPayload, "REVIEW"),
       proposal.id,
     );
   }
@@ -498,39 +498,6 @@ export const readArtifactProposalTarget = (runtime: CoordinatorRuntime, proposal
   return (
     readProposalBase(workItem.repositoryRoot, proposal.event.targetPath, proposal.event.baseSha256) ?? new Uint8Array()
   );
-};
-export const observeProposalAdoptionEligibility = async (
-  runtime: CoordinatorRuntime,
-  proposalEventId: RunEventId,
-  expectedRunId: RunId,
-  expectedRunEventSequence: number,
-): Promise<RunEvent> => {
-  const proposal = getRunEvent(runtime, proposalEventId);
-  if (proposal.event.tag !== "ARTIFACT_PROPOSAL_CREATED") {
-    throw new TypeError("proposalEventId does not identify an artifact proposal");
-  }
-  const targetPath = proposal.event.targetPath;
-  const run = getRun(runtime, proposal.runId);
-  if (operatorStageRunFor(runtime, run).id !== expectedRunId)
-    throw new TypeError("proposal current Run identity is stale");
-  const admission = await admitPendingArtifactProposal(runtime, proposal, run, expectedRunEventSequence, true);
-  const currentRun = getRun(runtime, run.id);
-  if (
-    operatorStageRunFor(runtime, currentRun).id !== expectedRunId ||
-    runLatestSequence(runtime, expectedRunId) !== expectedRunEventSequence ||
-    proposalAdoptionRequest(runtime, proposal) !== null ||
-    proposalDisposition(runtime, proposal) !== null
-  ) {
-    throw new TypeError("proposal decision changed during eligibility proof");
-  }
-  const currentDecision = requireCurrentProposalDecision(runtime, proposal, currentRun);
-  if (!proposalDecisionMatchesPhase(currentDecision, proposal.id, "PENDING")) {
-    throw new TypeError("proposal decision changed during eligibility proof");
-  }
-  // Recheck read-only publication availability after every await; the observer
-  // still never acquires custody, persists intent or changes durable state.
-  requireRepositoryMutationAvailable(runtime, admission.workItem.repositoryRoot, [targetPath], proposal.id);
-  return proposal;
 };
 export const humanProposalAcceptance = (
   runtime: CoordinatorRuntime,
@@ -983,7 +950,7 @@ const settleArtifactProposal = (
     throw new TypeError("proposalEventId does not identify an artifact proposal");
   const run = getRun(runtime, proposal.runId);
   const workItem = getWorkItem(runtime, run.workItemId);
-  const paths = publicationPaths(proposal.event);
+  const paths = publicationPaths(proposal.event, "REVIEW");
   return withWorkItemOperatorMutation(runtime, run.workItemId, () =>
     withRepositoryMutation(
       runtime,
@@ -1039,7 +1006,7 @@ export const reconcilePendingArtifactProposals = async (
             if (settledFindings(runtime, event)) continue;
             if (proposal.event.tag !== "ARTIFACT_PROPOSAL_CREATED" || !proposal.event.assessment)
               throw new TypeError("missing assessment");
-            const paths = publicationPaths(proposal.event);
+            const paths = publicationPaths(proposal.event, "REPAIR");
             await withWorkItemOperatorMutation(runtime, workItem.id, () =>
               withRepositoryMutation(
                 runtime,

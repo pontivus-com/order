@@ -1317,6 +1317,16 @@ export const proposalDecisionMatchesPhase = (
   proposalEventId: RunEventId,
   phase: "PENDING" | "ADOPTION_IN_PROGRESS",
 ): boolean => decision.tag === phase && decision.proposalEventId === proposalEventId;
+export const manifestPath = "pontivus-order.toml";
+export const publicationPaths = (proposal: ArtifactProposalCreatedContent, operation: "REVIEW" | "REPAIR") => {
+  const paths =
+    operation === "REPAIR" && proposal.assessment
+      ? proposal.assessment.edits.map((e) => e.targetPath)
+      : [proposal.targetPath];
+  if (proposal.registration) paths.push(manifestPath, ...proposal.registration.additions.map((a) => a.source));
+  return [...new Set(paths)].sort();
+};
+
 export const proposalEligibilityMatchesCreated = (
   created: RunEvent | undefined,
   observed: RunEvent | undefined,

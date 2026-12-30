@@ -907,9 +907,9 @@ export const signOffWorkItem = async (
   requestCoalescedRefill(runtime);
   return approval;
 };
+export { observeProposalAdoptionEligibility } from "./stage-settlement.ts";
 export {
   adoptArtifactProposal,
-  observeProposalAdoptionEligibility,
   readArtifactProposalTarget,
   rejectArtifactProposal,
 } from "./proposal-publication.ts";

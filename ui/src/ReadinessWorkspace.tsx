@@ -376,7 +376,7 @@ export const ReadinessWorkspace = ({
             : assessment?.result === "FINDINGS"
               ? "Refine the findings in chat or accept the complete set."
               : assessment?.result === "CLEAR"
-                ? "Choose Advance when you are ready."
+                ? "No current findings. Advancement requires a valid delivery plan."
                 : latestRun === null
                   ? "Start the independent review of the exact package."
                   : "Waiting for an assessment.";

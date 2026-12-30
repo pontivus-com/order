@@ -1,3 +1,4 @@
+import { manifestPath } from "../core/stage-admission.ts";
 import { canonicalJson } from "../core/canonical.ts";
 import type {
   ArtifactProposalCreatedContent,
@@ -19,13 +20,6 @@ import {
   requireProposalIntentStagingAbsent,
 } from "../shell/proposal-patch.ts";
 import { parseProjectManifestText, readProjectManifestSnapshot } from "../shell/project.ts";
-
-export const manifestPath = "pontivus-order.toml";
-export const publicationPaths = (proposal: ArtifactProposalCreatedContent) => {
-  const paths = proposal.assessment?.edits.map((e) => e.targetPath) ?? [proposal.targetPath];
-  if (proposal.registration) paths.push(manifestPath, ...proposal.registration.additions.map((a) => a.source));
-  return [...new Set(paths)].sort();
-};
 
 export const prepareProposalRegistration = (item: WorkItem, proposal: ArtifactProposalCreatedContent) => {
   if (proposal.registration || proposal.assessment?.edits.some((e) => e.revalidate))

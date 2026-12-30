@@ -499,11 +499,11 @@ export const StageDecisionRegion = ({
         </form>
       ) : null}
       {created?.event.tag === "ARTIFACT_PROPOSAL_CREATED" &&
-      created.event.registration &&
+      (created.event.role === "R3" || created.event.registration) &&
       api.isOrderHttpRequestFailure(proposalProof.error) ? (
         <WorkbenchNotice
           tone="warning"
-          title="Registration cannot be verified"
+          title={created.event.role === "R3" ? "Advance unavailable" : "Registration cannot be verified"}
           description={proposalProof.error.orderError.message}
         />
       ) : null}

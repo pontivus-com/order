@@ -38,6 +38,9 @@ import {
   currentUnacceptedDraftHead,
   durableDecisionCompletionIsAdmitted,
   nextStageRunStatus,
+  manifestPath,
+  publicationPaths,
+  proposalDecisionMatchesPhase,
   readinessAssessmentIsCurrent,
   requireScopeEvidence,
   scopeEvidenceGaps,
@@ -71,7 +74,7 @@ import {
   updateWorkItemLifecycle,
   withTransaction,
 } from "../shell/sqlite.ts";
-import { checkRegistration, publicationPaths, registrationIntent, manifestPath } from "./registration.ts";
+import { checkRegistration, registrationIntent } from "./registration.ts";
 import { approvalClosure, validateTaskDefinitions } from "./approval-authority.ts";
 import {
   currentLifecycleArtifacts,
@@ -89,6 +92,11 @@ import {
 } from "./authority.ts";
 import {
   admittedProposalTuples,
+  admitPendingArtifactProposal,
+  operatorStageRunFor,
+  proposalAdoptionRequest,
+  requireCurrentProposalDecision,
+  runLatestSequence,
   editArtifacts,
   publishFindingsUnlocked,
   settledFindings,
@@ -141,6 +149,49 @@ const validateDeliveryPlan = async (
   const bytes = readWorkingTreeFile(item.repositoryRoot, plan.repositoryPath);
   if (sha256(bytes) !== plan.sha256) throw new TypeError("R3 READY_FOR_SIGNOFF references stale PLAN bytes");
   return validateTaskDefinitions(item, manifest, artifacts, bytes);
+};
+
+export const observeProposalAdoptionEligibility = async (
+  runtime: CoordinatorRuntime,
+  proposalEventId: RunEventId,
+  expectedRunId: Run["id"],
+  expectedRunEventSequence: number,
+): Promise<RunEvent> => {
+  const proposal = getRunEvent(runtime, proposalEventId);
+  if (proposal.event.tag !== "ARTIFACT_PROPOSAL_CREATED") {
+    throw new TypeError("proposalEventId does not identify an artifact proposal");
+  }
+  const run = getRun(runtime, proposal.runId);
+  if (operatorStageRunFor(runtime, run).id !== expectedRunId)
+    throw new TypeError("proposal current Run identity is stale");
+  const admission = await admitPendingArtifactProposal(runtime, proposal, run, expectedRunEventSequence, true);
+  if (proposal.event.role === "R3" && isDeliverySchema(admission.workItem.schemaId)) {
+    const state = await resolveStageContextState(runtime, admission.workItem, "R3", false);
+    await validateDeliveryPlan(admission.workItem, state.context.artifacts, admission.project);
+    requireScopeEvidence(state.context.source, proposal.event);
+  }
+  const currentRun = getRun(runtime, run.id);
+  if (
+    operatorStageRunFor(runtime, currentRun).id !== expectedRunId ||
+    runLatestSequence(runtime, expectedRunId) !== expectedRunEventSequence ||
+    proposalAdoptionRequest(runtime, proposal) !== null ||
+    proposalDisposition(runtime, proposal) !== null
+  ) {
+    throw new TypeError("proposal decision changed during eligibility proof");
+  }
+  const currentDecision = requireCurrentProposalDecision(runtime, proposal, currentRun);
+  if (!proposalDecisionMatchesPhase(currentDecision, proposal.id, "PENDING")) {
+    throw new TypeError("proposal decision changed during eligibility proof");
+  }
+  // Recheck read-only publication availability after every await; the observer
+  // still never acquires custody, persists intent or changes durable state.
+  requireRepositoryMutationAvailable(
+    runtime,
+    admission.workItem.repositoryRoot,
+    publicationPaths(proposal.event, "REVIEW"),
+    proposal.id,
+  );
+  return proposal;
 };
 
 export const persistStageCompletionBatch = async (
@@ -674,7 +725,7 @@ export const submitReadinessRepair = (
     return withRepositoryMutation(
       runtime,
       item.repositoryRoot,
-      publicationPaths(p),
+      publicationPaths(p, "REPAIR"),
       async () => {
         const run = getRun(runtime, command.expectedRunId);
         if (run.workItemId !== item.id || run.stage !== "R3") throw new TypeError("foreign review");
@@ -1047,7 +1098,7 @@ export const submitStageDecisionUnlocked = async (
       requireRepositoryMutationAvailable(
         runtime,
         workItem.repositoryRoot,
-        publicationPaths(reviewedProposal),
+        publicationPaths(reviewedProposal, "REVIEW"),
         accepted?.target.tag === "PROPOSAL" ? accepted.target.proposalEventId : undefined,
       );
     }

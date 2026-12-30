@@ -38,7 +38,7 @@ const review = async (intent: string) => {
     return [{...p,content,scopeEvidence:{...p.scopeEvidence!,deviations},assessment:{result:"FINDINGS",edits}},...rest];
   });
   const run = await reachReadiness({...f,item});
-  return {runtime,item,db,run,prompts};
+  return {runtime,item,db,run,prompts,page:f.page,origin:f.origin};
 };
 
 const accept = async ({runtime,item,db,run}: Awaited<ReturnType<typeof review>>) => {
@@ -64,16 +64,17 @@ test("R3-DOCUMENT-REVIEW",async()=>{
   expect(clear.event).toMatchObject({assessment:{result:"CLEAR"}});
   expect(prompts.map(prompt=>prompt.includes(request))).toEqual([true,true]);
   const text=readFileSync(join(item.repositoryRoot,"docs/order/work-items",item.id,"implementation-plan.md"),"utf8");
-  expect(text).toContain(procedure);
-  expect(text).not.toContain("Delete expired records");
+  expect(text).toContain(procedure); expect(text).not.toContain("Delete expired records");
   expect(parseSignedTaskBlockFromPlan(new TextEncoder().encode(text)).tasks).toEqual([]);
+  await f.page.goto(f.origin+"/?workItem="+item.id);
+  await observe(f.page.getByText("current Change/Defect PLAN requires at least one signed task",{exact:true})).toBeVisible({timeout:10000});
+  await observe(f.page.getByTestId("stage-decision-accept")).toBeDisabled();
   await expect(submitStageDecision(f.runtime,item.id,{
     expectedStage:"R3",expectedApprovalId:null,expectedRunId:clear.runId,expectedSourceSha256:item.sourceSha256,
     expectedDecisionSequence:loadWorkItemDecisions(db,item.id).length,expectedRunEventSequence:events().at(-1)!.sequence,
     decision:{tag:"ACCEPT",completion:{stage:"R3",outcome:"READY_FOR_SIGNOFF"},target:{tag:"PROPOSAL",proposalEventId:clear.id}}
   })).rejects.toThrow(/at least one signed task/);
-  expect(loadWorkItem(db,item.id).stage).toBe("R3");
-  expect(loadApprovalsForWorkItem(db,item.id)).toEqual([]);
+  expect(loadWorkItem(db,item.id).stage).toBe("R3"); expect(loadApprovalsForWorkItem(db,item.id)).toEqual([]);
 },45000);
 
 test("R3-DELIVERY-BOUNDARY",()=>{

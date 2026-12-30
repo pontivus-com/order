@@ -8,7 +8,7 @@ import { join } from "node:path";
 import type { Run } from "../src/core/contracts.ts";
 import { commitDocumentation, getDocumentationGitStatus, pauseCoordinatorScheduler, recoverInterruptedRuns } from "../src/daemon/coordinator.ts";
 import { submitStageDecision } from "../src/daemon/stage.ts";
-import { loadApprovalsForWorkItem, loadRunEvents, loadWorkItemDecisions } from "../src/shell/sqlite.ts";
+import { loadApprovalsForWorkItem, loadRunEvents, loadWorkItem, loadWorkItemDecisions } from "../src/shell/sqlite.ts";
 import { reachReadiness, repairFixture } from "./stage-readiness-repair.test.ts";
 import { fixture, journeyReply } from "./workflow-browser-journey.test.ts";
 
@@ -47,9 +47,7 @@ const inspectConvertedReview = async () => {
 };
 
 test("R3-RP-READINESS-UI", async () => {
-  await inspectConvertedReview();
-  const f=await repairFixture(6), {page,item,runtime,events}=f;
-  await page.goto(f.origin+"/?workItem="+item.id);
+  await inspectConvertedReview(); const f=await repairFixture(6), {page,item,runtime,events}=f; await page.goto(f.origin+"/?workItem="+item.id);
   const findings=page.getByTestId("readiness-findings"), accept=page.getByRole("button",{name:"Accept findings",exact:true});
   await visible(findings.getByRole("heading")).toHaveCount(6);
   for(let i=1;i<=6;i++) await visible(findings.getByText("Description "+i+".",{exact:true})).toHaveCount(1);
@@ -61,8 +59,7 @@ test("R3-RP-READINESS-UI", async () => {
   await page.getByRole("button",{name:"Send",exact:true}).click();
   await visible(chat.locator("strong").filter({hasText:"Explain"})).toBeVisible();
   await visible(chat.locator("code").filter({hasText:"scope"})).toBeVisible();
-  await visible(accept).toBeEnabled(); const command=f.commandFor(), posts:Request[]=[];
-  page.on("request",req=>{if(req.method()==="POST") posts.push(req)});
+  await visible(accept).toBeEnabled(); const command=f.commandFor(), posts:Request[]=[]; page.on("request",req=>{if(req.method()==="POST") posts.push(req)});
   f.replies.explain=false; f.replies.count=0; await accept.click();
   await visible(findings).toContainText("No current findings. You can continue the conversation.",{timeout:10_000});
   expect(posts.filter(r=>r.url().endsWith("/readiness-repair")).map(r=>r.postDataJSON())).toEqual([command]);
@@ -70,7 +67,10 @@ test("R3-RP-READINESS-UI", async () => {
   expect(events().filter(e=>e.event.tag==="READINESS_FINDINGS_ACCEPTED")).toHaveLength(1);
   expect(loadWorkItemDecisions(runtime.database,item.id).filter(d=>d.event.tag==="READINESS_REPAIR_RECORDED")).toHaveLength(1);
   await visible(accept).toHaveCount(0); await visible(input).toBeEnabled();
-}, 45_000);
+  const [decision]=await Promise.all([page.waitForResponse(r=>r.url().endsWith("/stage-decision"),{timeout:15000}),page.getByTestId("stage-decision-accept").click({timeout:10000})]);
+  expect(decision.ok(),await decision.text()).toBe(true); expect(loadWorkItem(runtime.database,item.id).stage).toBe("AWAITING_SIGNOFF");
+  await visible.poll(()=>readFileSync(join(item.repositoryRoot,"docs/order/work-items",item.id,"readiness-review.md"),"utf8")).toContain("No current findings. You can continue the conversation.");
+}, 65_000);
 
 test("R3-RP-APPROVAL-UI", async () => {
   const f = await pendingApproval(), {page, runtime, item} = f; await page.reload();

@@ -17,7 +17,7 @@ import {
   type WorkItemId,
 } from "../core/contracts.ts";
 import type { AdmittedDraftStage } from "../core/stage-admission";
-import { deriveProposalDecision, unresolvedStageSaveRequest } from "../core/stage-admission";
+import { deriveProposalDecision, publicationPaths, unresolvedStageSaveRequest } from "../core/stage-admission";
 import type { OpenCodeProviderProcess, OpenCodeServer } from "../shell/opencode.ts";
 import { processSettlementUnproved } from "../shell/process.ts";
 import {
@@ -259,12 +259,7 @@ export const overlappingDurableAdoption = (
             event.proposalEventId === proposal.id &&
             "members" in event,
         );
-        const targets =
-          findingsIntent && proposal.event.assessment
-            ? proposal.event.assessment.edits.map((e) => e.targetPath)
-            : [proposal.event.targetPath];
-        if (proposal.event.registration)
-          targets.push("pontivus-order.toml", ...proposal.event.registration.additions.map((a) => a.source));
+        const targets = publicationPaths(proposal.event, findingsIntent ? "REPAIR" : "REVIEW");
         if (paths.some((path) => targets.some((target) => repositoryPathsOverlap(path, target)))) return true;
       }
     }
