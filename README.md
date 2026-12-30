@@ -152,7 +152,7 @@ To deliberately change the selected model or filesystem roots later:
 order setup --reconfigure
 ```
 
-`install.sh` is the minimal bootstrap. It transfers installation work to the purpose-built installer in `src/installer.ts`, which installs Order under `~/.local/share/pontivus-order` and exposes the launcher at `~/.local/bin/order`. The default state root may be overridden with `PONTIVUS_ORDER_STATE_ROOT`.
+`install.sh` starts the installer from a checkout or release. It installs the bundled application, private Bun and the selected OpenCode executable under `~/.local/share/pontivus-order` and exposes `~/.local/bin/order`. Set `PONTIVUS_ORDER_STATE_ROOT` to override the state root. Keep the release archive for offline conversion. Its standalone converter is `tools/bin/convert-work-items.js`.
 
 Useful operator commands include:
 

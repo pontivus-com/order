@@ -207,7 +207,7 @@ Order uses Bun as a concrete runtime, not as a generic Node replacement. The fol
 
 ### 3.1 TypeScript execution and declarations
 
-Bun executes TypeScript by transpiling it and does **not** type-check it as part of normal execution. Bun's TypeScript documentation requires `@types/bun` for Bun API declarations and, for TypeScript 6/7, explicitly requires the Bun types to be selected in compiler configuration.
+Bun executes TypeScript by transpiling it and does **not** type-check it as part of normal execution. Bun's TypeScript documentation requires `@types/bun` for Bun API declarations and, for TypeScript 6/7, explicitly requires the Bun types to be selected in compiler configuration. The [Bun bundler](https://bun.sh/docs/bundler) supports a Bun target for the production entry point. Order verifies the emitted artifact separately from type checking.
 
 Sources:
 
@@ -405,7 +405,7 @@ Source:
 
 - https://nodejs.org/en/blog/release/v26.13.0
 
-The pinned Node runtime is used only for the frontend/build/test tools that require Node. Bun remains Order's package manager and production daemon/CLI runtime.
+The pinned Node runtime supplies frontend build and test tools and runs the OpenCode package installation script. Bun is Order's package manager and production daemon/CLI runtime.
 
 ### 4.3 Vite 8.3.5
 
