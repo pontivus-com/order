@@ -606,20 +606,42 @@ export type RepairReason =
   | "invalid event JSON or duplicate key"
   | "invalid document framing"
   | "missing declared document";
-type ReadinessCapture = { bodies: ReadinessBody[]; reason: RepairReason; ambiguous: boolean };
+type ReadinessCapture = {
+  bodies: ReadinessBody[];
+  header: readonly unknown[];
+  reason: RepairReason;
+  ambiguous: boolean;
+};
+const newReadinessCapture = (): ReadinessCapture => ({
+  bodies: [],
+  header: [],
+  reason: "invalid document framing",
+  ambiguous: false,
+});
 
 /** OpenCode §9: only framing LFs belong to the transport. */
 export const parseReadinessResponse = (
   text: string,
   context: RunEventPayloadJsonSchemaOptions,
   promptId: string,
-  capture: ReadinessCapture = { bodies: [], reason: "invalid document framing", ambiguous: false },
+  capture: ReadinessCapture = newReadinessCapture(),
 ): readonly RunEventPayload[] => {
   const prefix = readinessPrefix(promptId);
   let boundary = text.indexOf("\n" + prefix);
   capture.ambiguous = text.includes("\n");
-  if (boundary < 0 || !proposalContentIsExactUtf8(text)) throw new SyntaxError("invalid Readiness encoding");
-  const lines = text.slice(0, boundary).split("\n");
+  if (!proposalContentIsExactUtf8(text)) throw new SyntaxError("invalid Readiness encoding");
+  // Keep independently decodable lines even when a neighbouring line fails.
+  // Invalid JSON cannot represent undefined. Never admit a partial header.
+  const header = (boundary < 0 ? text : text.slice(0, boundary)).split("\n").map((line) => {
+    try {
+      return readinessHeader(line);
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+      return undefined;
+    }
+  });
+  capture.header = header;
+  if (boundary < 0) throw new SyntaxError("invalid Readiness encoding");
   const { bodies } = capture;
   for (;;) {
     const start = boundary + 1;
@@ -634,7 +656,7 @@ export const parseReadinessResponse = (
   }
   capture.ambiguous = false;
   capture.reason = "invalid event JSON or duplicate key";
-  const header = lines.map(readinessHeader);
+  if (header.includes(undefined)) throw new SyntaxError("invalid Readiness JSON header");
   capture.reason = "missing declared document";
   const r2 = bodies.find(({ owner }) => owner === "R2");
   try {
@@ -1134,7 +1156,7 @@ export const runOpenCodeTurn = async (
   let events: readonly RunEventPayload[] | null = null;
   let failure: ProviderTurnFailure | null = null;
   let localFailure: ProductiveInvocationClassification | null = null;
-  const original: ReadinessCapture = { bodies: [], reason: "invalid document framing", ambiguous: false };
+  const original = newReadinessCapture();
   let formatRepairAttempted = false;
   let formatRepairSucceeded: boolean | null = null;
 
@@ -1260,13 +1282,21 @@ export const runOpenCodeTurn = async (
       });
 
       try {
-        const repaired: ReadinessCapture = { bodies: [], reason: "invalid document framing", ambiguous: false };
+        const repaired = newReadinessCapture();
         events = parseCanonicalProviderEvents(repairedText, repairOutput, repairId, repaired);
         if (
           original.ambiguous ||
+          (original.header.length > 0 &&
+            !original.header.includes(undefined) &&
+            original.header.length !== repaired.header.length) ||
+          original.header.some(
+            (line, index) =>
+              line !== undefined &&
+              (index >= repaired.header.length || canonicalJson(line) !== canonicalJson(repaired.header[index])),
+          ) ||
           original.bodies.some((b) => !repaired.bodies.some((r) => r.owner === b.owner && r.content === b.content))
         )
-          throw new TypeError("Cannot verify Readiness document preservation");
+          throw new TypeError("Cannot verify Readiness decision or document preservation");
         if (events.some((event) => event.tag === "OPERATION_REQUESTED")) {
           throw new TypeError("deny-all format repair cannot emit OPERATION_REQUESTED (zero operation capability)");
         }

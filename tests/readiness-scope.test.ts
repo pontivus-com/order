@@ -28,13 +28,13 @@ const review = async (intent: string) => {
     if (prompts.length>1) return [p,...rest];
     const tuple = JSON.parse(context.prompt.match(/^- (\{.*"editBases":.*\})$/m)![1]!) as AdmittedArtifactProposalTuple;
     const base = tuple.editBases!.find(b=>b.owner==="PLAN")!;
-    const prior = readFileSync(join(item.repositoryRoot,base.targetPath),"utf8"), start = prior.indexOf("Delete expired records");
+    const prior = readFileSync(join(item.repositoryRoot,base.targetPath),"utf8");
     const draft = prior.replace(" -->",", FR-01 -->");
     const corrected = intent===request ? draft.replace(/^\{"version":1,.*$/m,'{"version":1,"tasks":[]}')
       : draft.replace("Delete expired records","Create uat-output.txt containing ready");
     const content = p.content.replace(clean,"Remove unauthorized deletion and document verification timing.");
     const edits = [{...base,content:corrected+procedure+"\n"}];
-    const deviations = [{owner:"PLAN",start,end:start+"Delete expired records".length}];
+    const deviations = [{owner:"PLAN",passage:"Delete expired records"}];
     return [{...p,content,scopeEvidence:{...p.scopeEvidence!,deviations},assessment:{result:"FINDINGS",edits}},...rest];
   });
   const run = await reachReadiness({...f,item});
