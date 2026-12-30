@@ -9,13 +9,13 @@ All line references use `3c64ca3938911d5b88416376b353aec738c0f297`. The findings
 
 ## Root-cause remediation tasks/dependencies/objectives
 
-Treat A–D as ordered changes to one workflow. They share decision and publication code. Integrate them together and check E against the result.
+Implement A and B before wiring the decisions in C and their workbench consumers in D. Verify settlement and recovery across the integrated change.
 
 ### A. Restrict publication to the human decision
 
 **Defect.** `src/daemon/stage.ts:2206–2227` sends every accepted proposal through ordinary adoption. In `src/daemon/proposal-publication.ts:818–884` the presence of registration data controls staging, intent, publication and preparation of an R2 context. The proposal can be R3. When the declared source already matches, `src/daemon/registration.ts:138–150` can write the manifest. When it needs an unapplied R2 edit, publication can fail after writing the review.
 
-**Change.** Use the existing proposal role and REVIEW/REPAIR operation in `src/core/stage-admission.ts:1321–1329` to select which registration, if any, the action authorizes. Consume that same selection for guarded paths, staging, intent construction, source inspection, manifest publication and dependency recording. Preserve the complete immutable proposal for review and hashing.
+**Change.** At the existing publication policy in `src/core/stage-admission.ts:1321–1329`, select the proposal's registration only for R2 REVIEW or R3 REPAIR. Use this one selection in `publicationPaths` and the daemon. Keep the full immutable proposal for inspection, revision hashing and consent.
 
 | Action | Files eligible for publication | Consequence |
 |---|---|---|
@@ -23,35 +23,45 @@ Treat A–D as ordered changes to one workflow. They share decision and publicat
 | R3 Advance | Reviewed R3 only | Select AWAITING_SIGNOFF against the current upstream package |
 | R3 Accept findings | Accepted changed owners and authorized registration | Record the set receipt, stay in R3 and start one independent review |
 
-Apply the selection to continuation and interruption recovery too (`stage.ts:2174`, `proposal-publication.ts:942–1031`, `runtime.ts:262`). Keep intent checks strict. An inconsistent pending intent must stop before any additional write. Never reinterpret it as consent or rewrite history. Verify that sign-off reads the selected R3 and unchanged upstream identities.
+Use the selected registration for source and manifest guards, staging, intent construction, inspection and publication. In `src/daemon/registration.ts:94–150` compare intent presence and digest with that selection. Reading the raw registration here would reject a valid review-only intent. Prepare R2 registration dependencies only for R2 adoption. Preserve R3 decision-bound dependencies at `stage-settlement.ts:1156–1158` and the sign-off comparison in `approval-authority.ts:1046–1058`.
 
-### B. Validate cited findings with their original material
+On continuation and restart (`stage.ts:2174`, `proposal-publication.ts:942–1031`, `runtime.ts:262`) derive the operation from the existing ordinary or set intent and verify its corresponding human decision or findings consent. Reject a conflicting intent before another write. Preserve custody of unresolved targets and historical evidence. Never infer consent from files already on disk.
+
+### B. Validate the material selected for each decision
 
 **Defect.** `src/core/stage-admission.ts:1593–1629` requires an exact base for each cited owner. Preview and consent provide those bases. Eligibility and Advance call the validator with an empty default map (`src/daemon/stage-settlement.ts:168–171,1041–1048`). Every nonempty deviation therefore fails even when the current delivery package is valid.
 
-**Change.** Reuse the admitted R3 edit bases from `src/daemon/proposal-publication.ts:111–163` and the exact read, hash and decode checks in `stage-settlement.ts:627–705`. Resolve each citation against its original owner for both observation and submission. Reject drift, missing owners, invalid ranges and unchanged cited sections. Check delivery eligibility against the current PLAN. Proposed replacements supply evidence for the finding and cannot make an invalid current package executable.
+**Citations.** Reuse the admitted R3 edit bases from `src/daemon/proposal-publication.ts:111–163` and the exact read, hash and decode checks in `stage-settlement.ts:627–705`. Resolve each citation against its original owner for observation and submission. Reject drift, missing owners, invalid ranges and unchanged cited sections. Keep the proposed replacement separate from the current delivery package.
+
+**Requirement identity.** `src/core/governance.ts:371–383` checks a selected mapping. Lines 510–536 verify additions and protect bindings owned by the publishing R2. A mapping alone cannot prove that a declaration survived a source edit. Nor does it identify how the mapping originated.
+
+For §37.2 check requested additions and existing bindings to the selected requirement source being replaced in that operation. Use exact proposed R2 bytes for simultaneous edits and registration. Reuse `declaredRequirementKeys` in `src/core/work-item-source.ts:661–682` and `requireEligibleRegistration`. Keep the existing publishing-ledger check where it already covers that set. For consumption, resolve the resulting ledger's REFERENCE and DELTA keys against selected P3 at R2 acceptance and Design entry (`src/daemon/authority.ts:315–354`). Preserve general reference resolution elsewhere. Do not reconstruct registration history, scan unrelated sources, promote LOCAL rows or make discovery candidates mandatory.
+
+**Coverage.** Use `requireRequirementCoverage` for Design and `validateTaskDefinitions` for Plan and R3. Use REVIEW for Plan authoring and the proposed corrected package. Use DELIVERY for the current package at R3 Advance and final approval. An empty task block may survive document review. A proposed task cannot satisfy current delivery admission.
 
 ### C. Separate assessment currency from conversational consent
 
 **Defect.** `src/core/stage-admission.ts:1115–1144` uses `readinessAssessmentIsCurrent` for Advance. That function at lines 1758–1800 requires RUNNING, OPEN and a final message. `ui/src/WorkItemWorkspace.tsx:604,1952` also suppresses Advance using that result. The artifact branch in `stage-settlement.ts:915–930` cannot pass the core R3 target check.
 
-**Change.** Reuse the current draft lineage, decision epoch, supersession, receipt and material checks for both actions. Keep settled conversational consent conditions on Accept findings. For Advance prove the exact current reviewed target under GW-DOC-CANONICAL-CONTRACTS §11.1 independently of provider availability. Preserve the §11.2 safeguards for pending questions, failed revisions and invalidated reviews. Never infer current assessment identity from a retained file, template or latest timestamp. For an artifact require existing evidence of a current review. Where that evidence is absent, refuse it and remove unreachable settlement handling. Keep explicit Return available under its existing rules.
+**Change.** Extract the shared current assessment checks from `readinessAssessmentIsCurrent`. Prove the unique unsuperseded proposal in the selected decision epoch and linked lineage, unchanged material and no intervening invalidation or unsettled effect. Keep the existing rejection of stale reviews after a failed revision or repair. Apply the following additional checks at their respective owners.
 
-### D. Align requirement identity and Advance validation
+| Operation | Evidence and admission |
+|---|---|
+| Accept findings | Require the settled OPEN interaction, complete FINDINGS revision, no pending question and exact consent under §11.2. Validate the resulting set with B even when the current package fails delivery. |
+| Advance | Require the exact reviewed R3 proposal and B's current delivery proof. Neither the advisory verdict nor a live provider session supplies authority. Preserve explicit Return. |
+| Final approval | Retain the existing signed-closure and execution checks. No authoring action creates an Approval. |
 
-**D1. Existing bindings.** `src/core/governance.ts:371–383` proves a selected manifest mapping. Lines 510–536 verify exact declarations for additions and recheck the publishing R2's own bindings. An external registered declaration can disappear while its path still resolves. Discovery at lines 421–462 supplies candidates to the reviewer and cannot guarantee integrity.
+Keep `decisionTargetIsCurrent`'s rejection of a bare R3 artifact. Remove the unreachable R3 artifact assignment at `stage-settlement.ts:930`. Preserve ordinary upstream artifact acceptance and the reviewed R3 identity created from the accepted proposal. A retained file or prior receipt cannot reinstate a superseded review.
 
-Use the existing declaration parser in `src/core/work-item-source.ts:661–682` and registration eligibility logic for changed registration sources. Check applicable registered keys against the resulting selected bytes, including simultaneous R2 edits. Exercise both R2 acceptance and subsequent Design consumption through `src/daemon/authority.ts:315–354`. Preserve ordinary authority references with their own resolution rules. Do not impose a heading convention on every project reference, register all discovered rows or infer semantic applicability from a key match.
+### D. Present the correct proof for each action
 
-**D2. Eligibility.** `ui/src/ActivityWorkspace.tsx:231–253,320–330` treats artifact targets as eligible and queries proposal applicability for proposals. `stage-settlement.ts:154–195` adds R3 checks, while submission at lines 960–1049 also checks R2 authority, Design coverage and Plan task definitions. A successful preview can precede a deterministic refusal on unchanged inputs.
+**Defect.** `src/daemon/stage-settlement.ts:154–195` applies delivery admission to R3 proposal observation. `ui/src/useWorkItemObservation.ts:140–187` verifies revision and base bytes, but `ReadinessWorkspace.tsx:699–714` submits repair without matching §18 eligibility. Sharing the current delivery check would block the correction that makes delivery possible.
 
-Factor the read-only material checks out of submission. Use them in the existing proposal observer and repeat them with fresh facts before committing. For artifacts use admitted material facts available to the workbench. Show any known blocker and distinguish an unchecked target from a verified one. Keep the daemon authoritative. Do not run publication, evidence retention or provider calls during observation. Preserve source, sequence, drainage and base rechecks at commit.
+**Observation.** Preserve the §18 proposal query and unchanged CREATED response. For R3 FINDINGS prove the complete set, every current base and REPAIR availability. Require matching success in the workbench before consent. Keep diff display, manifest freshness and unsent-message guards. Discard superseded observations by proposal, Run and sequence. Recheck under the existing guards at consent.
 
-### E. Prove correction settlement and recovery
+**Advance.** The §18 query carries no action selector. Its success cannot certify delivery. Keep current delivery validation in the Advance command independently of repair eligibility. Use the existing pure task admission check on admitted current PLAN material for the empty-plan blocker. Never infer that missing material is a valid plan. Surface daemon refusals for all stages, including ordinary Design and Plan proposals (`ActivityWorkspace.tsx:231–253,320–330,501–511`). In `WorkItemWorkspace.tsx:1952` consume C's Advance decision separately from findings consent.
 
-`src/daemon/authority.ts:1100–1195` reconstructs original and proposed contexts in dependency order. `src/daemon/proposal-publication.ts:718–770` checks evidence and contexts around publication. These paths do not call the entire preview validator again. That difference alone does not establish a defect.
-
-Trace a settled and an interrupted set through `src/daemon/stage.ts:1142–1246`. Verify that consent binds the validated bytes and that recovery proves the same inputs and resulting dependencies. If a specific input escapes that proof, reuse its existing check at the missing boundary. Avoid replaying preview against partially published files or adding a second settlement validator.
+Reuse B's read-only checks for R2, Design and Plan proposals in the observer and at submission (`stage-settlement.ts:960–1049`). Artifact targets have no proposal proof. Show admitted blockers and leave final validation to the command. Keep `prepareOutputContext`'s retention pass (`authority.ts:1200–1233`), publication and provider effects out of observation. Recheck source, sequence, bases and effect drainage before commit.
 
 ## Requirement/design traceability
 
@@ -59,7 +69,8 @@ Trace a settled and an interrupted set through `src/daemon/stage.ts:1142–1246`
 |---|---|---|
 | A, C | GW-DOC-WORK-LIFECYCLE §2, GW-DOC-CANONICAL-CONTRACTS §§11.1–11.2, GW-DOC-WORKBENCH-UX §14.6 | Human phase decisions in `src/core/lifecycle.ts:226–256` and separate repair consent in `src/daemon/stage-settlement.ts:708–812` |
 | B, D | GW-FR-096-LIFECYCLE-AUTHORITY-DISPOSITION, GW-DOC-CANONICAL-CONTRACTS §§37.2, 37.4 | Coverage and REVIEW/DELIVERY distinction in `src/core/execution.ts:657–715` and `src/daemon/approval-authority.ts:665–698` |
-| B, C, E | GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW, GW-DOC-LIFECYCLE-CONTEXT §7 | Scope evidence, complete revision selection, revalidation and independent reassessment |
+| B, C | GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW, GW-DOC-LIFECYCLE-CONTEXT §7 | Scope evidence, complete revision selection, revalidation and independent reassessment |
+| A, D | GW-FR-207-PROPOSAL-AUTHORITY-BOUNDARY, GW-DOC-CANONICAL-CONTRACTS §18 | Exact proposal observation and separate publication consent |
 
 ## Module ownership/decomposition constraints and architecture-feedback checkpoints
 
@@ -88,15 +99,22 @@ Use the following bounded cases for future verification under GW-DOC-AGENT-OPERA
 | Case | Setup and action | Required observation |
 |---|---|---|
 | Intent and Save | Discuss an extra effect in Research, create a document, then save a revision against its expected hash | Work request remains unchanged. Save replaces the document identity, retires the superseded draft and leaves the phase selected. Stale writes fail. |
-| Authority | Consume a registered key, retain an unrelated LOCAL row, then remove or duplicate the registered declaration while preserving its binding | Valid consumption succeeds without promoting LOCAL. Changed declaration fails qualification before Design consumes it. |
+| Authority | Replace a selected publishing R2 while retaining its existing binding. Remove or duplicate the bound declaration. | Reject before publication. Restoring one declaration permits reuse in Design. Unrelated LOCAL rows stay private. |
 | Coverage | Omit an applicable key from Design, then put it only in the header of a nonempty Plan | Observation and submission identify the affected owner. Restoring the Design key and responsible task binding clears the defect. |
-| Advance | Use a valid current delivery package with a cited conflict and a registration for an unchanged selected source. Advance, then inspect publication recovery | R3 alone publishes. Manifest and R1 through PLAN hashes stay identical. No repair receipt, reassessment or Approval. A changed citation base refuses before mutation. |
-| Consent | From the same initial facts choose Accept findings. Include a registration against an edited R2 | Publish the complete accepted set with the resulting digest. Revalidate affected unchanged files without rewriting them. Record one receipt, invalidate the old review and start one fresh R3. |
-| Dialogue | Explain, revise, ask a question and attempt stale acceptance. Separately lose provider availability after a settled review | Explanation preserves the revision. Replacement supersedes it. Pending or failed revisions cannot authorize corrections. Provider loss alone cannot invalidate proven reviewed material. |
-| Recovery | Interrupt a set after one write, retry identical consent, then interrupt after settlement before reassessment | Resume only outstanding effects. No duplicate receipt or successor. Reject foreign bytes. Preserve inspection and recovery when review is incomplete. |
+| Registration alone | Advance a valid package with only a proposed binding for an unchanged source | Only R3 publishes. The intent omits registration. Manifest and upstream hashes remain identical through retry. |
+| Citation alone | Advance with a valid deviation and replacement, then separately try a changed citation base | Valid evidence permits Advance without applying the replacement. Drift refuses before mutation. |
+| Combined | Advance with both findings on a valid package | Select AWAITING_SIGNOFF with the reviewed R3 and original upstream dependencies. No manifest write, repair receipt, reassessment or Approval. |
+| Correctable package | Current PLAN lacks delivery tasks. A complete correction supplies requested work. | Advance fails. Matching repair eligibility permits Accept findings. Approval remains unavailable. |
+| Registration consent | Accept a set registering a declaration in an edited R2 | Publish all accepted changes with the resulting digest. Record unchanged dependents requiring revalidation without rewriting them. |
+| Dialogue | Explain, replace, ask a question and attempt stale acceptance | Explanation preserves the revision. Replacement supersedes it. Outstanding input, failed updates and stale observations prevent correction consent. |
+| Provider loss | Lose the provider after a settled current review | Proven reviewed material remains eligible for human Advance. A retained file without that current proposal is refused. |
+| Interrupted publication | Interrupt a set after one write and retry identical consent | Resume outstanding effects without new consent. Reject foreign bytes. Settle one receipt with exact dependency edges. |
+| Reassessment | Interrupt after settlement before successor admission, then recover twice | Invalidate the previous assessment. Start one independent review with fresh context. Remain in R3 and preserve history. |
 | Execution boundary | Review a procedure with zero tasks, then a mixed request delegating one deliverable | Document review can clear and remain interactive. Empty delivery admission fails. Only the requested deliverable receives tasks. Advance never starts execution. |
 
-Existing anchors in `tests/` include `readiness-intent.test.ts` (`R2-INTENT-TRACE`), `readiness-registration.test.ts` (`R3-REGISTRATION`, `R3-REGISTRATION-RECOVERY`) and `readiness-scope.test.ts` (`R3-DOCUMENT-REVIEW`, `R3-DELIVERY-BOUNDARY`, `R3-MIXED-SCOPE`). Registration through repair does not prove the negative Advance case. The decisive manual check compares the two actions on equivalent starting material.
+For recovery compare the original consent, resulting bytes and dependency edges through `src/daemon/authority.ts:1100–1195`, `src/daemon/proposal-publication.ts:718–770` and `src/daemon/stage.ts:1142–1246`. Use existing settlement proofs. Do not replay preview on partially published files or add a parallel validator.
+
+Existing anchors in `tests/` include `readiness-intent.test.ts` (`R2-INTENT-TRACE`), `readiness-registration.test.ts` (`R3-REGISTRATION`, `R3-REGISTRATION-RECOVERY`) and `readiness-scope.test.ts` (`R3-DOCUMENT-REVIEW`, `R3-DELIVERY-BOUNDARY`, `R3-MIXED-SCOPE`). Compare Advance and Accept findings on equivalent starting material.
 
 ## Canonical order-tasks block
 
