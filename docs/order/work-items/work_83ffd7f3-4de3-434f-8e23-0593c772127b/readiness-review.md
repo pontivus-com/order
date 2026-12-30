@@ -37,7 +37,7 @@ The reviewed WorkItem is `work_83ffd7f3-4de3-434f-8e23-0593c772127b`. These Git 
 | [R1](research.md) | `8003b1ca64a06aaff8e6af8ad00b59166de0a29d` |
 | [R2](requirements.md) | `f0100f377346f6dca4101bcfa042eb2cd29ac7b1` |
 | [DESIGN](solution-design.md) | `6159902deaac443344d9911cebfd46b6e705441f` |
-| [PLAN](implementation-plan.md) | `7a33cc829e25dbfd56a683d76eaa9bd405aa04b8` |
+| [PLAN](implementation-plan.md) | `a9961e9945dd28ae73e5e061fb8c067ede235fa6` |
 
 ## Open decision/conflict ledger
 
@@ -53,11 +53,11 @@ A same-text replacement can have a new dependency graph. The proposed hash binds
 
 | planTaskId pair | shared mutation/contract/effect or verification coupling | safe-overlap evidence |
 |---|---|---|
-| None | No delegated task pair exists. | No parallel execution claimed. |
+| None | The [specialist assignments](implementation-plan.md#assignment-and-file-custody) operate inside one prospective candidate. | No separate candidate can run in parallel. Internal overlap requires disjoint grants and stable inputs under the [execution waves](implementation-plan.md#execution-waves). |
 
 | planTaskId dependency | real prerequisite | no candidate-byte transfer? |
 |---|---|---|
-| None | I1–I9 are internal steps of one prospective unit. | Yes. No cross-candidate dependency. |
+| None | I1–I9 share one checkout. The [handoff](implementation-plan.md#context-and-handoff) controls successive writers of `stage.ts` and `execution.ts`. | Yes. Transfers change write custody within the same candidate. |
 
 ## Exact defective layer/return stage when not ready
 
