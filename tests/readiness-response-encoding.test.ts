@@ -24,7 +24,7 @@ const message = { tag: "AGENT_MESSAGE_FINAL", text: "Review.", evidence: [] } as
 const prompt = { tag: "HUMAN_INPUT_REQUESTED", category: "INFORMATION", question: "Which policy?", scopeEvidence: { deviations: [] } } as const;
 const selected = { key: "P-1", source: "policy.md" };
 const proposal = { tag: "ARTIFACT_PROPOSAL_CREATED", rationale: "Correct.", scopeEvidence: { deviations: [] } } as const;
-const flat = {tag:proposal.tag,rationale:proposal.rationale,deviations:[]};
+const flat = {text:"Review.",evidence:[],tag:proposal.tag,rationale:proposal.rationale,deviations:[]};
 const finding = { ...flat, result:"FINDINGS", edits:owners,
   registrationRequest: [selected, { key: "P-2", source: "R2.md" }] };
 const bound = { ...proposal, ...target, content: review, supersedesProposalEventId: null, scopeEvidence: { deviations: [], sourceSha256 } };
@@ -32,8 +32,7 @@ const edits = editBases.map((base, n) => ({ ...base, content: ["First", requirem
 const expected = { ...bound, assessment: { result: "FINDINGS" as const, edits }, registrationRequest: [
   { ...selected, sourceSha256: external }, { key: "P-2", source: "R2.md", sourceSha256: resultHash },
 ] };
-const pair=(value:unknown)=>JSON.stringify(value)+"\n"+JSON.stringify(message);
-const header = pair(finding);
+const header = JSON.stringify(finding);
 const body = mark+"R3\n"+review;
 const end = mark+"END";
 const full = header+body+mark+"R1\nFirst"+mark+"R2\n"+requirements+mark+"DESIGN\nDesign"+mark+"PLAN\nPlan"+end;
@@ -52,10 +51,10 @@ test("R3-RESPONSE-ENCODING", () => {
   expect(decode(full)).toEqual([expected, message]);
   expect(decode(JSON.stringify(message)+end)).toEqual([message]);
   expect(decode(JSON.stringify(prompt)+end)).toEqual([{ ...prompt, scopeEvidence: { deviations: [], sourceSha256 } }]);
-  expect(decode(pair({...flat,...clear})+body+end)).toEqual([{ ...bound, assessment:clear },message]);
-  expect(decode(pair(registration)+body+end)).toEqual([
+  expect(decode(JSON.stringify({...flat,...clear})+body+end)).toEqual([{ ...bound, assessment:clear },message]);
+  expect(decode(JSON.stringify(registration)+body+end)).toEqual([
     { ...bound, assessment:{result:"FINDINGS",edits:[]}, registrationRequest:[{ ...selected,sourceSha256:external }] },message]);
-  expect(decode(pair({...flat,...subset})+body+mark+"PLAN\nPlan"+end)).toEqual([
+  expect(decode(JSON.stringify({...flat,...subset})+body+mark+"PLAN\nPlan"+end)).toEqual([
     { ...bound, assessment:{ result:"FINDINGS",edits:[edits[3]] } },message]);
   for (const text of malformed) expect(() => decode(text)).toThrow(SyntaxError);
   for (const text of forbidden) expect(() => decode(text)).toThrow(TypeError);

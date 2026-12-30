@@ -1,5 +1,6 @@
 import {
   type AdmittedArtifactProposalTuple,
+  AgentMessageFinalSchema,
   ArtifactProposalCreatedContentSchema,
   type ArtifactRefId,
   artifactProposalMatchesAdmittedTuple,
@@ -257,9 +258,6 @@ export const readinessDocumentLabels = (context: RunEventPayloadJsonSchemaOption
 
 // Only the two headers with Order-owned fields differ from canonical events.
 // Advertise and parse the same strict substitutions, then restore captured identities.
-export const hasSingleFinalMessage = (messages: readonly Extract<RunEventPayload, { tag: "AGENT_MESSAGE_FINAL" }>[]) =>
-  messages.length === 1 && !!messages[0].text.trim();
-
 const readinessHeaderSchemas = (context: RunEventPayloadJsonSchemaOptions) => {
   const proposal = ArtifactProposalCreatedContentSchema;
   const scope = proposal.shape.scopeEvidence.unwrap().omit({ sourceSha256: true });
@@ -268,6 +266,8 @@ const readinessHeaderSchemas = (context: RunEventPayloadJsonSchemaOptions) => {
   const sources = [...(context.readinessSources?.keys() ?? [])];
   return {
     ARTIFACT_PROPOSAL_CREATED: proposal.pick({ tag: true, rationale: true }).extend({
+      text: AgentMessageFinalSchema.shape.text.regex(/\S/),
+      evidence: AgentMessageFinalSchema.shape.evidence,
       result: context.r3Correction ? z.literal("FINDINGS") : readinessAssessmentSchema.shape.result,
       edits: z.array(owners.length ? z.enum(owners) : z.never()).max(owners.length),
       deviations: z.array(
@@ -316,7 +316,7 @@ export const assembleReadinessEvents = (
     }) ?? [];
   if (
     proposal &&
-    (entries.some((e) => e.tag === "HUMAN_INPUT_REQUESTED") ||
+    (entries.some((e) => e.tag === "HUMAN_INPUT_REQUESTED" || e.tag === "AGENT_MESSAGE_FINAL") ||
       (proposal.result === "CLEAR" && (owners.length || proposal.registrationRequest || deviations.length)))
   )
     throw new TypeError("Contradictory Readiness header");
@@ -327,17 +327,19 @@ export const assembleReadinessEvents = (
     positions.some((pos, i) => pos < 0 || (i > 0 && pos <= positions[i - 1]))
   )
     throw new TypeError("Unexpected or unordered Readiness document");
+  const final =
+    proposal &&
+    providerEventSchemaForRole("STAGE", context).parse({
+      tag: "AGENT_MESSAGE_FINAL",
+      text: proposal.text,
+      evidence: proposal.evidence,
+    });
   if (bodies.length < expected.length) {
-    // Missing bytes are repairable only when the rest of the header is admissible.
-    const other = entries.filter((entry) => entry.tag !== "ARTIFACT_PROPOSAL_CREATED");
     const canonical = providerEventSchemaForRole("STAGE", context);
-    const messages = other
-      .map((entry) => canonical.parse(entry))
-      .filter((event) => event.tag === "AGENT_MESSAGE_FINAL");
-    if (!hasSingleFinalMessage(messages)) throw new TypeError("Contradictory Readiness header");
+    for (const entry of entries) if (entry.tag !== "ARTIFACT_PROPOSAL_CREATED") canonical.parse(entry);
     throw Object.assign(new TypeError("Missing declared Readiness document"), { missingReadinessBody: true });
   }
-  return entries.map((entry) => {
+  return entries.flatMap((entry): RunEventPayload | RunEventPayload[] => {
     if (entry.tag !== "ARTIFACT_PROPOSAL_CREATED" && entry.tag !== "HUMAN_INPUT_REQUESTED")
       return RunEventPayloadSchema.parse(entry);
     if (entry.tag === "HUMAN_INPUT_REQUESTED") {
@@ -358,19 +360,22 @@ export const assembleReadinessEvents = (
       source,
       sourceSha256: source === editedRequirements?.targetPath ? r2Sha256 : readinessSources.get(source),
     }));
-    return RunEventPayloadSchema.parse({
-      tag: value.tag,
-      rationale: value.rationale,
-      scopeEvidence: { sourceSha256: context.scopeSourceSha256, deviations },
-      role: target.role,
-      authorityLayer: target.authorityLayer,
-      targetPath: target.targetPath,
-      baseSha256: target.baseSha256,
-      supersedesProposalEventId: draftHeadEventId,
-      content: bodies[0].content,
-      assessment: { result: value.result, edits },
-      ...(additions ? { registrationRequest: additions } : {}),
-    });
+    return [
+      RunEventPayloadSchema.parse({
+        tag: value.tag,
+        rationale: value.rationale,
+        scopeEvidence: { sourceSha256: context.scopeSourceSha256, deviations },
+        role: target.role,
+        authorityLayer: target.authorityLayer,
+        targetPath: target.targetPath,
+        baseSha256: target.baseSha256,
+        supersedesProposalEventId: draftHeadEventId,
+        content: bodies[0].content,
+        assessment: { result: value.result, edits },
+        ...(additions ? { registrationRequest: additions } : {}),
+      }),
+      final!,
+    ];
   });
 };
 
@@ -423,13 +428,39 @@ const projectRunEventPayloadJsonSchema = (
   };
   const headers =
     role === "STAGE" && options.stageCompletion?.stage === "R3" ? readinessHeaderSchemas(options) : undefined;
+  const constrainEvidence = (schema: unknown): z.core.JSONSchema.JSONSchema => {
+    if (!isJsonSchemaObject(schema)) throw new TypeError("canonical provider evidence array is missing");
+    const refs = options.admittedEvidenceRefs;
+    if (refs === undefined) return schema;
+    if (refs.length === 0) return { ...schema, maxItems: 0 };
+    const item = schema.items;
+    if (!isJsonSchemaObject(item)) throw new TypeError("canonical provider evidence item is missing");
+    const fields = narrowJsonProperties(item.properties ?? {});
+    return {
+      ...schema,
+      items: {
+        anyOf: refs.map((ref) => ({
+          ...item,
+          properties: {
+            ...fields,
+            relativePath: constField(fields.relativePath, ref.relativePath, "evidence.relativePath"),
+            sha256: constField(fields.sha256, ref.sha256, "evidence.sha256"),
+            mediaType: constField(fields.mediaType, ref.mediaType, "evidence.mediaType"),
+          },
+        })),
+      },
+    };
+  };
   const projected = branches.flatMap((branch) => {
     const tag = jsonSchemaTag(branch);
     if (!allowed.has(tag ?? "")) return [];
     if (headers && (tag === "ARTIFACT_PROPOSAL_CREATED" || tag === "HUMAN_INPUT_REQUESTED")) {
       const { $schema, ...schema } = z.toJSONSchema(headers[tag], { unrepresentable: "any" });
+      if (tag === "ARTIFACT_PROPOSAL_CREATED" && schema.properties)
+        schema.properties.evidence = constrainEvidence(schema.properties.evidence);
       return [schema];
     }
+    if (headers && options.r3Correction && tag === "AGENT_MESSAGE_FINAL") return [];
     const properties = branch.properties;
     if (properties === undefined) return [branch];
     // P6 §25: one correlated tuple per admitted proposal. Expanding the single
@@ -477,29 +508,6 @@ const projectRunEventPayloadJsonSchema = (
         "supersedesProposalEventId",
       );
     }
-    const constrainEvidence = (schema: unknown): z.core.JSONSchema.JSONSchema => {
-      if (!isJsonSchemaObject(schema)) throw new TypeError("canonical provider evidence array is missing");
-      const refs = options.admittedEvidenceRefs;
-      if (refs === undefined) return schema;
-      if (refs.length === 0) return { ...schema, maxItems: 0 };
-      const item = schema.items;
-      if (!isJsonSchemaObject(item)) throw new TypeError("canonical provider evidence item is missing");
-      const fields = narrowJsonProperties(item.properties ?? {});
-      return {
-        ...schema,
-        items: {
-          anyOf: refs.map((ref) => ({
-            ...item,
-            properties: {
-              ...fields,
-              relativePath: constField(fields.relativePath, ref.relativePath, "evidence.relativePath"),
-              sha256: constField(fields.sha256, ref.sha256, "evidence.sha256"),
-              mediaType: constField(fields.mediaType, ref.mediaType, "evidence.mediaType"),
-            },
-          })),
-        },
-      };
-    };
     if (options.admittedEvidenceRefs !== undefined && properties.evidence !== undefined) {
       projectedProperties.evidence = constrainEvidence(properties.evidence);
     }

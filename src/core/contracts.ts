@@ -1771,6 +1771,11 @@ export const StageDocumentInitCommandSchema = z.strictObject({
 export type StageDocumentInitCommand = Readonly<z.infer<typeof StageDocumentInitCommandSchema>>;
 
 const evidenceArray = z.array(EvidenceRefSchema).readonly();
+export const AgentMessageFinalSchema = z.strictObject({
+  tag: z.literal("AGENT_MESSAGE_FINAL"),
+  text: z.string(),
+  evidence: evidenceArray,
+});
 const ContinuationFailureSummarySchema = z
   .string()
   .trim()
@@ -1929,7 +1934,7 @@ const RunEventPayloadBaseSchema = z.union([
     continuedFromRunId: RunIdSchema,
     acceptedDecisionEventId: RunEventIdSchema,
   }),
-  z.strictObject({ tag: z.literal("AGENT_MESSAGE_FINAL"), text: z.string(), evidence: evidenceArray }),
+  AgentMessageFinalSchema,
   HumanInputRequestedSchema,
   z.strictObject({
     tag: z.literal("HUMAN_INPUT_RECEIVED"),

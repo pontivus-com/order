@@ -691,11 +691,11 @@ const providerOutputContract = (projection: ProviderOutputProjection, promptId: 
     const prefix = readinessPrefix(promptId);
     const markers = readinessDocumentLabels(projection.context).map((label) => `${prefix} ${label}`);
     return [
-      "Output contract: one compact JSON object per event on its own line. No array around events, commas between lines, fences or commentary. Emit AGENT_MESSAGE_FINAL with text and evidence: [] on a separate line for every proposal.",
+      "Output contract: one compact JSON object per event on its own line. No array around events, commas between lines, fences or commentary. For a proposal put the chat reply in its text field. Never emit a separate AGENT_MESSAGE_FINAL with a proposal.",
       projection.context.r3Correction
-        ? "Return one complete replacement FINDINGS proposal and one nonblank AGENT_MESSAGE_FINAL. No other events."
-        : "At most one proposal or one question, never both. Unless asking for input, include one nonblank AGENT_MESSAGE_FINAL.",
-      "Proposal fields are tag, rationale, result, edits, deviations and optional registrationRequest, all at the top level. List distinct edits in marker order, [] for CLEAR or registration alone. Edits or registration require FINDINGS. Use deviations: [] unless citing existing conflicts. Each citation is {owner,passage} with a short exact unique quote from that owner's original text. Never return offsets.",
+        ? "Return only one complete replacement FINDINGS proposal with its reply."
+        : "At most one proposal or one question, never both. For conversation alone emit a nonblank AGENT_MESSAGE_FINAL.",
+      "Required proposal fields are tag, rationale, text (nonblank chat reply), evidence ([] unless citing offered evidence), result, edits, deviations and optional registrationRequest, all at the top level. List distinct edits in marker order, [] for CLEAR or registration alone. Edits or registration require FINDINGS. Use deviations: [] unless citing existing conflicts. Each citation is {owner,passage} with a short exact unique quote from that owner's original text. Never return offsets.",
       "With a proposal, follow the header with the R3 marker and complete review, then one marker and complete document per listed edit owner in order. Without a proposal, omit all documents.",
       "Use only these exact marker lines in this order, skipping unselected owners:",
       ...markers,

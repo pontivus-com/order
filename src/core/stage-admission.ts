@@ -51,7 +51,7 @@ import {
   stageRank,
 } from "./lifecycle.ts";
 import { markdownSections } from "./markdown-blocks.ts";
-import { providerTagsForRole, hasSingleFinalMessage } from "./provider-contract.ts";
+import { providerTagsForRole } from "./provider-contract.ts";
 import {
   allowedR1CompletionsForSchema,
   projectRequirementOwners,
@@ -1415,7 +1415,7 @@ export const stageProviderBatchRejectionCode = (
     return "COMPLETION_STAGE_MISMATCH";
   }
 
-  if ((controlling === 0 || outcomes.length > 0) && !hasSingleFinalMessage(messages)) {
+  if ((controlling === 0 || outcomes.length > 0) && (messages.length !== 1 || !messages[0].text.trim())) {
     return "OPEN_REQUIRES_AGENT_MESSAGE";
   }
 

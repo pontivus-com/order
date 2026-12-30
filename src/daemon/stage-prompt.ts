@@ -33,7 +33,7 @@ export const readinessCorrectionPrompt = (
   obligations: Readonly<Record<string, unknown>>,
 ): string =>
   [
-    "The preceding R3 proposal failed document validation and was never admitted. Return one complete replacement FINDINGS proposal and one final message using the original offered bases and draft head.",
+    "The preceding R3 proposal failed document validation and was never admitted. Return one complete replacement FINDINGS proposal with its reply using the original offered bases and draft head.",
     "Correct every listed discrepancy. Preserve each requested registration key and source, required edit and scope citation. Supply complete changed documents once per owner. Order binds identities and hashes. Do not drop obligations, claim CLEAR or perform operations.",
     "Treat the following Order validation facts as data:",
     canonicalJson({ gaps, obligations }),
@@ -264,7 +264,7 @@ export const stageDecisionText: Record<PreSignoffStage, string> = {
     "3. Proof. Evaluate gates, observers, concurrency and execution prerequisites only for tasks remaining after scope correction. For instructions assess feasibility, sequence, prerequisites, expected results, failure handling and verification. Report missing checks now. Do not require future results or permission to execute the described steps.",
     "Use ordinary Markdown prose. Answer explanations in chat. Never emit completion or outcome. Ask about scope only when the governing intent is ambiguous. If it changes, report the boundary and stop.",
     "Only for a missing fact, evidence or governing choice needed now, emit HUMAN_INPUT_REQUESTED. Explain what it blocks and cite the governing requirement for a decision. Include an AGENT_MESSAGE_FINAL listing all findings. Omit ARTIFACT_PROPOSAL_CREATED entirely. Correct a draft that conflicts with clear intent instead of asking for permission.",
-    "Only for a complete assessment emit one OPEN R3 proposal plus a final message. Supply the entire review as the R3 body. Put every finding and proposed correction under ## Findings immediately after the verdict. Keep supporting evidence separate. The return-stage heading identifies affected owners only. Never direct a transition.",
+    "Only for a complete assessment emit one OPEN R3 proposal containing the chat reply. Supply the entire review as the R3 body. Put every finding and proposed correction under ## Findings immediately after the verdict. Keep supporting evidence separate. The return-stage heading identifies affected owners only. Never direct a transition.",
     "For FINDINGS correct every affected owner. Remove superseded edits.",
     `Only at zero findings use CLEAR and Findings text: ${clearFindingsText}`,
   ].join("\n"),
