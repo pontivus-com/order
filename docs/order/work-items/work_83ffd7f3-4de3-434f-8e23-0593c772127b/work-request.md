@@ -13,16 +13,16 @@
 
 ## Requested outcome
 
-Specify one design for the entire workflow. Identify which facts belong in each portable document and how the same facts support Research, Requirements, Design, Plan, Readiness, sign-off, execution, independent verification, QA and terminal inspection. Trace changes, returns and interruption recovery without introducing competing owners.
+Specify one design and its associated implementation tasks for Order 0.6.0. Use installation-local SQLite as the sole authority for WorkItem identity, originating intent and immutable JSON revisions. Identify which facts each stage owns and how they support Research, Requirements, Design, Plan, Readiness, sign-off, execution, independent verification, QA and terminal inspection. Trace changes, returns and interruption recovery without introducing competing owners.
 
 ## Current context
 
-The [investigation](../work_1a2720fa-709f-4a9b-8ed3-84e0b7007cdb/research.md) traced a Requirements refusal and unstable feedback. The [solution design](solution-design.md) evaluates the workflow at `8cf29896a677e0ef14b1b92fcdf0f13a738c09cc` against `GW-P1-DOD`, `GW-P1-SOC` and `GW-P1-DRY`. It covers document consumers, evidence of a complete review and the transition between formats.
+The [investigation](../work_1a2720fa-709f-4a9b-8ed3-84e0b7007cdb/research.md) traced a Requirements refusal and unstable feedback. The [solution design](solution-design.md) identifies affected consumers and the conflicts with current product and functional authority. The [draft plan](implementation-plan.md) sequences adoption and the proposed implementation.
 
 ## Constraints/non-goals
 
-Design study for Order 0.6.0. Preserve local Git ownership, human review, exact evidence, explicit consent and historical approvals. No authorization to implement, convert a project, approve a package or run work. The proposal does not advance the investigation or claim accepted Requirements.
+Keep local Git authoritative for code, the project manifest and permanent project authority. A clone alone will no longer recover the queue. Require a recovery path for the new state and preserve predecessor evidence and approvals without shipping legacy readers or conversion code. Preserve human review and explicit consent. This request covers design and planning only. It does not adopt permanent requirements, authorize implementation or conversion, approve a package or advance the investigation.
 
 ## Evidence/references
 
-Evaluate against `GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM`, `GW-DOC-MARKDOWN-WORKBENCH`, `GW-DOC-WORK-LIFECYCLE`, `GW-DOC-TECHNICAL-ARCHITECTURE` and `GW-DOC-CANONICAL-CONTRACTS`. Account for both delivery kinds and the terminal Investigation and Audit paths.
+Evaluate the change against `GW-DOC-SYSTEMS-GOVERNANCE-PYRAMID-V1` and the [affected authorities](solution-design.md#decisions-required-before-implementation). Account for both delivery kinds and the terminal Investigation and Audit paths.

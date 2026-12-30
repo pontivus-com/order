@@ -1,8 +1,8 @@
-<!-- Order template: change-design-v2; authority: GW-DOC-LIFECYCLE-CONTEXT-V2, GW-DOC-TECHNICAL-ARCHITECTURE-V2, GW-P1-DOD, GW-P1-FCIS, GW-P1-SOC, GW-P1-CANONICAL-OWNERSHIP, GW-P1-DRY, GW-DOC-LIFECYCLE-CONTEXT, GW-DOC-TECHNICAL-ARCHITECTURE, GW-DOC-CANONICAL-CONTRACTS, GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM, GW-FR-096-LIFECYCLE-AUTHORITY-DISPOSITION, GW-DOC-MARKDOWN-WORKBENCH, GW-DOC-WORK-LIFECYCLE, GW-DOC-SPECIFICATION-STANDARD, GW-DOC-WORKBENCH-UX, GW-DOC-OPENCODE-INTEGRATION-V1, GW-DOC-EXECUTION-CONTROL-PLANE, GW-DOC-VALIDATION-STANDARD, GW-DOC-INSTALLATION-READINESS -->
+<!-- Order template: change-design-v2; authority: GW-DOC-LIFECYCLE-CONTEXT-V2, GW-DOC-TECHNICAL-ARCHITECTURE-V2, GW-P1-DOD, GW-P1-FCIS, GW-P1-SOC, GW-P1-CANONICAL-OWNERSHIP, GW-P1-DRY, GW-DOC-LIFECYCLE-CONTEXT, GW-DOC-TECHNICAL-ARCHITECTURE, GW-DOC-CANONICAL-CONTRACTS, GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM, GW-FR-096-LIFECYCLE-AUTHORITY-DISPOSITION, GW-DOC-MARKDOWN-WORKBENCH, GW-DOC-WORK-LIFECYCLE, GW-DOC-SPECIFICATION-STANDARD, GW-DOC-WORKBENCH-UX, GW-DOC-OPENCODE-INTEGRATION-V1, GW-DOC-EXECUTION-CONTROL-PLANE, GW-DOC-VALIDATION-STANDARD, GW-DOC-INSTALLATION-READINESS, GW-DOC-SYSTEM-BRIEF, GW-DOC-PRODUCT-IDENTITY, GW-DOC-WORKBENCH-COMPONENT-ARCHITECTURE, GW-FR-009-PORTABLE-WORK-ITEM-SOURCE, GW-FR-013-PORTABLE-QUEUE-RECONCILIATION, GW-FR-082-REPOSITORY-AND-DOCUMENT-CONTINUITY -->
 
 # From Work request to verified completion
 
-**Proposed design for review · Order 0.6.0 · [Work request](work-request.md)**
+**Proposed design for review · Order 0.6.0 · [Work request](work-request.md) · [Draft implementation plan](implementation-plan.md)**
 
 The schema below is a candidate for the owners identified here. No current format, approved package or implementation authority changes with this document.
 
@@ -39,7 +39,7 @@ The motivating [incident](../work_1a2720fa-709f-4a9b-8ed3-84e0b7007cdb/research.
 
 ## Canonical owner/affected boundaries
 
-The replacement inventory uses Order revision `e2156b0a0058124291ca7dcde660f3fc97d9c6c2`. Paths below identify current consumers. This revision of the design adopts the operator's SQLite storage decision. The work request's Git ownership constraint continues to apply to repository code and permanent project authority.
+The replacement inventory uses Order revision `e2156b0a0058124291ca7dcde660f3fc97d9c6c2`. Paths below identify current consumers. The requested SQLite ownership conflicts with current product and functional authority. The [adoption sequence](#decisions-required-before-implementation) must resolve that conflict before implementation.
 
 | Boundary | Current evidence | Design consequence |
 |---|---|---|
@@ -358,11 +358,18 @@ Historical inspection within this schema follows the original Approval and retai
 
 ### Decisions required before implementation
 
-The following owners must adopt the changes together. This design does not override their current requirements.
+The WorkItem specifies the desired outcome. Current owners remain binding until formal adoption. Resolve the following decisions in order and publish the aligned authorities together. A lower layer cannot waive a conflicting requirement.
 
-- `GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM`, `GW-DOC-MARKDOWN-WORKBENCH` and `GW-DOC-WORKBENCH-UX` must replace repository discovery, file editing and document Git operations with database authoring, revision comparison and guarded saves.
-- `GW-DOC-SPECIFICATION-STANDARD`, `GW-DOC-LIFECYCLE-CONTEXT` and `GW-DOC-WORK-LIFECYCLE` own authoring obligations, review evidence and human decisions. Replace the prescribed ledger and verdict layout only through those owners.
-- `GW-DOC-TECHNICAL-ARCHITECTURE` §§4, 11–14, 29–30 and `GW-DOC-CANONICAL-CONTRACTS` §§4–19, 21, 25, 31–32, 34–35, 37–40 must align storage, identity, transactions, approval, task reconstruction and evidence. Coordinate provider inputs, execution and clean installation with `GW-DOC-OPENCODE-INTEGRATION-V1`, `GW-DOC-EXECUTION-CONTROL-PLANE` and `GW-DOC-INSTALLATION-READINESS`.
+| Order | Canonical owner | Required disposition |
+|---|---|---|
+| P2 product boundary | `GW-DOC-PRODUCT-IDENTITY` and `GW-DOC-SYSTEM-BRIEF` §4 | Retire the product promise of operator-triggered lifecycle document commits. Confirm that repository engineering authority continues to cover project material while Order owns lifecycle history. Accept loss of clone-only recovery and decide whether predecessor evidence may remain outside the new runtime under [clean cutover](#clean-cutover). |
+| P3 source and queue | `GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM` §§5–12 | Replace `GW-FR-009-PORTABLE-WORK-ITEM-SOURCE` and `GW-FR-013-PORTABLE-QUEUE-RECONCILIATION` at their owner. Retire repository paths, deterministic file layout, draft discovery and archive markers. Rebind identity, classification, title, archive state, freshness, conformance and sign-off to the [storage owners](#sqlite-revision-ownership). |
+| P3 authoring and progression | `GW-DOC-MARKDOWN-WORKBENCH`, `GW-DOC-WORKBENCH-UX`, `GW-DOC-SPECIFICATION-STANDARD`, `GW-DOC-LIFECYCLE-CONTEXT` and `GW-DOC-WORK-LIFECYCLE` | Replace lifecycle file editing, Git status, staging and commit eligibility with guarded saves, revision comparison and currentness. Replace ledger, task-fence and verdict formatting rules with the corresponding structured obligations. Preserve narrative editing, independent review and human decisions. |
+| P3 installation | `GW-DOC-INSTALLATION-READINESS` §§3, 5–7, 9–10 | Replace repository rediscovery and document relocation under `GW-FR-082-REPOSITORY-AND-DOCUMENT-CONTINUITY` and `GW-FR-093-DOCUMENT-ROOT-MIGRATION-SAFETY` with the adopted cutover and [restore obligations](#backup-and-restore). Preserve unrelated account, configuration and repository safeguards. |
+| P4 architecture | `GW-DOC-TECHNICAL-ARCHITECTURE`, `GW-DOC-WORKBENCH-COMPONENT-ARCHITECTURE`, `GW-DOC-OPENCODE-INTEGRATION-V1` and `GW-DOC-EXECUTION-CONTROL-PLANE` | Replace lifecycle filesystem custody and conversion with the SQLite boundary. Align observations, provider context, execution and recovery with that ownership. |
+| P6 contracts | `GW-DOC-CANONICAL-CONTRACTS` §§4–19, 21, 25, 31–32, 34–35, 37–40 | Align content, storage, manifest, commands, evidence, Approval and signed task reconstruction. Resolve the §§5–6 project reference commit requirement against [baseline verification](#approval-identity-and-replay) before delegating implementation. |
+
+Verify the resulting selected editions and dependent references together. If repository-native lifecycle storage or in-runtime predecessor access remains mandatory, return the conflicting decision to its owner and revise this design before planning execution.
 
 ## Failure behavior
 
