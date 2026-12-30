@@ -8,7 +8,7 @@ The schema below is a candidate for the owners identified here. No current forma
 
 ## Requirement-to-solution map
 
-**One record per WorkItem, document role and revision.** Six portable roles describe the work. Approval binds the selected revisions. Execution and QA consume that binding and retain evidence in their existing event streams. A stage can have many attempts and competing proposals. A repository path holds one published revision at a time. A repair can publish several revisions together. The accepted revision comes from the human decision and its recorded dependencies.
+**SQLite owns the immutable JSON revisions of SOURCE, R1, R2, DESIGN, PLAN and R3.** Git owns the code baseline, project manifest and repository authority. Approval binds the selected material from both. Execution and QA consume that binding and retain evidence in their existing streams. A human decision identifies the accepted revision. Neither a later draft nor a file in the checkout can replace it.
 
 Read the workflow forward to determine what may happen and backward to explain why it happened. Both directions follow the same identities.
 
@@ -27,32 +27,32 @@ The motivating [incident](../work_1a2720fa-709f-4a9b-8ed3-84e0b7007cdb/research.
 
 | Existing obligation | What currently carries it | Proposed owner and consumer |
 |---|---|---|
-| Portable discovery and classification | JSON front matter, path, first H1 and ordered H2s | SOURCE identity and typed body feed discovery, intake and requested outcome selection. |
+| Intake and classification | JSON front matter, path, first H1 and ordered H2s | Query WorkItems by project in SQLite. The selected SOURCE revision supplies classification, title and requested outcome. |
 | Evidence, root cause and human judgment | R1 sections plus run outcome | R1 carries the explanation. The existing outcome and human decision select the next phase. |
 | Applicability and requirement identity | First word, pipe positions, owner cell and selected P3 declarations | R2 entries identify requirements. Project resolution proves ownership. Registration remains a separate authorized effect. |
 | Solution and preservation | DESIGN prose and authority comment | Review the solution against each selected R2 obligation. Declared refs identify governing inputs. |
 | Delegated execution | PLAN prose, concurrency tables and a fenced object | The signed task block owns delegation. Each R2 obligation gets an explicit disposition against that block. |
 | Review, deviations and returns | R3 headings, fixed CLEAR sentence, event edits, citations and return target | Findings identify issues. The proposal owns candidate effects. Human commands authorize Advance, repair or Return independently. |
-| Sign-off and replay | Source hash, artifacts, dependencies, publication intents and Approval | Retain exact reviewed bytes. Approval identifies the execution baseline and closure. |
+| Sign-off and replay | Committed lifecycle files, source hash, dependencies and Approval | Bind exact SQLite revisions and dependency edges alongside the independently verified Git baseline and external authority. |
 | Implementation and independent validation | Signed task, role-specific runs, gate and operation evidence | Bind each delegated criterion to the task's own acceptance reference. Reuse the signed proof targets and recorded results. |
 | QA, completion and inspection | Task terminal events, candidate membership, review events and WorkItem transition | Derive the current candidate from exact successful members. A historical read cannot complete a task or publish a patch. |
 
 ## Canonical owner/affected boundaries
 
-The replacement inventory uses the revision in the work request. Paths below are relative to the Order repository. Each row identifies a responsibility to retain when its input changes.
+The replacement inventory uses Order revision `e2156b0a0058124291ca7dcde660f3fc97d9c6c2`. Paths below identify current consumers. This revision of the design adopts the operator's SQLite storage decision. The work request's Git ownership constraint continues to apply to repository code and permanent project authority.
 
 | Boundary | Current evidence | Design consequence |
 |---|---|---|
-| Intake and catalog | `src/core/contracts.ts:444–495`, `src/core/work-item-source.ts:142–383,396–402,526–732,737–902` | One role catalog owns versions, paths and body variants. Replace suffix assumptions, template recognition, title extraction and section parsing. Preserve outcomes and provenance. |
-| Discovery and updates | `src/shell/work-item-source.ts:108–110`, `src/daemon/work-item-source.ts`, `src/daemon/source-observation.ts`, `src/daemon/artifact-commands.ts`, `src/daemon/server.ts:1084` | Use catalog paths and exact record reads and writes in place of Markdown-only body writes. Keep root confinement, duplicate detection, expected hashes and external conflict handling. |
-| Documentation Git status | `src/daemon/work-item-documentation.ts:62` | Select lifecycle files by admitted role and root. Keep unrelated JSON outside documentation operations and preserve archive markers. |
-| Applicability and registration | `src/core/governance.ts:371–541`, `src/daemon/registration.ts:54–81`, `src/daemon/stage-prompt.ts` | Replace filename, heading and table discovery with selected declarations. Reuse the same resulting-source and binding checks for comparison, proposal and publication. |
+| Intake and catalog | `src/core/contracts.ts:444–495`, `src/core/work-item-source.ts:142–383,396–402,526–732,737–902` | Select the body schema by role, current format and source kind. Remove lifecycle path and template recognition. Preserve outcomes and provenance. |
+| Storage and updates | `src/shell/sqlite.ts:82–148`, `src/daemon/work-item-source.ts`, `src/daemon/source-observation.ts`, `src/daemon/artifact-commands.ts`, `src/daemon/server.ts:1084` | Replace path reads and body writes with project-scoped revision reads and conditional commands through the single daemon writer. |
+| Retired file operations | `src/shell/work-item-source.ts`, `src/daemon/work-item-documentation.ts` | Remove lifecycle scans, file watching, archive markers, Git status and staging. Archive through the existing WorkItem flag. Keep repository checks for actual Git inputs. |
+| Applicability and registration | `src/core/governance.ts:371–541`, `src/daemon/registration.ts:54–81`, `src/daemon/stage-prompt.ts` | Read obligations from SQLite. Resolve permanent P3 declarations from the selected project. No WorkItem path can serve as a manifest binding. |
 | Material selection | `src/core/authority-selection.ts:327–359`, `src/daemon/authority.ts:315–360` | Select versioned provisions and declared refs. Get task references from the same decoded Plan used in sign-off. Retain exact input bytes and ranges. |
 | Prompt, response and replay | `src/core/provider-contract.ts`, `src/shell/opencode-turn.ts:621–659`, `src/daemon/stage-feedback.ts:154–210,320–335` | Preserve strict protocol decoding. Replace recovery by English labels with a verified selection of event identities. |
-| Plan admission and execution | `src/core/execution.ts:627–695`, `src/daemon/stage.ts:282–287`, `src/daemon/stage-settlement.ts:765`, `src/shell/sqlite.ts:1219` | Delete productive fence extraction. A single Plan decoder supplies task IDs for questions, prospective coverage, signed reads and reconstruction from task rows. SQLite owns mutable progress only. |
-| Conversion and installation | `scripts/convert-work-items.ts:290`, `src/installer/legacy-conversion.ts:485` | Keep old pins and old file discovery in the offline reader. Check compatibility before opening writable state. |
+| Plan admission and execution | `src/core/execution.ts:627–695`, `src/daemon/stage.ts:282–287`, `src/daemon/stage-settlement.ts:765`, `src/shell/sqlite.ts:1219` | One Plan decoder supplies task IDs for questions, prospective coverage and signed reconstruction. Remove fence extraction. Join signed definitions to mutable task rows by Approval and Plan task ID. |
+| Installation | `scripts/convert-work-items.ts`, `src/installer/legacy-conversion.ts` | Retire predecessor WorkItem conversion and discovery. Check installation compatibility before any writable open. |
 | Review and publication | `src/core/stage-admission.ts:1321–1332,1562–1629`, `src/daemon/stage.ts:239–291`, `src/daemon/proposal-publication.ts:215–289`, `src/daemon/stage-settlement.ts:166–275` | Bind judgments to exact records. Share material checks before recommendation and at command time. Keep effect selection separate. |
-| Signing and execution | `src/daemon/approval-authority.ts:396–422,984–1017,1057–1217`, `src/core/execution.ts` | Resolve the reviewed closure from admitted artifacts. Materialize tasks from the signed Plan at the approved baseline. |
+| Signing and execution | `src/daemon/approval-authority.ts:396–422,984–1017,1057–1217`, `src/core/execution.ts` | Replace committed Plan reads and lifecycle rematerialization with verified SQLite revision reads. Keep Git verification for repository material. |
 | Candidate proof and settlement | `src/core/candidate-verification.ts`, `src/daemon/candidate-proof.ts`, `src/daemon/qa-settlement.ts:264–482` | Pure checks consume verified evidence. The daemon obtains it and commits settlement after rechecking identity. |
 | Progression and recovery | `src/core/lifecycle.ts`, `src/daemon/runtime.ts` | Use the existing transition owner on both first execution and recovery. No document-driven transition table. |
 | Workbench | `ui/src/DocumentWorkspace.tsx:640`, `ui/src/ActivityWorkspace.tsx:253`, `ui/src/ReadinessWorkspace.tsx`, `ui/src/ProposalReview.tsx`, `ui/src/useWorkItemObservation.ts` | Inspect the decoded task block. Remove local Plan parsing from action admission. Render the daemon's action-specific evidence and preserve refusals through refresh. |
@@ -65,13 +65,13 @@ Keep a field when removing it would lose authored material or prevent a specific
 
 ## Technical requirements/architecture
 
-Use one strict UTF-8 JSON file per published role under the existing WorkItem directory. The proposed basenames are `work-request.json`, `research.json`, `requirements.json`, `solution-design.json`, `implementation-plan.json` and `readiness-review.json`, in role order below. Markdown survives inside narrative strings. The normal editor exposes those strings directly with preview, alongside typed controls. Full source inspection, repository diffs and external edits remain possible. Exported Markdown has no discovery path.
+Use the existing installation-local SQLite database, WAL and single daemon writer. Each saved lifecycle revision is an immutable canonical JSON value. Markdown remains editable narrative inside that value. The workbench compares revisions and displays the exact proposed content before consent. No lifecycle file is created, discovered, staged or read back. A rendered view or export has no write path into the workflow.
 
 | Layer | Responsibility |
 |---|---|
 | Functional core | Decode and validate closed variants, resolve references over supplied inputs, compare revisions, compute coverage and select permitted effects. Keep schema shape separate from checks requiring a whole package. |
-| Shell | Read exact bytes, enforce path and encoding constraints, exchange provider payloads and perform guarded writes. Keep provider framing outside the document. |
-| Daemon | Select the current inputs, freeze the reviewed bytes, coordinate checks, commands, transaction boundaries and recovery. Treat external changes as new observations. |
+| Shell | Execute parameterized SQLite reads and writes, hash exact bytes, read Git objects and perform guarded repository effects. Decode provider framing at the boundary. |
+| Daemon | Select inputs, freeze reviewed revisions, coordinate transactions, consent, recovery and external effects. Never hold a database transaction across a provider, filesystem or Git operation. |
 | Browser | Edit fields, preserve dirty work, render diffs and report validation locations. A successful local parse cannot grant consent. |
 
 Dependency direction follows `GW-DOC-TECHNICAL-ARCHITECTURE` §§5–8. The core consumes canonical values, never the daemon, editor or filesystem. Keep schema decoding, semantic admission and publication orchestration at their respective existing boundaries.
@@ -90,20 +90,39 @@ This is design notation. Braces denote closed objects. Unmarked fields are requi
 - Names such as `WorkItemId`, `ProjectId`, `ConcernId` and `SignedTaskBlock` incorporate the corresponding existing canonical contracts. The notation introduces no aliases on the wire.
 
 ```text
-Source = {
-  formatVersion:2, role:"SOURCE", workItemId:WorkItemId,
-  projectId:ProjectId, schemaId:WorkItemSchemaId, concernIds:ConcernId[],
+SourceContent = {
+  formatVersion:2, schemaId:WorkItemSchemaId, concernIds:ConcernId[],
   derivedFromWorkItemId?:WorkItemId, title:WorkItemTitle, body:Intake
 }
-Output = {
-  formatVersion:2, role:"R1"|"R2"|"DESIGN"|"PLAN"|"R3",
-  workItemId:WorkItemId, authorityRefs:Refs, body:OutputFor(role, source.schemaId)
-}
+OutputContent = {formatVersion:2, authorityRefs:Refs, body:OutputFor(role, source.schemaId)}
 ```
 
-Format 2 replaces the format 1 source envelope and its associated stage files. The decoder dispatches on the project format, role and SOURCE schema pin together. These pins preserve the kind and permitted outcomes. Format 2 replaces their legacy document grammar. SOURCE maps the old metadata `id` to `workItemId` and retains sorted unique concerns and immutable provenance. Reject orphaned outputs and mismatches with path, role, project or selected source. Bind its digest through the existing dependency proof. Never self-assert a revision, Git commit, attempt, time or phase in a body.
+These are the stored JSON values. The admitted ArtifactRef supplies WorkItem and role. The WorkItem supplies project identity. Decode SOURCE first and dispatch each output by its role and the dependency-bound SOURCE schema. Preserve sorted unique concerns, kind restrictions and immutable provenance. Reject a foreign project, cross-WorkItem lifecycle edge, conflicting source selection or unsupported variant. The content version is independent of the SQLite schema version and the task-block version.
 
-Order-generated bytes use the existing `canonicalUtf8` function in `src/core/canonical.ts`. External JSON can differ in whitespace or member order. Preserve the actual input bytes through review and publication. Never reserialize between consent and write. Record identity uses the digest of those bytes. The version selects the grammar, never the revision.
+### SQLite revision ownership
+
+Extend the existing tables in `src/shell/sqlite.ts` under the canonical artifact and transaction owners. The following is the target storage layout. No document service, independent document ID, revision counter or second workflow state is needed.
+
+| Storage | Key and rule |
+|---|---|
+| `workItems` | Retain WorkItem ID, immutable project association, repository location, origin, creation time, archive flag and lifecycle state. Read title and concerns through the selected SOURCE. Remove their independently writable columns. |
+| `artifactRefs` | Reuse `ArtifactRefId` as the immutable revision ID. Add SOURCE to the lifecycle roles. Each such row has WorkItem, role and SHA-256 of content. Require path, Git commit, authority layer and Order source metadata to be absent for these rows. Keep origin-specific constraints for manifest, governance and other external artifacts. Never invent a repository path for a database value. |
+| `artifactContents` | One `artifactRefId` primary key referencing `artifactRefs.id`, nullable `baseArtifactRefId` referencing the revision being edited, and non-null `contentJson` TEXT with JSON validity enforced. Require exactly one row per lifecycle reference and none for external references. Insert reference and content together. Reject updates, replacement and deletion of immutable material. |
+| `artifactDependencies` | Freeze the exact upstream revision and external material edges with the output. Require a single matching SOURCE in each output's transitive closure. Validate role direction, completeness and acyclicity. Never rewrite edges on a retained revision. |
+| `lifecycleHeads` | Replace the path-based `workItemSources` row with one current selection per `(workItemId, role)`. Reference the unique `(workItemId, role, id)` tuple on `artifactRefs` through a composite foreign key. SOURCE is mandatory at creation. No row means no saved output for that role. This is a locator, never proof of human acceptance. |
+| Existing proposal, decision, run and review streams | Retain authorship, ordering, supersession and human effects here. Lifecycle proposals and edit members reference immutable candidate revisions. Resolve each base from that revision. Keep raw provider output as evidence only. No second editable JSON payload or mutable approved flag. |
+| `approvals` and `executionTasks` | Retain PLAN and R3 root references. Bind SOURCE by its unique closure member and verify the existing source digest. Keep mutable task progress separate from the approved definitions. |
+
+At admission, reject malformed and duplicate members before parsing can discard them. Validate the closed variant in core and encode once with `canonicalUtf8`. The shell computes the digest over those exact bytes and stores the corresponding UTF-8 text. Verify readback, schema, canonical encoding and digest before use. SQL validity alone cannot establish conformance. Compare revision identity as well as digest because identical text can depend on different upstream revisions.
+
+### Create, edit and select
+
+1. Create the WorkItem, SOURCE reference, content and SOURCE selection in one transaction. A project query lists its database WorkItems. Opening a clone alone creates none. A null base requires no existing head. Otherwise the base must be the selected revision of the same WorkItem and role. Follow base references for edit history only. Competing proposals may share a base. Proposal supersession stays in the event stream. A predecessor is never a material dependency merely because it was edited.
+2. An edit submits the expected base ArtifactRefId or explicit absence for a first output. Bind the admitted WorkItem, role, source revision, upstream selections and applicable run and decision sequences. Prepare the candidate outside the write transaction. Inside it re-read those identities and conditionally insert the new immutable material and its edges. A conflicting edit leaves the current selection intact and returns the latest identity for reconciliation.
+3. For an authorized direct save move the selected head in that transaction. For a proposal retain the candidate under its event without moving the head. Return the exact revision for preview. Human acceptance selects only the reviewed candidate under the same guards. Never infer acceptance from insertion order, timestamp or a head change.
+4. A changed selected input invalidates dependent currentness through the existing lifecycle owner. Preserve previous revisions and receipts. A pending suggestion or unsaved browser edit cannot change the selected source. Revalidation against changed inputs creates a new reference and edge set even when the content digest is identical.
+
+Use the existing authenticated WorkItem and artifact command boundary. Reads name the WorkItem and exact revision. Before returning content, verify project access, ownership and role. Lifecycle proposal targets, Save, Return, edit bases, comparisons and citations use the admitted revision identity wherever a path formerly identified a lifecycle document. Preserve the original role, hash, lineage and sequence checks. A new target requires explicit absence. A governance target still requires a repository path and exact base. Never interpret a database ID as a path or accept a client-supplied digest as proof.
 
 These shapes describe submitted material. Partial edits can remain in the editor. Missing required data fails validation. Semantic omissions such as an unsupported conclusion belong in review. Only the owner of a fact writes it. A downstream reference identifies the selected value without copying its definition.
 
@@ -133,9 +152,9 @@ The ID links an R2 obligation to Plan coverage. Only the signed task's `acceptan
 |---|---|
 | REFERENCE | Resolve the existing project P3 key and record the local consequence of the unchanged obligation. |
 | DELTA | Identify the same existing owner and describe the proposed change. Where the permanent source needs amendment, use a separate GOVERNANCE proposal against the selected P3 path and exact base. Require explicit adoption and re-resolve the resulting authority before relying on the change. Accepting R2 or registering a key cannot amend that source. |
-| LOCAL | Check that no selected owner already covers the obligation. Keep it private unless the human explicitly accepts registration for reuse. File selection alone has no effect. A subsequent consumer names the registered key. |
+| LOCAL | Check that no selected owner already covers the obligation. Keep it private. Project reuse requires an explicitly adopted declaration in a selected project P3 source and a valid manifest binding. Never expose a database revision as a project path. |
 
-For a missing binding, reuse `registrationRequest` on the eligible R2 proposal or R3 repair set. Verify one declaration against the exact resulting selected source, including simultaneous R2 edits. Reject collisions, remapping and removal. Recheck the prospective manifest at acceptance and current ownership at Design entry. An unresolved amendment cannot be satisfied by adding a binding or relabelling the obligation LOCAL.
+For a missing binding, reuse `registrationRequest` on the eligible R2 proposal or R3 repair set only for a declaration already present in a selected repository source. Bind its exact digest. A revision of database R2 can consume that key in the same decision. It cannot supply the permanent declaration. Reject collisions, remapping and removal. Recheck the prospective manifest at acceptance and current ownership at Design entry. An unresolved amendment cannot be satisfied by adding a binding or relabelling the obligation LOCAL.
 
 Example of one entry from the incident, with a local ID deliberately distinct from the selected project key:
 
@@ -172,7 +191,7 @@ The pure coverage check has three independent obligations.
 
 1. The set of coverage keys must equal the selected R2 IDs, each exactly once. Missing, extra or repeated rows fail. A document-only row cannot have bindings. A delegated row cannot have an empty list or repeated pair.
 2. Form the set of all `(task.id, acceptanceRef)` pairs from the block. The union of delegated bindings must equal this set. Multiple obligations can legitimately share one pair. A pair on a different task gives no credit. Each external delegated obligation needs its owner in the union of authority and acceptance refs of its linked tasks. Independently retain §37.4 coverage of all external owners using PLAN authorityRefs for empty blocks and the task refs for nonempty blocks.
-3. Resolve each acceptance reference and its proof through the existing task and material owners. At signing use the committed closure. At verification use the exact signed targets. Never manufacture a signed criterion from an R2 ID. If an intended delivery has no eligible binding, return it to its owner for resolution.
+3. Resolve each acceptance reference and its proof through the existing task and material owners. At signing use the selected database closure and verified repository baseline. At verification use the exact signed targets. Never manufacture a signed criterion from an R2 ID. If an intended delivery has no eligible binding, return it to its owner for resolution.
 
 Document-only marks a proposed scope decision. R3 challenges it against SOURCE and checks each binding's meaning. An empty block cannot authorize delivery. For mixed plans a false document-only declaration or a real but unrelated binding is a substantive finding. Neither set equality nor a nonblank reason proves intent.
 
@@ -235,14 +254,32 @@ The core evaluates identical material for the same purpose consistently. Recomme
 
 | Action | Inputs to the shared checks | Authorized consequence |
 |---|---|---|
-| Create or revise | Match the submitted variant to its admitted path, owner, base and selected upstream revisions. Validate references and scope, including R2 without registration. | Preserve evidence. Withhold an acceptance recommendation on failure. A draft alone cannot advance. |
+| Create or revise | Match the submitted variant to its WorkItem, role, expected base and selected upstream revisions. Validate references and scope, including R2 without registration. | Preserve evidence. Withhold an acceptance recommendation on failure. A draft alone cannot advance. |
 | Advance R1 through PLAN | Check the exact proposal or eligible artifact, human-selected outcome, decision epoch and dependencies. Evaluate R2 additions against the prospective manifest. Validate Plan for review. | Publish the selected output and only explicitly authorized registration. Follow the existing kind-specific transition, including early terminal outcomes. |
 | Review R3 | Evaluate the selected package using the subject check above. Check citations against their actual bases. A finding outside the edit roles needs no fabricated edit citation. | Admit a complete FINDINGS review even without a repair. Reject contradictory input and CLEAR with repairs. Retain proposed edits and registration requests only on the immutable proposal. |
-| Advance R3 | Require the current settled assessment and current package under delivery checks. A proposed repair cannot fill a missing task. A superseded assessment or bare file cannot qualify. | Publish only the review and reach sign-off. A live conversation and writable repair targets are unnecessary. |
-| Accept findings | Require the whole revision to be repairable, current OPEN interaction, no outstanding question and exact consent. Check the prospective set, including eligible registration, original citations, unchanged dependents and write guards. | Refuse before any write if one finding cannot be resolved. Otherwise apply the full consented set. Revalidation may update dependencies without rewriting a file. Retire the assessment and start one independent review. |
+| Advance R3 | Require the current settled assessment and current package under delivery checks. A proposed repair cannot fill a missing task. A superseded assessment or unadmitted revision cannot qualify. | Select only the review and reach sign-off. A live conversation and writable repair targets are unnecessary. |
+| Accept findings | Require the whole revision to be repairable, current OPEN interaction, no outstanding question and exact consent. Check the prospective set, including eligible registration, original citations, unchanged dependents and write guards. | Refuse before publication if one finding cannot be resolved. Select all consented revisions together, including required revalidations. Retire the assessment and authorize one independent review. |
 | Return or revise | Bind the human action to the current owner and sequence. Resolve affected dependencies with the existing lifecycle rules. | Preserve prior evidence. Recompute currency before using any downstream output. Never infer acceptance from a replacement. |
 
 Keep `StageCompletion`, `StageDecision`, WorkItem decisions, revalidation receipts and repair consent in their existing streams. Replay proposal supersession, run lineage and human decisions there. A reviewer may challenge a requirement or task. Only its owning document can change it. Readiness evaluates the proposed package before execution. QA verifies evidence from actual execution.
+
+### Publication and interruption
+
+For database-only work, use one SQLite transaction. Recheck the expected selections, proposal identity, consent digest and decision and event sequences. Select all reviewed revisions together, record the human decision or repair receipt, invalidate affected downstream selections for use and record the resulting lifecycle transition. For repair, the durable receipt entitles one reassessment. Start it after commit. On restart use that receipt and existing run lineage to resume or start only an outstanding assessment. A failure before commit leaves the old selections intact. After commit a retry returns the recorded result for identical consent or rejects a stale command.
+
+A manifest registration or permanent authority amendment also affects the repository. SQLite cannot roll back a file write. Keep the existing guarded publication intent for those actions only.
+
+1. Under repository and WorkItem custody, verify the expected base, selected revisions and human decision. Persist the authorized intent, candidate IDs, effect targets and exact preimage and postimage evidence. Exclude competing changes to those inputs until settlement.
+2. Perform the guarded file operation outside the transaction. Verify the result by readback. While intent is outstanding, expose pending recovery and prevent dependent advancement. No partial lifecycle selection is visible.
+3. Finalize the receipt and all database selections atomically after rechecking custody. On interruption resume from the exact preimage or settle an already verified postimage against the durable intent. Stop on foreign bytes or missing proof. File contents alone never establish consent.
+
+### Approval identity and replay
+
+The existing Approval remains the sole sign-off. Resolve its PLAN and R3 references to the exact selected SQLite revisions. Require R3 to depend on that PLAN and both to lead to the same SOURCE revision. Verify every reachable content digest, immutable dependency edge, applicable external reference and signed task binding. Resolve Git inputs against the proposed baseline and retain the applicable Order distribution selections. Never rematerialize database revisions as Git artifacts.
+
+For the revised package hash, use the existing canonical JSON and SHA-256 owners. Bind the WorkItem, Git baseline, source digest, PLAN and R3 root IDs, and the full material closure. Represent each lifecycle member by its existing artifact ID, role, digest and sorted direct dependency identities. Use the existing signed material identities for external members. Sort members by origin and canonical identity, reject ambiguous identities and hash each member once. Derive this input from the selected records. Store no second package document or task snapshot.
+
+Prove external material under the existing repository guards. In one transaction recheck the reviewed selection and sequences, persist Approval with its actor and timestamp, materialize task rows and cross the execution boundary. Reject any intervening change. Before further effects verify freshness. For replay and inspection read the approved graph even if a later head exists. A missing or corrupt revision makes proof unavailable. Never substitute a live head, a rendered document or a similarly named file.
 
 ### Sign-off, execution and terminal evidence
 
@@ -250,8 +287,7 @@ The following handoffs consume `GW-DOC-WORK-LIFECYCLE` §§2–6, `GW-DOC-EXECUT
 
 | Handoff | Existing owner and identity | Integration with the proposed records |
 |---|---|---|
-| Awaiting sign-off → Approval | Explicit human sign-off, exact SOURCE digest, committed PLAN and R3 roots, dependency closure, package hash and baseline | Verify the reviewed revisions against committed bytes. Resolve every Plan binding through the signed criterion resolver. Check the referenced gates, operations and material inputs. A matching local ID cannot establish proof adequacy. |
-| Approval → execution | Signed Plan task ID under that Approval, materialized ExecutionTask ID and admitted Run | Read the verified Plan record from the approved closure. Reuse the same task block for scheduling, scope, exclusions, dependencies and permitted work. Keep mutable progress in execution state. Never read a newer draft as instructions for this run. |
+| Approval → execution | Signed Plan task ID under that Approval, materialized ExecutionTask ID and admitted Run | Load the task block through the approved SQLite PLAN reference. Use its scope, exclusions, dependencies, gates and operations in the isolated checkout of the approved Git baseline. Supply reviewed inputs from the pinned closure to the provider without giving the checkout database access. |
 | Builder → independent review | Exact candidate state, reviewer lineage, signed verification and operation bindings | Apply V0–V7 to the current candidate. For extended tasks resolve criterion targets from the signed task and verify the reviewer's exact proof event citations. A human-readable report or an operation exit code alone supplies no proof. |
 | Defect → correction | Current finding, authorized task scope and remaining remediation entitlement | Preserve failed evidence, constrain the remediator to signed work and independently verify the replacement. A discovery beyond scope goes to the responsible upstream owner for a fresh decision. Never expand a task from reviewer prose. |
 | Successful tasks → QA | Approval-scoped member selection and candidate hash under §38 | Prove one current terminal member per signed task. Retain no-op evidence alongside changed members. Keep independent patches separate. A partial set cannot settle. All-no-op work follows the existing V1 terminal path without opening QA. |
@@ -276,21 +312,21 @@ After explicit sign-off, suppose the approved task binds that reference to a V3 
 
 ## Decisions/rationale/rejected alternatives
 
-### Storage after removing unused structure
+### Why immutable revisions in SQLite
 
-SOURCE needs an addressable outcome, R2 needs owner bindings, PLAN needs tasks and R3 needs check membership. R1 and DESIGN need only narrative plus the common identities. JSON is a design choice. A single self-delimiting value lets the same decoder reject duplicate members and select the schema without scanning narrative. A JSON header followed by raw Markdown would improve direct text editing but would introduce a framing boundary and two editing modes for nested statements and long narrative. Choose one JSON value per role. Accept escaped strings and less readable raw diffs as costs. The workbench must show field changes and exact raw bytes before consent. If standalone raw Markdown editing remains mandatory, return this choice to product review before implementation.
+Order already coordinates human decisions, task state and evidence through one SQLite writer. Storing lifecycle content there lets a decision select several exact revisions in one commit. A mutable JSON column per stage would lose the reviewed version. One WorkItem-wide JSON value would couple unrelated edits. Mirroring editable files would reintroduce conflicting owners. Reuse the existing ArtifactRef and dependency graph so the workbench, approval and execution read the same material.
 
-A single file for all roles changes unrelated hashes. Editable sidecars need arbitration between copies. A database-only store loses repository portability. Adding a mandatory property for each authoring question would still force filler and would give no additional proof of reasoning.
+This deliberately gives up clone-only recovery and editing lifecycle state through a text editor. Git diffs still describe code and permanent authority. The workbench provides lifecycle history, comparisons and source inspection. Recovery requires a consistent database backup plus the external material it references.
 
 ### Boundaries outside the six documents
 
 | Concern | Chosen integration | Failure rule |
 |---|---|---|
-| Selected project P3 | The project source owner supplies declarations with the selected edition. Read R2 row IDs directly. For permanent sources use explicit machine declarations in the selected source itself. The existing manifest resolver owns source selection and key-to-path bindings. | An unbound declaration may be considered for registration. It cannot resolve a consumer reference until bound. Reject a binding to a missing, ambiguous or foreign declaration. |
+| Selected project P3 | The project source owner supplies explicit declarations in the selected repository edition. The manifest resolver owns source selection and key-to-path bindings. SQLite R2 rows consume project keys and cannot act as repository declarations. | Reject missing, ambiguous or foreign declarations and any attempt to register an artifact ID, export or database location as a project path. |
 | Order provisions | The Order distribution producer carries the edition's selections in the existing `OrderAuthorityCatalog`. Apply its owner version, conditional defaults and exclusions through the existing selector. Retain the resulting `OrderAuthoritySource` on the selected ArtifactRef. | Reject mismatched editions, paths, digests and ranges. Never use a project alias to replace a mandatory Order pin. |
-| Feedback custody | At request preparation store the ordered causal and durable RunEvent IDs with the exact captured request digest in invocation evidence. Render from the selected immutable events once. Recover by verifying the digest, membership, ordering and admitted lineage for each list. | Missing or inconsistent evidence blocks reuse. Old captures keep their original read-only attribution. Changing a translated label cannot select a different event. |
-| Provider transport | Keep the explicit framing and complete-batch rejection in `src/shell/opencode-turn.ts`. For format 2, `src/core/provider-contract.ts:261–320` drops authored result from the header and adds the selected field path to a passage. Supply only roles and field choices from admitted bases. Decode exact bodies, validate the review and project the result before constructing the existing event. | Refuse duplicate owners, ambiguous framing, partial bodies and contradictory control events. A correction turn still requires FINDINGS. |
-| Eligibility and polling | In the proposed §18 contract add a required action to the exact proposal observation in `src/daemon/server.ts:584–608`. Use REVIEW for ordinary publication and REPAIR only for R3 findings. Include action in the query key. Keep the existing exact proposal response and typed errors. | Refuse an unsupported action. A repair refusal cannot veto Advance. An observation for an earlier sequence cannot grant permission. |
+| Feedback custody | At request preparation bind ordered causal and durable RunEvent IDs and selected input revision IDs to the captured request digest. Recover by verifying the digest, membership and admitted lineage. | Missing or inconsistent evidence blocks reuse. A translated label cannot select a different event. |
+| Provider transport | Keep explicit framing and complete-batch rejection in `src/shell/opencode-turn.ts`. In `src/core/provider-contract.ts:261–320` offer admitted roles, base revisions and citation fields. The daemon supplies selected content, validates the returned bodies and derives the review result. Bind events to stored revisions. | Reject duplicate owners, invented targets, partial bodies and contradictory control events. A correction turn still requires FINDINGS. Never expose the SQLite location or permit provider writes to it. |
+| Eligibility and polling | In the proposed §18 contract add a required action to the exact proposal observation in `src/daemon/server.ts:584–608`. Use REVIEW for ordinary publication and REPAIR only for R3 findings. Include action in the query key. Return the matching revision-bound proposal event or a typed error. | Refuse an unsupported action. A repair refusal cannot veto Advance. An observation for an earlier sequence cannot grant permission. |
 
 ### Edition selection and freshness
 
@@ -302,32 +338,25 @@ Re-resolve at observation, adoption and sign-off against the applicable inputs. 
 
 ## Compatibility/preservation
 
-### Version selection
+### Clean cutover
 
-Propose `workItems.documentFormat = 2` in the project manifest. Absent means the existing Markdown family. The format 2 runtime requires the explicit value, matching envelope version and supported role/schema combination. Reject unknown future versions, mixed directories, duplicate role files and unrecognized schema pins before writes. Keep the existing embedded task-block version independent. A client, daemon, provider contract or installer without the selected capabilities cannot operate the converted project. Check the stopped installation and every configured project before activation. Never probe a second parser after failure.
+Ship one current database schema and one current content decoder per role. The installation owns schema compatibility. Remove lifecycle directory and format selection from the project manifest. No file import, conversion utility, legacy reader, dual write or fallback parser ships with this design. Unrelated Markdown remains ordinary repository material.
 
-### Offline transition and evidence
+Initialize a fresh database only in an explicitly new state location. An existing incompatible database, unknown content version or unresolved predecessor operation blocks writable activation. Do not silently create an empty replacement. Before a new installation takes custody of a project, settle or explicitly hand back outstanding work and repository effects under the existing installation. Resolve any project authority still pointing at retired WorkItem paths through the project owner. Do not delete, convert or manufacture equivalents for existing files, databases, approvals or receipts. Prior evidence remains outside the new runtime. No old approval authorizes a new run.
 
-| State at the stopped snapshot | Disposition |
-|---|---|
-| Drafts, archived sources and ordinary documents | Inventory every ID, path, mode, digest, reference, archive marker and dependency. Preserve narrative and exact originals. Convert only unambiguous fields. Never infer delegation, corrections or a completed review. Missing coverage or judgments require explicit author resolution before activation. |
-| Open interaction or pending proposal | Preserve attempts, questions, order, messages, actor, selection and target identities. Carry compatible history as evidence. If a live proposal, request or obligation cannot continue with identical meaning, block conversion until resolved under the old installation. |
-| Interrupted write or repair | Reconcile the existing intent against original targets before conversion. Stop on unknown custody or foreign bytes. Never replay an old intent against renamed paths. |
-| Current signed execution or QA, including holds | Finish under the pinned installation or obtain the governed human handback first. Do not rebind an Approval, resume a signed task from converted bytes or discard a retained obligation. |
-| Historical signed material and terminal results | Preserve exact original files, approval, order, events, hashes and actor attribution. Resolve from the signed baseline manifest and retained closure, including the exact Order source version and ranges. Missing or inconsistent proof is unavailable. Never substitute today's catalog or working tree. Use the pinned offline reader only for read-only inspection. |
-| Converted authority inputs | Rebuild the transient lookup from the staged manifest, resulting project declarations and admitted target distribution. Verify each binding and selected range before switching. Block activation on ambiguous or unrepresentable inputs. Keep the old signed selection untouched. |
+### Backup and restore
 
-Bind a restart journal outside discovery to the stopped database and project snapshots, intended paths, modes and hashes. Stage the complete replacement, including manifest selectors, reference paths and stored links. Verify identity counts, complete closure and discovery before switching. Recheck inputs under exclusive custody. On interruption resume only from exact preimages or verified postimages. On failed activation restore the matched repository and database snapshots together before reopening. Stop for reconciliation if any third state appears. No mixed productive readers or dependency on the conversion journal after activation.
+Take a consistent SQLite snapshot including committed WAL state under the existing single-writer boundary. Preserve the matching evidence store, retained Order sources, project association and access to the required Git objects. An export of the visible documents is insufficient. Restore to an isolated state location with the writer stopped. Verify schema, integrity, foreign keys, revision digests, dependency closure, signed packages, evidence and repository identities before activation. Reconcile pending intents and already-observed external effects before allowing a retry. Refuse automatic replay where a restored snapshot cannot prove current custody.
 
-Changed documents require fresh review. A display preference changes no input. A file whitespace change alters its digest. Rollback after new productive events requires separate recovery preserving those events.
+Historical inspection within this schema follows the original Approval and retained inputs. Missing proof is unavailable. Never use the current catalog or working tree as a historical substitute.
 
 ### Decisions required before implementation
 
 The following owners must adopt the changes together. This design does not override their current requirements.
 
-- `GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM`, `GW-DOC-MARKDOWN-WORKBENCH` and `GW-DOC-WORKBENCH-UX` own portability, external editing, source inspection, diffs and status presentation.
+- `GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM`, `GW-DOC-MARKDOWN-WORKBENCH` and `GW-DOC-WORKBENCH-UX` must replace repository discovery, file editing and document Git operations with database authoring, revision comparison and guarded saves.
 - `GW-DOC-SPECIFICATION-STANDARD`, `GW-DOC-LIFECYCLE-CONTEXT` and `GW-DOC-WORK-LIFECYCLE` own authoring obligations, review evidence and human decisions. Replace the prescribed ledger and verdict layout only through those owners.
-- `GW-DOC-TECHNICAL-ARCHITECTURE` §§11, 30, `GW-DOC-CANONICAL-CONTRACTS` §§6–14, 16–19, 25, 31–32, 35, 37–40 and `GW-DOC-OPENCODE-INTEGRATION-V1` own the selected representation, resolution, transport and proof. Coordinate stopped conversion with `GW-DOC-INSTALLATION-READINESS` §6.
+- `GW-DOC-TECHNICAL-ARCHITECTURE` §§4, 11–14, 29–30 and `GW-DOC-CANONICAL-CONTRACTS` §§4–19, 21, 25, 31–32, 34–35, 37–40 must align storage, identity, transactions, approval, task reconstruction and evidence. Coordinate provider inputs, execution and clean installation with `GW-DOC-OPENCODE-INTEGRATION-V1`, `GW-DOC-EXECUTION-CONTROL-PLANE` and `GW-DOC-INSTALLATION-READINESS`.
 
 ## Failure behavior
 
@@ -337,7 +366,7 @@ On involuntary interruption, recover the existing intent, run or QA round from d
 
 Report the role, revision, field location, expected constraint and offending reference. A refusal at `R2 / requirements / RQ-01 / disposition / authorityRef` can explain that the selected key is unknown without guessing the intended replacement. Keep the draft accessible. Withhold advancement, writes and registration. A retry follows the stage's existing authorization.
 
-Keep the last settled refusal for each action visible during refresh, including a failed first poll with no prior success. Track connectivity separately. Only a settled replacement or changed proposal, decision owner or material revision clears it. A superseded request cannot replace a newer observation. Pending or retained evidence never enables submission. Require current sequence and identity at dispatch and recheck under daemon custody. On external edits preserve the local draft and require explicit reconciliation. After an interrupted write, compare recorded intent and target bytes before continuing. Stop on foreign content.
+Keep the last settled refusal for each action visible during refresh, including a failed first poll with no prior success. Track connectivity separately. Only a settled replacement or changed proposal, decision owner or material revision clears it. A superseded request cannot replace a newer observation. Pending or retained evidence never enables submission. Require current sequence and identity at dispatch and recheck under daemon custody. If another editor moved the head, preserve the local draft and require explicit reconciliation. Never silently overwrite a newer revision.
 
 ## Validation obligations
 
@@ -345,15 +374,18 @@ These are proposed acceptance observations. They have not been executed.
 
 | Case | Observable result |
 |---|---|
-| Import all four kinds, including terminal Research | Selected fields survive round trip. Invalid downstream roles are refused. No fabricated completion. |
+| Create all four kinds and reopen after daemon restart | SOURCE and selected outputs round-trip through SQLite without lifecycle files. Terminal Research creates no downstream outputs. |
+| Save from two editors on the same base or submit another project's artifact ID | Only one competing save succeeds. Reject the foreign reference before returning content or changing a head. Preserve the losing draft. |
+| Attempt to overwrite, replace or delete a retained revision, or corrupt its bytes | No supported write can alter history. Digest failure blocks use and cannot trigger fallback. |
+| Revalidate identical text after an upstream change | New revision and edges, equal content hash. The previous dependency graph and approval remain inspectable. |
 | Repeat the 20-owner incident with explanation, paths, pipes and example fences inside narrative | Exactly 20 intended keys resolve. A path appended to a key is refused at that field before recommendation, with and without registration. |
-| Reorder entries, rename labels or translate the CLEAR message | Links resolve by ID. Rendering cannot alter approval inputs. A rewritten source file still triggers freshness checks. |
+| Rename labels, translate the CLEAR message, then save a changed SOURCE | Rendering changes no digest. Selecting a new SOURCE triggers dependency and approval freshness checks. |
 | Link only RQ-01 while the design discusses RQ-01 and RQ-02 and the task mentions RQ-01 and RQ-03 | Both omitted coverage rows fail independently. Shared wording grants no credit. |
 | Supply a duplicate obligation, an empty delegated set, an unknown authority or a binding on the wrong task | Reject at the exact field. No prose explanation substitutes for a missing key. |
 | Substitute a real but irrelevant proof or mark requested delivery document-only | Mechanical resolution alone makes no claim of adequacy. Independent review must challenge the mismatch. |
 | Submit no checks, omit one independent pair, duplicate a check, or change the selected base after review | No CLEAR result. A complete check set with zero findings may report CLEAR. Neither case implies human consent. |
 | Propose a DELTA on a stale P3 base and offer registration instead of an adopted amendment | Refuse the amendment and any reliance on the proposed bytes. Preserve the original authority and manifest. A LOCAL declaration stays private without explicit registration consent. |
-| Combine a valid PLAN edit with an external-authority finding. Repeat with SOURCE and a human choice. | Retain complete FINDINGS. Refuse whole-set repair without any file or manifest write. No invented Return target. Evaluate Advance independently. |
+| Combine a valid PLAN edit with an external-authority finding. Repeat with SOURCE and a human choice. | Retain complete FINDINGS. Refuse whole-set repair without moving any head or writing the manifest. No invented Return target. Evaluate Advance independently. |
 | Review empty and mixed Plans | Empty review succeeds when otherwise valid. Delivery fails for zero tasks. Only signed tasks can execute. |
 | Give one task two acceptance references and supply evidence for the other one | The missing binding remains unproved. Shared legitimate targets reuse the same verified event. |
 | Sign, then change a material authority or only an unrelated file | Material drift prevents new effects. The unrelated edit leaves the approved baseline intact. |
@@ -365,5 +397,8 @@ These are proposed acceptance observations. They have not been executed.
 | Poll through refusal, pending refresh, connectivity loss and replacement | Stable relevant feedback and no stale enablement. |
 | Keep the same key but change its selected source, supply an inconsistent catalog digest or point outside the edition | Reject the inconsistent selection before projection or cutover. Historical reads still use their own signed inputs. An absent retained source yields unavailable evidence. |
 | Translate a feedback header or truncate a framed response | Recover the same verified event selection despite wording changes. Refuse the partial response. |
-| Open a future version, both paths for one role or a live old-format obligation | Fail before mutation. Never retry with a different decoder or invent consent. |
-| Convert a clone containing signed evidence, interrupt and restore | Original approval remains bound to original bytes. Verify discovery, Git status, signed inspection and task reconstruction against the matching snapshot. |
+| Interrupt database-only repair before and after commit | Observe either the prior selections or the full new set with its receipt. Repeated recovery starts no duplicate assessment. |
+| Interrupt manifest registration after file write but before database settlement | Reconcile against the exact committed intent. Stop on foreign bytes. Never expose partial selection or repeat a completed effect. |
+| Read a signed task after a newer Plan draft exists and the checkout contains no lifecycle documents | Reconstruct from the approved SQLite PLAN. A missing approved revision fails closed even when a matching file exists. |
+| Open an unsupported database or clone a project with old WorkItem documents | Reject incompatible state without modification. Neither files nor exports create WorkItems or authorize work. |
+| Restore a consistent snapshot, then repeat with missing evidence or repository objects | Verify the original signed graph and task reconstruction on the complete restore. Block affected work on incomplete proof. |
