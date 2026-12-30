@@ -1,6 +1,6 @@
-<!-- Order template: change-design-v2; authority: GW-DOC-LIFECYCLE-CONTEXT-V2, GW-DOC-TECHNICAL-ARCHITECTURE-V2, GW-P1-DOD, GW-P1-FCIS, GW-P1-CANONICAL-OWNERSHIP, GW-P1-DRY, GW-DOC-TECHNICAL-ARCHITECTURE, GW-DOC-CANONICAL-CONTRACTS, GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM, GW-DOC-MARKDOWN-WORKBENCH, GW-DOC-WORK-LIFECYCLE, GW-DOC-SPECIFICATION-STANDARD, GW-DOC-WORKBENCH-UX, GW-DOC-OPENCODE-INTEGRATION-V1 -->
+<!-- Order template: change-design-v2; authority: GW-DOC-LIFECYCLE-CONTEXT-V2, GW-DOC-TECHNICAL-ARCHITECTURE-V2, GW-P1-DOD, GW-P1-FCIS, GW-P1-SOC, GW-P1-CANONICAL-OWNERSHIP, GW-P1-DRY, GW-DOC-TECHNICAL-ARCHITECTURE, GW-DOC-CANONICAL-CONTRACTS, GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM, GW-DOC-MARKDOWN-WORKBENCH, GW-DOC-WORK-LIFECYCLE, GW-DOC-SPECIFICATION-STANDARD, GW-DOC-WORKBENCH-UX, GW-DOC-OPENCODE-INTEGRATION-V1, GW-DOC-EXECUTION-CONTROL-PLANE, GW-DOC-VALIDATION-STANDARD -->
 
-# Lifecycle documents as typed records
+# From Work request to verified completion
 
 **Proposed design for review · Order 0.6.0 · [Work request](work-request.md)**
 
@@ -8,7 +8,20 @@ The schema below is a candidate for the owners identified here. No current forma
 
 ## Requirement-to-solution map
 
-**One record per WorkItem, document role and revision.** A stage can have many attempts and competing proposals. A repository path holds one published revision at a time. A repair can publish several revisions together. Neither a file's existence nor its most recent modification selects the accepted revision.
+**One record per WorkItem, document role and revision.** Six portable roles describe the work. Approval binds the selected revisions. Execution and QA consume that binding and retain evidence in their existing event streams. A stage can have many attempts and competing proposals. A repository path holds one published revision at a time. A repair can publish several revisions together. The accepted revision comes from the human decision and its recorded dependencies.
+
+Read the workflow forward to determine what may happen and backward to explain why it happened. Both directions follow the same identities.
+
+```text
+SOURCE → R1 ─┬─ terminal research or audit outcome
+             └─ R2 → DESIGN → PLAN → R3 → Awaiting sign-off
+                                             │ explicit sign-off
+                                          Approval
+                                             │ signed tasks
+                                   execution and verification
+                                             ├─ all no-op → already satisfied
+                                             └─ candidate → QA → verified completion
+```
 
 The motivating [incident](../work_1a2720fa-709f-4a9b-8ed3-84e0b7007cdb/research.md) involved 20 valid project keys written as keys plus paths. The reader rejected prose before the table before reaching those values. In this design an author selects a key, explains its use in a separate field and sees the resolved path in the workbench. The same key feeds Design coverage and Plan validation.
 
@@ -20,7 +33,9 @@ The motivating [incident](../work_1a2720fa-709f-4a9b-8ed3-84e0b7007cdb/research.
 | Solution and preservation | DESIGN prose and authority comment | Explicit requirement links identify what each design decision covers. Declared refs still prove governing inputs. |
 | Delegated execution | PLAN prose, concurrency tables and a fenced object | The existing signed task block owns delegation. Explanations reference task IDs and never define extra tasks. |
 | Review, deviations and returns | R3 headings, fixed CLEAR sentence, event edits, citations and return target | Findings identify issues. The proposal owns candidate effects. Human commands authorize Advance, repair or Return independently. |
-| Exact acceptance and replay | Source hash, artifacts, run events, dependencies, publication intents and Approval | Preserve those owners. Record bytes supply the reviewed content for their proofs. |
+| Sign-off and replay | Source hash, artifacts, dependencies, publication intents and Approval | Retain exact reviewed bytes. Approval identifies the execution baseline and closure. |
+| Implementation and independent validation | Signed task, role-specific runs, gate and operation evidence | Bind each delegated criterion to the task's own acceptance reference. Reuse the signed proof targets and recorded results. |
+| QA, completion and inspection | Task terminal events, candidate membership, review events and WorkItem transition | Derive the current candidate from exact successful members. A historical read cannot complete a task or publish a patch. |
 
 ## Canonical owner/affected boundaries
 
@@ -32,7 +47,9 @@ The replacement inventory uses the revision in the work request. Paths below are
 | Applicability and coverage | `src/core/governance.ts:371–541`, `src/core/execution.ts:627–695` | Supply explicit declarations and references to the same pure checks. Preserve independent project selection and task validation. |
 | Authority and evidence | `src/core/authority-selection.ts:327–359`, `src/daemon/stage-feedback.ts:154–210,320–335` | Provision selection and captured feedback require separate owner changes. No document can certify which inputs a run consumed. |
 | Review and publication | `src/core/stage-admission.ts:1321–1332,1562–1629`, `src/daemon/stage.ts:239–291`, `src/daemon/proposal-publication.ts:215–289`, `src/daemon/stage-settlement.ts:166–275` | Bind judgments to exact records. Share material checks before recommendation and at command time. Keep effect selection separate. |
-| Signing and execution | `src/core/contracts.ts:900–931,1044–1060,2298–2377`, `src/daemon/approval-authority.ts:665–697` | Resolve the reviewed closure from admitted artifacts. Execution materializes only the approved task block. |
+| Signing and execution | `src/daemon/approval-authority.ts:396–422,984–1017,1057–1217`, `src/core/execution.ts` | Resolve the reviewed closure from admitted artifacts. Materialize tasks from the signed Plan at the approved baseline. |
+| Candidate proof and settlement | `src/core/candidate-verification.ts`, `src/daemon/candidate-proof.ts`, `src/daemon/qa-settlement.ts:264–482` | Pure checks consume verified evidence. The daemon obtains it and commits settlement after rechecking identity. |
+| Progression and recovery | `src/core/lifecycle.ts`, `src/daemon/runtime.ts` | Use the existing transition owner on both first execution and recovery. No document-driven transition table. |
 | Workbench | `ui/src/DocumentWorkspace.tsx`, `ui/src/ActivityWorkspace.tsx`, `ui/src/ReadinessWorkspace.tsx`, `ui/src/useWorkItemObservation.ts` | Edit typed values and narrative, display exact evidence and keep a refusal visible during refresh. Consume daemon eligibility. |
 
 ## Existing capability/reuse, behavior to replace, and necessary new concepts
@@ -141,7 +158,8 @@ Resolve requirement IDs against the selected R2. Cover every requirement, includ
 ### PLAN
 
 ```text
-Trace = {id:Key, decisionId:Key, criterionIds:Key+, taskIds:TaskId[], explanation:Text}
+Binding = {taskId:TaskId, acceptanceRef:Ref}
+Trace = {id:Key, decisionId:Key, criterionId:Key, bindings:Binding[], explanation:Text}
 TaskAnalysis = {taskId:TaskId, baselineIndependence:Text, orderingRationale:Text,
                 effectBoundary:Text, independentValidation:Text, safeOverlap:Text}
 Plan = {taskBlock:SignedTaskBlock, trace:Trace+, analysis:TaskAnalysis[],
@@ -152,28 +170,26 @@ Plan = {taskBlock:SignedTaskBlock, trace:Trace+, analysis:TaskAnalysis[],
 
 The same body covers both kinds. Defect verification addresses reproduction, regression and preservation. The task block remains the sole source of objectives, dependencies, scope, exclusions, change surfaces, authority, acceptance, operations, criterion proofs, concerns and gates. Preserve absence of optional signed fields. Render the concurrency table by joining analysis to that block. Require one analysis per task and none for absent tasks.
 
-Each trace row references an existing decision, criteria sharing at least one requirement with that decision and zero or more existing task IDs. Cover every decision, criterion and task. An empty task list requires an explanation of the document-only consequence. An empty block remains reviewable with no analysis and cannot pass delivery. Trace IDs never substitute for signed acceptance refs or gate bindings. A mixed package delegates only the tasks in the block.
+One trace row per distinct decision and criterion pair. They must share a requirement. Each binding references an existing task and one exact member of its acceptanceRefs. The pair is a foreign key. Never copy proof targets, gate definitions or execution results into trace rows. Reject duplicate bindings within a row. Cover every decision, criterion and delegated task acceptance reference. Multiple rows may use the same binding. Resolve the signed proof once per applicable task and target.
+
+Empty bindings require an explanation of the document-only consequence for that row. An empty block remains reviewable with no analysis and cannot pass delivery. A mixed package delegates only the tasks in the block. A local criterion ID does not create a project authority, an acceptance reference or permission to run an operation.
 
 ### R3
 
 ```text
 Finding = {id:Key, owner:"R1"|"R2"|"DESIGN"|"PLAN", problem:Text,
-           consequence:Text, correction:Text}
+           consequence:Text, correction:Text, question?:Text}
 Pair = {left:TaskId, right:TaskId, coupling:Text, overlapEvidence:Text}
 Dependency = {taskId:TaskId, prerequisiteId:TaskId, rationale:Text,
               candidateTransferRequired:boolean}
 Review = {verdictRationale:Text, findings:Finding[], topology:Text,
-          traceability:Text, completeness:Text, open:Issue[], evidence:Text,
+          traceability:Text, completeness:Text, evidence:Text,
           adversarialReview:Text, pairs:Pair[], dependencies:Dependency[]}
 ```
 
-Derive the advisory assessment result from findings membership. Zero renders CLEAR, otherwise FINDINGS. An unresolved material conflict requires a finding. Record the defective layer and proposed remedy on the finding. Derive the displayed return destination from its owner. When an outcome proposes Return, its existing exact return target must resolve to that finding and selected artifact. The human command still selects the destination. Explanatory text never supplies consent.
+Derive the advisory assessment result from findings membership. Zero renders CLEAR, otherwise FINDINGS. An unresolved material conflict requires a finding. Render the open decision ledger from findings with a question. Only a run input request can open an interaction. The proposed return target resolves to a finding and selected artifact. The human command still selects the destination. The review's traceability field explains the reviewer's assessment of coverage. Display the underlying links directly from R2, DESIGN and PLAN.
 
 Pair entries reference two distinct proposed Plan task IDs in ascending UTF-16 code unit order with no duplicate pairs. Include a row for each pair assessed for overlap. Missing evidence cannot establish safety. Dependency entries correspond one-to-one to declared ordering edges. A required candidate transfer exposes a planning defect and requires a finding. No rows exist for nonexistent tasks. Neither review table modifies dependencies.
-
-### Example of a reference across the package
-
-Suppose R2 criterion `AC-01` requires production to be excluded and names `RQ-01`. DESIGN decision `D-01` names `RQ-01` and explains how selection excludes production. DESIGN also declares `FR-01`. PLAN trace `TR-01` names `D-01`, `AC-01` and task `T-01`. That task must independently satisfy signed coverage for `FR-01`. If `FR-01` disappears from the selected project, every local link can still resolve while authority validation fails. If `T-01` disappears, the trace fails even if the prose still mentions it. An R3 finding can cite the exact task objective and propose a Plan replacement. Publication waits for the applicable human decision.
 
 ### Citation identity
 
@@ -187,13 +203,52 @@ Segment = fieldName | {id:Key} | {taskId:TaskId}
 
 Walk from the record root through declared object fields by name. Select collection members by `id`, or by `taskId` for Plan analysis and the corresponding signed task's `id` for tasks. For example, `["body","taskBlock","tasks",{"taskId":"T-01"},"objective"]` selects a single string. End at a narrative string or task objective. Require a nonblank half-open range in the decoded string with zero-based UTF-16 offsets, no split surrogate pair and `0 <= start < end <= length`. Reject a missing, ambiguous or stale base location. An unchanged cited value cannot demonstrate repair. Deleting or renaming a cited member requires explicit review of the replacement before admission. Structured reference defects use field diagnostics rather than fabricated quotations.
 
-### Cross-record checks and control flow
+### Authoring and Readiness
 
-1. Resolve the current SOURCE and previous selected outputs using existing dependency and decision owners. Reject unsupported kind/role combinations, duplicate IDs, dangling references and stale inputs. Compare keys exactly. Reference lists contain no duplicates. Validate prospective edits against the resulting set, including unchanged dependents.
-2. Bind each proposed body to the daemon-admitted target and base. Decode record bytes once. At the next provider contract version, derive the existing assessment result from the review, retaining edits and registration requests on the immutable proposal. Reject contradictory input. CLEAR cannot carry corrections. Validate R2 material even without registration. Recommend acceptance only after shared material checks succeed.
-3. Validate deviation locations against the original selected records. Check proposed corrections against the resulting package. A registration request changes the manifest evaluated for that candidate only. An unchanged dependent can require revalidation without a file write.
-4. Keep `StageCompletion`, `StageDecision`, WorkItem decisions, registration, revalidation, repair consent and Approval outside document bodies. Continue to bind proposal ID, supersession, run sequence and exact revision. A new attempt cannot overwrite an older decision. A displayed draft never replaces the selected published artifact.
-5. For the same R3 findings, Advance validates the current delivery package and publishes only the review. Accept findings checks the prospective package for review, applies only consented members and authorized registration, then starts independent reassessment. Recheck guards at submission. Preserve the exact effect set on recovery. Sign-off still selects exact source, Plan, review and dependency bytes.
+The core evaluates the same material rule wherever it is needed. A provider recommendation, background observation and submitted command differ in which inputs are current and which effects are authorized. They cannot disagree about the validity of identical material for the same purpose. The daemon repeats the check against fresh inputs before a write. No cached decision is a capability.
+
+| Action | Inputs to the shared checks | Authorized consequence |
+|---|---|---|
+| Create or revise | Match the submitted variant to its admitted path, owner, base and selected upstream revisions. Validate references and scope, including R2 without registration. | Preserve evidence. Withhold an acceptance recommendation on failure. A draft alone cannot advance. |
+| Advance R1 through PLAN | Check exact proposal or eligible artifact, current outcome, decision epoch and dependencies. Evaluate R2 additions against the prospective manifest. Validate Plan for review. | Publish the selected output and only explicitly authorized registration. Follow the existing kind-specific transition, including early terminal outcomes. |
+| Review R3 | Evaluate the selected upstream package, all trace bindings and the original bases for citations. The reviewer assesses applicability, missing obligations, proof adequacy, authority conflicts and unsafe overlap. | Bind the derived result to the proposal at the provider boundary. Reject contradictory input and any CLEAR correction. Retain edits and registration requests only on the immutable proposal. |
+| Advance R3 | Require the current settled assessment and current package under delivery checks. A proposed repair cannot fill a missing task. A superseded assessment or bare file cannot qualify. | Publish only the review and reach sign-off. A live conversation and writable repair targets are unnecessary. |
+| Accept findings | Require the exact open interaction and consent. Check the prospective repaired set for review, including registration, original citations, unchanged dependents and write guards. | Apply only the consented set. Revalidation may update dependencies without rewriting a file. Retire the assessment and start one independent review. |
+| Return or revise | Bind the human action to the current owner and sequence. Resolve affected dependencies with the existing lifecycle rules. | Preserve prior evidence. Recompute currency before using any downstream output. Never infer acceptance from a replacement. |
+
+Keep `StageCompletion`, `StageDecision`, WorkItem decisions, revalidation receipts and repair consent in their existing streams. Replay proposal supersession, run lineage and human decisions there. A reviewer may challenge a requirement or task. Only its owning document can change it. Readiness evaluates the proposed package before execution. QA verifies evidence from actual execution.
+
+### Sign-off, execution and terminal evidence
+
+The following handoffs consume `GW-DOC-WORK-LIFECYCLE` §§2–6, `GW-DOC-EXECUTION-CONTROL-PLANE`, `GW-DOC-VALIDATION-STANDARD` and `GW-DOC-CANONICAL-CONTRACTS` §§6–10, 12–13, 17, 21, 23, 38 and 40. No additional execution, QA or completion file is introduced.
+
+| Handoff | Existing owner and identity | Integration with the proposed records |
+|---|---|---|
+| Awaiting sign-off → Approval | Explicit human sign-off, exact SOURCE digest, committed PLAN and R3 roots, dependency closure, package hash and baseline | Verify the reviewed revisions against committed bytes. Resolve every Plan binding through the signed criterion resolver. Check the referenced gates, operations and material inputs. A matching local ID cannot establish proof adequacy. |
+| Approval → execution | Signed Plan task ID under that Approval, materialized ExecutionTask ID and admitted Run | Read the verified Plan record from the approved closure. Reuse the same task block for scheduling, scope, exclusions, dependencies and permitted work. Keep mutable progress in execution state. Never read a newer draft as instructions for this run. |
+| Builder → independent review | Exact candidate state, reviewer lineage, signed verification and operation bindings | Apply V0–V7 to the current candidate. For extended tasks resolve criterion targets from the signed task and verify the reviewer's exact proof event citations. A human-readable report or an operation exit code alone supplies no proof. |
+| Defect → correction | Current finding, authorized task scope and remaining remediation entitlement | Preserve failed evidence, constrain the remediator to signed work and independently verify the replacement. A discovery beyond scope goes to the responsible upstream owner for a fresh decision. Never expand a task from reviewer prose. |
+| Successful tasks → QA | Approval-scoped member selection and candidate hash under §38 | Prove one current terminal member per signed task. Retain no-op evidence alongside changed members. Keep independent patches separate. A partial set cannot settle. All-no-op work follows the existing V1 terminal path without opening QA. |
+| QA → completion | Current round, candidate hash, verified proof, outstanding retained obligations and review sequence | Reuse successful proof. Targeted replay is limited to the authorized retained finding. Recheck membership under the transaction guard. Only coordinator VERIFIED settles the current changed candidate. No new human acceptance screen, automatic merge or deployment follows. |
+| Completion → inspection | Retained Approval, terminal events, member identities, evidence digests and exact approved records | Follow those references back to the governing criterion. Label unavailable evidence explicitly. Reads never reconstruct authority from current files or mutate history. A later defect starts separate work. |
+
+### Follow one criterion in both directions
+
+Suppose the R2 example's `AC-01` requires production exclusion for `RQ-01`. DESIGN decision `D-01` explains the boundary and names `RQ-01`. DESIGN also declares external owner `FR-01`. PLAN joins that decision and criterion to an illustrative, separately resolved signed reference:
+
+```json
+{
+  "id": "TR-01",
+  "decisionId": "D-01",
+  "criterionId": "AC-01",
+  "bindings": [{"taskId": "T-01", "acceptanceRef": "DEV-BOUNDARY"}],
+  "explanation": "Verify the selected environment before any mutation."
+}
+```
+
+R3 checks whether the signed proof for `DEV-BOUNDARY` actually exercises exclusion. If it only exercises a successful development request, raise a finding against PLAN. Accepting that finding may replace the Plan and trigger reassessment. Advancing the review cannot install the proposed proof.
+
+After explicit sign-off, suppose the approved task binds that reference to a V3 gate. The independent reviewer cites the offered event for the current candidate. From VERIFIED, follow the round member to its terminal event, reviewer proof and exact gate evidence. Use the member's Approval to locate the signed task, then resolve `(T-01, DEV-BOUNDARY)` to every applicable trace row. Follow `AC-01` and `D-01` to the original requirement and selected authority. A different run passing a gate of the same name cannot complete this chain. No reverse index needs to be persisted.
 
 ## Decisions/rationale/rejected alternatives
 
@@ -211,6 +266,10 @@ Preserve original bytes and chronology for signed and historical material. A con
 
 ## Failure behavior
 
+Before sign-off, a changed input reopens only the dependent decisions selected by the currentness owner. After sign-off, recheck the signed material set before effects. Material drift pauses work for governed handback and fresh approval. An unrelated commit alone does not move the baseline. Preserve cancellation, exhausted remediation and explicit blocks across restart.
+
+On involuntary interruption, recover the existing intent, run or QA round from durable identities. Reconcile pending shared effects through their signed observer before any repeat. If the outcome is unknown, withhold the mutation. Continue eligible work automatically when transient prerequisites recover. A durable QA hold preserves successful members. Resume requires proof that the exact held prerequisite recovered and that the round, Approval and sequences still match.
+
 Report the role, revision, field location, expected constraint and offending reference. A refusal at `R2 / requirements / RQ-01 / disposition / authorityRef` can explain that the selected key is unknown without guessing the intended replacement. Keep the draft accessible. Withhold advancement, writes and registration. A retry follows the stage's existing authorization.
 
 Keep the latest applicable refusal visible during refresh. Track connectivity separately. A different proposal, decision owner or input revision retires obsolete evidence. A pending observation cannot authorize submission. On external edits preserve the local draft and require explicit reconciliation. After an interrupted write, compare recorded intent and target bytes before continuing. Stop on foreign content.
@@ -226,6 +285,12 @@ These are proposed acceptance observations. They have not been executed.
 | Reorder entries, rename labels or translate the CLEAR message | Links resolve by ID. Rendering cannot alter approval inputs. A rewritten source file still triggers freshness checks. |
 | Drop a LOCAL link, remove an external authority, mismatch a criterion or duplicate a task analysis | The corresponding package check fails independently and identifies the missing or duplicated binding. |
 | Review empty and mixed Plans | Empty review succeeds when otherwise valid. Delivery fails for zero tasks. Only signed tasks can execute. |
+| Give one task two acceptance references and supply evidence for the other one | The missing binding remains unproved. Shared legitimate targets reuse the same verified event. |
+| Sign, then change a material authority or only an unrelated file | Material drift prevents new effects. The unrelated edit leaves the approved baseline intact. |
+| Replace a failed candidate and present its predecessor's proof | Reject the old evidence. Verify the corrected member independently within signed scope. |
+| Settle all-no-op, mixed and incomplete member sets | Only all-no-op terminates at V1. Mixed work retains no-op evidence in QA. An incomplete set cannot verify. |
+| Lose a shared operation result or restart during a held QA round | Observe before repeating a mutation. Resume only the exact restored hold. Repeated recovery cannot duplicate settlement. |
+| Inspect a completed criterion after later edits | Resolve the approved revisions and exact evidence. No inspection write, implicit patch merge or delivery. |
 | Retry after provider loss, return upstream, interrupt repair, then recover twice | No stale approval, inferred consent, duplicate writes or duplicate reassessment. The explicit decision and exact revision determine recovery. |
 | Poll through refusal, pending refresh, connectivity loss and replacement | Stable relevant feedback and no stale enablement. |
 | Convert a clone containing signed evidence, then interrupt and restore | Original approval remains bound to original bytes. Discovery selects a single complete format. Ambiguity blocks cutover. |

@@ -7,21 +7,21 @@
   "schemaId": "change-v3"
 }
 ---
-# Define the data behind Order lifecycle documents
+# Trace Order decisions from intake through verified completion
 
 <!-- Order template: change-intake-v2; authority: GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM-V2, GW-DOC-WORK-LIFECYCLE-V1 -->
 
 ## Requested outcome
 
-Specify the proposed schema for each portable lifecycle document. Account for every fact the current documents convey, who consumes it and how to preserve decisions when a document changes. Evaluate whether a single structured record per stage is sufficient.
+Specify one design for the entire workflow. Identify which facts belong in each portable document and how the same facts support Research, Requirements, Design, Plan, Readiness, sign-off, execution, independent verification, QA and terminal inspection. Trace changes, returns and interruption recovery without introducing competing owners.
 
 ## Current context
 
-The [investigation](../work_1a2720fa-709f-4a9b-8ed3-84e0b7007cdb/research.md) traced a Requirements refusal and unstable feedback. The [solution design](solution-design.md) examines the current contracts and implementation at `799a679925c6303142b7a4bffa6b9d921707cebe` against `GW-P1-DOD`.
+The [investigation](../work_1a2720fa-709f-4a9b-8ed3-84e0b7007cdb/research.md) traced a Requirements refusal and unstable feedback. The [solution design](solution-design.md) evaluates the workflow at `4fa264f52e141c432554a929934880a0731132ee` against `GW-P1-DOD`, `GW-P1-SOC` and `GW-P1-DRY`.
 
 ## Constraints/non-goals
 
-Design study for Order 0.6.0. Preserve local Git ownership, human review, exact evidence, explicit consent and historical approvals. Exclude production changes, conversion, approval and execution. The proposal does not advance the investigation or claim accepted Requirements.
+Design study for Order 0.6.0. Preserve local Git ownership, human review, exact evidence, explicit consent and historical approvals. No authorization to implement, convert a project, approve a package or run work. The proposal does not advance the investigation or claim accepted Requirements.
 
 ## Evidence/references
 
