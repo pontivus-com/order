@@ -21,7 +21,7 @@ import {
   type StageRunInteraction,
 } from "../../src/core/stage-admission";
 import type { CurrentAttentionTag, MaterialPresentationState } from "../../src/core/workflow-observation";
-import { StageRunMaterial } from "./ActivityWorkspace.tsx";
+import { StageRunMaterial, useProposalEligibility } from "./ActivityWorkspace.tsx";
 import { DocumentChangeView, RegistrationChange } from "./DocumentChangeView.tsx";
 import { ReadOnlyLifecycleDocumentMaterial } from "./DocumentWorkspace.tsx";
 import { EvidenceViewer } from "./EvidenceViewer.tsx";
@@ -267,7 +267,7 @@ export const ReadinessWorkspace = ({
           repository.repositoryRoot === workItem.repositoryRoot &&
           repository.manifestSha256 === proposal.registration?.baseSha256,
       ));
-  const canAccept =
+  const canRequestProof =
     reviewOpen &&
     !mutationsDisabled &&
     !repairPending &&
@@ -276,6 +276,9 @@ export const ReadinessWorkspace = ({
     revisionSha256 !== null &&
     findingsMarkdown !== null &&
     manifestCurrent;
+  const sequence = runEvents.findLast((event) => event.runId === selectedRun?.id)?.sequence ?? 0;
+  const repairProof = useProposalEligibility(revision, selectedRun?.id ?? null, sequence, canRequestProof);
+  const canAccept = repairProof.matches;
   const installationReadinessQuery = useQuery({
     queryKey: workbenchQueryKeys.settingsReadiness,
     queryFn: api.getInstallationReadiness,
@@ -703,7 +706,7 @@ export const ReadinessWorkspace = ({
       expectedDecisionSequence: decisions.at(-1)?.sequence ?? 0,
       expectedSourceSha256: workItem.sourceSha256,
       expectedRunId: selectedRun.id,
-      expectedRunEventSequence: runEvents.findLast((event) => event.runId === selectedRun.id)?.sequence ?? 0,
+      expectedRunEventSequence: sequence,
       proposalEventId: revision.id,
       revisionSha256,
     };
@@ -832,6 +835,16 @@ export const ReadinessWorkspace = ({
                             />
                           ) : activityDraft !== null ? (
                             <p>Send or discard your unsent message before accepting findings.</p>
+                          ) : canRequestProof && repairProof.error ? (
+                            <WorkbenchNotice
+                              tone="warning"
+                              title="Cannot accept findings"
+                              description={
+                                api.isOrderHttpRequestFailure(repairProof.error)
+                                  ? repairProof.error.orderError.message
+                                  : repairProof.error.message
+                              }
+                            />
                           ) : !reviewOpen && !repairPending ? (
                             <p>Acceptance is unavailable until the current review and its documents are confirmed.</p>
                           ) : null}

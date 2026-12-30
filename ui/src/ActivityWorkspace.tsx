@@ -15,8 +15,10 @@ import type {
   WorkStage,
 } from "../../src/core/contracts.ts";
 import { isPreSignoffStage } from "../../src/core/governance.ts";
+import { admitSignedTaskBlockForSchema, parseSignedTaskBlockFromPlan } from "../../src/core/execution.ts";
 import { stageOrder } from "../../src/core/lifecycle.ts";
 import {
+  currentLifecycleOutput,
   currentProposedStageDecision,
   currentUnacceptedDraftHead,
   humanStageCompletionOptions,
@@ -95,6 +97,34 @@ const actionFailureDescription = (error: unknown): string =>
     : error instanceof Error
       ? error.message
       : String(error);
+
+export const useProposalEligibility = (
+  created: RunEvent | undefined,
+  runId: Run["id"] | null,
+  sequence: number,
+  enabled: boolean,
+) => {
+  const proof = useQuery({
+    queryKey: workbenchQueryKeys.proposalEligibility(created?.id ?? null, runId, sequence),
+    queryFn: () => {
+      if (!created || !runId) throw new TypeError("current proposal is unavailable");
+      return api.observeProposalAdoptionEligibility(created.id, runId, sequence);
+    },
+    enabled: enabled && !!created && !!runId,
+    retry: false,
+    refetchInterval: 1000,
+    placeholderData: keepPreviousData,
+  });
+  return {
+    error: proof.error,
+    matches:
+      enabled &&
+      proof.isSuccess &&
+      proof.isFetchedAfterMount &&
+      !proof.isPlaceholderData &&
+      proposalEligibilityMatchesCreated(created, proof.data),
+  };
+};
 
 const DECISION_STAGES = [
   "R1",
@@ -231,28 +261,32 @@ export const StageDecisionRegion = ({
     !mutationsDisabled &&
     currentAttention !== "CONVERGING" &&
     currentAttention !== "MUTATION_CONFLICT";
-  // The key embeds the 1s-polled Run-event sequence. Retain the last successful
-  // proposal proof so the decision controls stay mounted through convergence;
-  // only the exact current sequence may authorize Advance.
-  const proposalProof = useQuery({
-    queryKey: workbenchQueryKeys.proposalEligibility(currentProposalId, proposalRunId, latestSequence),
-    queryFn: () => {
-      if (currentProposalId === null || proposalRunId === null) throw new TypeError("current proposal is unavailable");
-      return api.observeProposalAdoptionEligibility(currentProposalId, proposalRunId, latestSequence);
-    },
-    enabled: canDecide && proposedDecision !== null && target?.tag === "PROPOSAL" && proposalRunId !== null,
+  const findings =
+    created?.event.tag === "ARTIFACT_PROPOSAL_CREATED" &&
+    created.event.role === "R3" &&
+    created.event.assessment?.result === "FINDINGS";
+  // The findings observation proves repair. Advance depends on the current Plan.
+  const plan = (() => {
+    try {
+      return findings ? currentLifecycleOutput(workItem.id, "PLAN", artifacts) : null;
+    } catch {
+      return null;
+    }
+  })();
+  const delivery = useQuery({
+    queryKey: workbenchQueryKeys.artifactContent(plan?.id ?? null),
+    queryFn: () => api.readArtifactContent(plan!.id),
+    enabled: canDecide && plan !== null,
+    select: (bytes) => admitSignedTaskBlockForSchema(workItem.schemaId, parseSignedTaskBlockFromPlan(bytes)),
     retry: false,
-    refetchInterval: 1000,
-    placeholderData: keepPreviousData,
   });
-  let canAccept = false;
-  if (canDecide && proposedDecision !== null) {
-    canAccept =
-      proposedDecision.target.tag === "ARTIFACT" ||
-      (proposalProof.isSuccess &&
-        !proposalProof.isPlaceholderData &&
-        proposalEligibilityMatchesCreated(created, proposalProof.data));
-  }
+  const proposalProof = useProposalEligibility(created, proposalRunId, latestSequence, canDecide && !findings);
+  const proofError = findings ? delivery.error : proposalProof.error;
+  const canAccept =
+    canDecide &&
+    proposedDecision !== null &&
+    (proposedDecision.target.tag === "ARTIFACT" ||
+      (findings ? plan !== null && delivery.isSuccess : proposalProof.matches));
   const returnOptions: readonly WorkStage[] = RETURN_TARGETS.filter((candidate) => {
     if (stageDecisionInput === null) return false;
     try {
@@ -319,7 +353,7 @@ export const StageDecisionRegion = ({
         expectedRunEventSequence: latestSequence,
         decision,
       };
-      if (decision.tag === "ACCEPT" && decision.target.tag === "PROPOSAL") {
+      if (!findings && decision.tag === "ACCEPT" && decision.target.tag === "PROPOSAL") {
         const observed = await api.observeProposalAdoptionEligibility(
           decision.target.proposalEventId,
           proposalRunId ?? "",
@@ -498,13 +532,11 @@ export const StageDecisionRegion = ({
           </div>
         </form>
       ) : null}
-      {created?.event.tag === "ARTIFACT_PROPOSAL_CREATED" &&
-      (created.event.role === "R3" || created.event.registration) &&
-      api.isOrderHttpRequestFailure(proposalProof.error) ? (
+      {created && (proofError || (findings && !plan)) ? (
         <WorkbenchNotice
           tone="warning"
-          title={created.event.role === "R3" ? "Advance unavailable" : "Registration cannot be verified"}
-          description={proposalProof.error.orderError.message}
+          title="Advance unavailable"
+          description={proofError ? actionFailureDescription(proofError) : "Cannot verify the current Plan."}
         />
       ) : null}
       {regionError === null || failedDecisionPersisted ? null : (

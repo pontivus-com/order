@@ -1,4 +1,4 @@
-import { manifestPath } from "../core/stage-admission.ts";
+import { manifestPath, publicationRegistration } from "../core/stage-admission.ts";
 import { canonicalJson } from "../core/canonical.ts";
 import type {
   ArtifactProposalCreatedContent,
@@ -96,10 +96,10 @@ export const inspectRegistrationIntent = (
   intent: RunEvent,
   proposal: ArtifactProposalCreatedContent,
 ) => {
-  const r = proposal.registration;
   const i = intent.event;
-  if (i.tag !== "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" || !!r !== !!i.registration)
-    throw new TypeError("incorrect registration intent");
+  if (i.tag !== "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED") throw new TypeError("incorrect registration intent");
+  const r = publicationRegistration(proposal, "members" in i ? "REPAIR" : "REVIEW");
+  if (!!r !== !!i.registration) throw new TypeError("incorrect registration intent");
   if (!r || !i.registration) return;
   const root = item.repositoryRoot;
   if (canonicalJson(prepareRegistration(new TextEncoder().encode(r.baseContent), r.additions)) !== canonicalJson(r))
@@ -132,13 +132,13 @@ export const inspectRegistrationIntent = (
   };
   if (file.event.postimageSha256 !== r.postimageSha256) throw new TypeError("registration postimage changed");
   if (current === r.postimageSha256) requireProposalIntentPostimage(root, manifestPath, file);
-  return file;
+  return { file, registration: r };
 };
 
 export const publishRegistration = (item: WorkItem, intent: RunEvent, proposal: ArtifactProposalCreatedContent) => {
-  const file = inspectRegistrationIntent(item, intent, proposal),
-    r = proposal.registration;
-  if (!file || !r) return;
+  const proof = inspectRegistrationIntent(item, intent, proposal);
+  if (!proof) return;
+  const { file, registration: r } = proof;
   const root = item.repositoryRoot;
   for (const addition of r.additions)
     if (sha256(readWorkingTreeFile(root, addition.source)) !== addition.sourceSha256)

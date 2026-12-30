@@ -1124,7 +1124,7 @@ const decisionTargetIsCurrent = (
       return (
         head !== null &&
         head.proposal.id === target.proposalEventId &&
-        (input.workItem.stage !== "R3" || readinessAssessmentIsCurrent(input.draftInput, head.proposal)) &&
+        (input.workItem.stage !== "R3" || readinessAssessmentIsCurrent(input.draftInput, head.proposal, "ADVANCE")) &&
         head.proposal.event.tag === "ARTIFACT_PROPOSAL_CREATED" &&
         head.proposal.event.role === input.workItem.stage &&
         head.proposal.event.authorityLayer === null
@@ -1318,12 +1318,15 @@ export const proposalDecisionMatchesPhase = (
   phase: "PENDING" | "ADOPTION_IN_PROGRESS",
 ): boolean => decision.tag === phase && decision.proposalEventId === proposalEventId;
 export const manifestPath = "pontivus-order.toml";
+export const publicationRegistration = (proposal: ArtifactProposalCreatedContent, operation: "REVIEW" | "REPAIR") =>
+  proposal.role === (operation === "REPAIR" ? "R3" : "R2") ? proposal.registration : undefined;
 export const publicationPaths = (proposal: ArtifactProposalCreatedContent, operation: "REVIEW" | "REPAIR") => {
   const paths =
     operation === "REPAIR" && proposal.assessment
       ? proposal.assessment.edits.map((e) => e.targetPath)
       : [proposal.targetPath];
-  if (proposal.registration) paths.push(manifestPath, ...proposal.registration.additions.map((a) => a.source));
+  const registration = publicationRegistration(proposal, operation);
+  if (registration) paths.push(manifestPath, ...registration.additions.map((a) => a.source));
   return [...new Set(paths)].sort();
 };
 
@@ -1755,12 +1758,16 @@ export const admittedReadinessReturnTarget = (
   return run.workItemId === workItemId ? (currentReadinessFinding(run, events)?.target ?? null) : null;
 };
 
-export const readinessAssessmentIsCurrent = (input: DraftHeadInput, proposal: RunEvent): boolean => {
+export const readinessAssessmentIsCurrent = (
+  input: DraftHeadInput,
+  proposal: RunEvent,
+  action: "REPAIR" | "ADVANCE" = "REPAIR",
+): boolean => {
   const chain = admittedDraftChain(input);
   const current = chain[0];
   if (
     current?.stage !== "R3" ||
-    current.status !== "RUNNING" ||
+    !stageRunBelongsToHumanDecision(current, input.events, input.decisions) ||
     proposal.event.tag !== "ARTIFACT_PROPOSAL_CREATED" ||
     proposal.event.role !== "R3" ||
     !proposal.event.assessment
@@ -1783,12 +1790,15 @@ export const readinessAssessmentIsCurrent = (input: DraftHeadInput, proposal: Ru
   )
     return false;
   const history = runEventsOf(input.events, current.id);
+  const interaction = stageRunInteraction(current, history);
   if (
-    stageRunInteraction(current, history).tag !== "OPEN" ||
+    (interaction.tag !== "OPEN" && !(action === "ADVANCE" && interaction.tag === "CLOSED")) ||
+    (interaction.tag === "CLOSED" && unresolvedInputRequests(current, history).length > 0) ||
     currentUnacceptedDraftHead(input)?.proposal.id !== proposal.id ||
     deriveProposalDecision(input).tag !== "PENDING"
   )
     return false;
+  if (interaction.tag === "OPEN") return true;
   const trigger = history.findLast((e) => isProviderTurnTrigger(current, e, history));
   return (
     !!trigger &&

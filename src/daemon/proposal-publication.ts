@@ -44,6 +44,7 @@ import {
   nextStageRunStatus,
   manifestPath,
   publicationPaths,
+  publicationRegistration,
   proposalDecisionMatchesPhase,
   repairEvidenceForReceipt,
   repairEvidencePath,
@@ -380,7 +381,7 @@ export const admitPendingArtifactProposal = async (
   proposal: RunEvent,
   run: Run,
   expectedRunEventSequence: number | null,
-  checkPublicationAvailability: boolean,
+  availability: false | "REVIEW" | "REPAIR",
   resumeHoldId: RunEventId | null = null,
 ): Promise<PendingAdmission> => {
   const proposalPayload = proposal.event;
@@ -433,11 +434,11 @@ export const admitPendingArtifactProposal = async (
       humanProposalAcceptance(runtime, proposal, run) === null
     )
       throw new TypeError("human publication owner changed during applicability proof");
-    if (checkPublicationAvailability)
+    if (availability)
       requireRepositoryMutationAvailable(
         runtime,
         workItem.repositoryRoot,
-        publicationPaths(proposalPayload, "REVIEW"),
+        publicationPaths(proposalPayload, availability),
         proposal.id,
       );
     return { workItem, project, authority, tuples, verification };
@@ -478,11 +479,11 @@ export const admitPendingArtifactProposal = async (
     exactBaseHash(currentWorkItem.repositoryRoot, proposalPayload.targetPath) !== proposalPayload.baseSha256
   )
     throw new TypeError("proposal authority or material changed during eligibility proof");
-  if (checkPublicationAvailability) {
+  if (availability) {
     requireRepositoryMutationAvailable(
       runtime,
       workItem.repositoryRoot,
-      publicationPaths(proposalPayload, "REVIEW"),
+      publicationPaths(proposalPayload, availability),
       proposal.id,
     );
   }
@@ -593,7 +594,7 @@ export const proveHeldAcceptedProposal = async (
     proposalDisposition(runtime, proposal) !== null
   )
     throw new TypeError("held ACCEPT publication is no longer pending");
-  await admitPendingArtifactProposal(runtime, proposal, run, null, true, holdId);
+  await admitPendingArtifactProposal(runtime, proposal, run, null, "REVIEW", holdId);
 };
 
 export const editArtifacts = (item: WorkItem, edits: readonly ReadinessEdit[]) =>
@@ -783,6 +784,7 @@ export const adoptArtifactProposalUnlocked = async (
   // Capture the narrowed payload in the outer scope; property narrowing on
   // `proposal.event` is not preserved inside the withTransaction callback.
   const createdProposalEvent = proposal.event;
+  const registration = publicationRegistration(createdProposalEvent, "REVIEW");
   if (proposalDisposition(runtime, proposal) !== null) {
     throw new TypeError("artifact proposal is already dispositioned");
   }
@@ -815,8 +817,7 @@ export const adoptArtifactProposalUnlocked = async (
     const admitted = (await admitPendingArtifactProposal(runtime, proposal, run, null, false)).verification;
     verification = admitted;
     const intentId = newRunEventId();
-    if (createdProposalEvent.registration)
-      requireProposalIntentStagingAbsent(workItem.repositoryRoot, manifestPath, intentId);
+    if (registration) requireProposalIntentStagingAbsent(workItem.repositoryRoot, manifestPath, intentId);
     requireProposalIntentStagingAbsent(workItem.repositoryRoot, proposal.event.targetPath, intentId);
     adoptionRequest = withTransaction(runtime.database, () => {
       const currentRun = getRun(runtime, run.id);
@@ -837,7 +838,7 @@ export const adoptArtifactProposalUnlocked = async (
         {
           tag: "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED",
           proposalEventId: proposal.id,
-          ...registrationIntent(workItem, createdProposalEvent.registration),
+          ...registrationIntent(workItem, registration),
           baseGitMode: admitted.baseGitMode,
           postimageSha256: admitted.postimageSha256,
           stageDecisionEventId,
@@ -878,9 +879,7 @@ export const adoptArtifactProposalUnlocked = async (
     sha256: resultingHash,
     gitCommit: null,
   });
-  const registrationContext = createdProposalEvent.registration
-    ? await prepareOutputContext(runtime, workItem, "R2", artifact)
-    : null;
+  const registrationContext = registration ? await prepareOutputContext(runtime, workItem, "R2", artifact) : null;
   if (registrationContext)
     requireProposalIntentPostimage(workItem.repositoryRoot, artifact.repositoryPath, admittedIntent);
   withTransaction(runtime.database, () => {

@@ -635,7 +635,11 @@ export const LifecycleDocumentMaterial = ({
       ? (() => {
           try {
             return {
-              block: admitSignedTaskBlockForSchema(workItem.schemaId, parseSignedTaskBlockFromPlan(contentBytes)),
+              block: admitSignedTaskBlockForSchema(
+                workItem.schemaId,
+                parseSignedTaskBlockFromPlan(contentBytes),
+                materialState?.tag === "SIGNED_LOCKED" ? "DELIVERY" : "REVIEW",
+              ),
               error: null,
             };
           } catch (error) {
@@ -809,6 +813,8 @@ export const LifecycleDocumentMaterial = ({
                   title="PLAN task inspection unavailable"
                   description={planTasks.error ?? undefined}
                 />
+              ) : planTasks.block.tasks.length === 0 ? (
+                <WorkbenchState kind="empty" title="No implementation tasks delegated" />
               ) : (
                 <div data-testid="plan-task-inspection">
                   {planTasks.block.tasks.map((task) => (

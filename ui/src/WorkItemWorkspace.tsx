@@ -1949,7 +1949,6 @@ export const WorkItemWorkspace = ({
       <Suspense fallback={null}>
         <StageDecisionRegion
           returnOnly={
-            (currentR3Review && !assessmentCurrent) ||
             workItem.stage === "AWAITING_SIGNOFF" ||
             workItem.stage === "EXECUTION" ||
             workItem.stage === "AWAITING_ACCEPTANCE"

@@ -1201,6 +1201,7 @@ export const prepareOutputContext = async (
   owner: PreSignoffStage,
   output: ArtifactRef,
   postimage?: Uint8Array,
+  retainSources = true,
 ) => {
   const resolve = async (retain: boolean) =>
     resolveStageContextStateWithMemo(
@@ -1214,7 +1215,7 @@ export const prepareOutputContext = async (
       retain,
       postimage && new Map([[output.id, postimage]]),
     );
-  const prepared = await resolve(true);
+  const prepared = await resolve(retainSources);
   if (prepared.staleStage !== null) throw staleAuthorityFailure(prepared.staleStage, "output dependency is stale");
   const current = await resolve(false);
   const selected = (context: ResolvedContext) =>
