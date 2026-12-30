@@ -45,7 +45,7 @@ Follow the existing WorkItem lifecycle. Each link opens the Markdown file for th
 
 | Order | Stage and working file | Result passed forward |
 |---|---|---|
-| 1 | R1 · [AS IS architecture](research.md#affected-producerconsumer-path) | Factual scope, ownership, effects, dependencies and exclusions at a pinned revision. |
+| 1 | R1 · [AS IS architecture](research.md#governing-authority) | Compare governing architecture, implemented consumers and conformance gaps at a pinned revision. Separate contract obligations from implementation choices and identify unaffected capabilities. |
 | 2 | R1 · [Code and complexity baseline](research/code-complexity-baseline.md) | Repeatable measurements by responsibility, shared consumers and evidence limits. |
 | 3 | R2 · [Outcomes and preservation](requirements.md#preservation-before-simplification) | Confirm the 24 obligations against reviewed facts and identify what must survive. |
 | 4 | DESIGN · [Minimum necessary architecture and code](solution-design/minimum-necessary-architecture.md) | Compare smaller sufficient alternatives before selecting any target boundary. |
