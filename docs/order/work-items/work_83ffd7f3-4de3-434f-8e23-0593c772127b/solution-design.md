@@ -1,4 +1,4 @@
-<!-- Order template: change-design-v2; authority: GW-DOC-LIFECYCLE-CONTEXT-V2, GW-DOC-TECHNICAL-ARCHITECTURE-V2, GW-P1-DOD, GW-P1-FCIS, GW-P1-SOC, GW-P1-CANONICAL-OWNERSHIP, GW-P1-DRY, GW-DOC-LIFECYCLE-CONTEXT, GW-DOC-TECHNICAL-ARCHITECTURE, GW-DOC-CANONICAL-CONTRACTS, GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM, GW-FR-096-LIFECYCLE-AUTHORITY-DISPOSITION, GW-DOC-MARKDOWN-WORKBENCH, GW-DOC-WORK-LIFECYCLE, GW-DOC-SPECIFICATION-STANDARD, GW-DOC-WORKBENCH-UX, GW-DOC-OPENCODE-INTEGRATION-V1, GW-DOC-EXECUTION-CONTROL-PLANE, GW-DOC-VALIDATION-STANDARD, GW-DOC-INSTALLATION-READINESS, GW-DOC-SYSTEM-BRIEF, GW-DOC-PRODUCT-IDENTITY, GW-DOC-WORKBENCH-COMPONENT-ARCHITECTURE, GW-FR-009-PORTABLE-WORK-ITEM-SOURCE, GW-FR-013-PORTABLE-QUEUE-RECONCILIATION, GW-FR-082-REPOSITORY-AND-DOCUMENT-CONTINUITY -->
+<!-- Order template: change-design-v2; authority: GW-DOC-LIFECYCLE-CONTEXT-V2, GW-DOC-TECHNICAL-ARCHITECTURE-V2, GW-P1-DOD, GW-P1-FCIS, GW-P1-SOC, GW-P1-CANONICAL-OWNERSHIP, GW-P1-DRY, GW-DOC-LIFECYCLE-CONTEXT, GW-DOC-TECHNICAL-ARCHITECTURE, GW-DOC-TECHNICAL-DECISIONS, GW-DOC-CANONICAL-CONTRACTS, GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM, GW-FR-096-LIFECYCLE-AUTHORITY-DISPOSITION, GW-DOC-MARKDOWN-WORKBENCH, GW-DOC-WORK-LIFECYCLE, GW-DOC-SPECIFICATION-STANDARD, GW-DOC-WORKBENCH-UX, GW-DOC-OPENCODE-INTEGRATION-V1, GW-DOC-EXECUTION-CONTROL-PLANE, GW-DOC-VALIDATION-STANDARD, GW-DOC-INSTALLATION-READINESS, GW-DOC-SYSTEM-BRIEF, GW-DOC-PRODUCT-IDENTITY, GW-DOC-WORKBENCH-COMPONENT-ARCHITECTURE, GW-FR-009-PORTABLE-WORK-ITEM-SOURCE, GW-FR-013-PORTABLE-QUEUE-RECONCILIATION, GW-FR-082-REPOSITORY-AND-DOCUMENT-CONTINUITY -->
 
 # From Work request to verified completion
 
@@ -367,9 +367,22 @@ The WorkItem specifies the desired outcome. Current owners remain binding until 
 | P3 authoring and progression | `GW-DOC-MARKDOWN-WORKBENCH`, `GW-DOC-WORKBENCH-UX`, `GW-DOC-SPECIFICATION-STANDARD`, `GW-DOC-LIFECYCLE-CONTEXT` and `GW-DOC-WORK-LIFECYCLE` | Replace lifecycle file editing, Git status, staging and commit eligibility with guarded saves, revision comparison and currentness. Replace ledger, task-fence and verdict formatting rules with the corresponding structured obligations. Preserve narrative editing, independent review and human decisions. |
 | P3 installation | `GW-DOC-INSTALLATION-READINESS` §§3, 5–7, 9–10 | Replace repository rediscovery and document relocation under `GW-FR-082-REPOSITORY-AND-DOCUMENT-CONTINUITY` and `GW-FR-093-DOCUMENT-ROOT-MIGRATION-SAFETY` with the adopted cutover and [restore obligations](#backup-and-restore). Preserve unrelated account, configuration and repository safeguards. |
 | P4 architecture | `GW-DOC-TECHNICAL-ARCHITECTURE`, `GW-DOC-WORKBENCH-COMPONENT-ARCHITECTURE`, `GW-DOC-OPENCODE-INTEGRATION-V1` and `GW-DOC-EXECUTION-CONTROL-PLANE` | Replace lifecycle filesystem custody and conversion with the SQLite boundary. Align observations, provider context, execution and recovery with that ownership. |
+| P5 architecture decisions | `GW-DOC-TECHNICAL-DECISIONS` | Record the [affected decisions](#p5-decision-scope) under the adopted P4 boundaries. Preserve the original decisions and identify exactly which commitments their successors supersede. |
 | P6 contracts | `GW-DOC-CANONICAL-CONTRACTS` §§4–19, 21, 25, 31–32, 34–35, 37–40 | Align content, storage, manifest, commands, evidence, Approval and signed task reconstruction. Resolve the §§5–6 project reference commit requirement against [baseline verification](#approval-identity-and-replay) before delegating implementation. |
 
 Verify the resulting selected editions and dependent references together. If repository-native lifecycle storage or in-runtime predecessor access remains mandatory, return the conflicting decision to its owner and revise this design before planning execution.
+
+### P5 decision scope
+
+| Decision | Change required at adoption | Preserve |
+|---|---|---|
+| D2 | Read the signed task block from [PLAN](#plan) instead of extracting a Markdown fence. | One task grammar, deterministic materialization and review of the exact tasks. |
+| D3 | Distinguish lifecycle revisions from external file snapshots. Supersede the exclusion of generated IDs from the [package hash](#approval-identity-and-replay) specifically for lifecycle revision IDs and their dependency targets. | Exclude dependency row IDs and external row IDs. Verify project bytes at the approved baseline and retain independent Order provenance. |
+| D6, D11, D16 | Apply direct editing to structured fields. Limit exact Markdown editing to narrative values. Resolve D11 and D18's differing editor assumptions at the workbench owner. | Existing component boundaries, dirty draft protection, explicit browser sign-off and daemon admission. |
+| D15, D18 | Retire the lifecycle documentation root, path-scoped Git saves, draft rediscovery and conversion in favor of [SQLite revision ownership](#sqlite-revision-ownership) and [clean cutover](#clean-cutover). | Repository access controls, provider isolation, single-writer custody and historical evidence. |
+| D21 | Bind lifecycle proposals to immutable candidate revisions and exact bases or absence. Derive review comparisons from those values. | Keep file and Git diff rules for repository proposals. A displayed diff never authorizes a write. |
+
+Retain D13 unchanged. P6 remains the single owner of schemas and contracts.
 
 ## Failure behavior
 
