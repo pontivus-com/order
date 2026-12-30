@@ -20,10 +20,10 @@ P1 ownership and dependency direction constrain the design. P2 distinguishes pro
 | Obligations | Design boundary | Planned effect and proof |
 |---|---|---|
 | R01–R08 | [Storage](solution-design.md#sqlite-revision-ownership) and [editing](solution-design.md#create-edit-and-select) | I1–I3 establish the record, graph, queue and guarded selection. |
-| R09–R12 | [Requirements](solution-design.md#r2), [review](solution-design.md#r3) and [publication](solution-design.md#publication-and-interruption) | I3–I5 admit exact owners and subjects, preserve consent and recover interrupted effects. |
-| R13–R17 | [Approval](solution-design.md#approval-identity-and-replay) and [execution](solution-design.md#sign-off-execution-and-terminal-evidence) | I3 and I6 preserve terminal routes, exact signed inputs and independent evidence. |
+| R09–R12 | [Requirements](solution-design.md#r2), [review](solution-design.md#r3) and [publication](solution-design.md#publication-and-interruption) | I3–I5 admit exact owners and subjects, preserve consent and recover interrupted effects. I4 connects shared task validation before I5. I7 supplies browser evidence. |
+| R13–R17 | [Approval](solution-design.md#approval-identity-and-replay) and [execution](solution-design.md#sign-off-execution-and-terminal-evidence) | I3 and I6 preserve terminal routes, exact signed inputs and independent evidence. I7 verifies sign-off presentation. |
 | R18–R22 | [Feedback and conflict behavior](solution-design.md#failure-behavior) | I3 and I7 preserve observations, drafts and action-specific eligibility. |
-| R23–R24 | [Cutover](solution-design.md#clean-cutover) and [restore](solution-design.md#backup-and-restore) | I8 removes obsolete dependencies and protects existing state. |
+| R23–R24 | [Cutover](solution-design.md#clean-cutover) and [restore](solution-design.md#backup-and-restore) | I7 consumes the revised settings interface. I8 removes obsolete dependencies, protects existing state and verifies release contents. |
 
 I9 verifies the integrated candidate against all rows. None of I1–I9 is delegated by the present task block.
 
@@ -37,7 +37,7 @@ The reviewed WorkItem is `work_83ffd7f3-4de3-434f-8e23-0593c772127b`. These Git 
 | [R1](research.md) | `8003b1ca64a06aaff8e6af8ad00b59166de0a29d` |
 | [R2](requirements.md) | `f0100f377346f6dca4101bcfa042eb2cd29ac7b1` |
 | [DESIGN](solution-design.md) | `6159902deaac443344d9911cebfd46b6e705441f` |
-| [PLAN](implementation-plan.md) | `a9961e9945dd28ae73e5e061fb8c067ede235fa6` |
+| [PLAN](implementation-plan.md) | `8f62b654e03a186371a47d132345c4c8bead6c0e` |
 
 ## Open decision/conflict ledger
 
