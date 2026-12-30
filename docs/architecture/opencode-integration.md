@@ -182,9 +182,9 @@ This does not change §8 completion semantics: `session.get` idle/outcome and su
 
 Order does not depend on a legacy OpenCode SDK structured-output feature.
 
-The productive prompt requires the final assistant message to contain only a JSON array of provider-emittable canonical `RunEventPayload` values in [GW-DOC-CANONICAL-CONTRACTS](../contracts/canonical-contracts.md).
+Use [GW-DOC-CANONICAL-CONTRACTS §25](../contracts/canonical-contracts.md#25-provider-semantic-output) to select the admitted response projection. Render that projection once for the actual prompt ID. The stage prompt supplies review criteria and captured facts without duplicating the response grammar. For R3 render only the header schema, eligible document labels, ordering and exact delimiters. Omit instructions to echo Order-owned fields. For other turns require the existing JSON array of provider-emittable events.
 
-For STAGE turns, `providerOutputContract("STAGE")` is the **single producer rendering** of the complete-array grammar. Stage-specific prompt context does not maintain another partial copy of that grammar. The producer contract explicitly states the same rules enforced by the core consumer validator, including:
+For STAGE turns the producer rendering and consumer validator apply the same contextual batch rules, including:
 
 - one non-empty batch;
 - closed controlling-event cardinality/exclusion;
@@ -196,7 +196,21 @@ For STAGE turns, `providerOutputContract("STAGE")` is the **single producer rend
 
 The last rule guarantees a substantive conversational anchor whenever the resulting STAGE interaction is OPEN. A `HUMAN_INPUT_REQUESTED` question is itself the anchor for required input; block/completion turns do not create a reply surface.
 
-Order retrieves the completed assistant message through the released V2 session contract, parses JSON and validates it with the canonical Zod schema. Apply GW-DOC-CANONICAL-CONTRACTS §25 to select the response projection. The shell handles formatting failures only. The daemon can request material correction only after complete STAGE batch admission. It supplies the validated discrepancies and obligations through the existing prompt renderer. Reuse the same parser and admission owners for the replacement.
+**R3 document framing.** After §8 completion concatenate the completed assistant message's text parts in order without separators. Require one response in the following form. Quoted literals are case-sensitive ASCII. LF is one byte. The header is the single-line §25 JSON array. Each body is a complete UTF-8 document.
+
+~~~text
+response = header *( LF marker LF body ) LF "@@" T " END"
+marker   = "@@" T " " owner
+owner    = "R3" / "R1" / "R2" / "DESIGN" / "PLAN"
+~~~
+
+Use the first 32 lowercase hexadecimal digits after `msg_` in the actual §7 prompt ID for `T`. This delimiter carries no correlation or admission authority. Render it separately for the productive request and each permitted follow-up. A retry of the same submission keeps its original ID and bytes under §§7–8.
+
+Decode the header strictly. Detect duplicate keys in each object by decoded name before object construction can discard them. Reject invalid Unicode before UTF-8 encoding. Scan only line starts for the reserved prefix `@@` followed by this request's `T`. Require exactly the labels declared under §25 and one final end marker, including on turns with no bodies. Reject collisions, malformed delimiters and any trailing bytes. A syntactically intact marker with an unknown label fails admission. Remove only framing LFs. A body ending in LF therefore has two LFs before the next marker. Preserve every other byte, including CRLF, indentation, embedded JSON, Markdown fences and the absence of a final newline. Never trim, extract a plausible substring, strip closing tool tags or try the ordinary array decoder on R3.
+
+**Admission and evidence.** Use the shell hashing boundary for exact replacement bytes and the pure §25 projection for assembly. Validate the reconstructed events with the canonical Zod schema and the complete contextual batch rules. The shell handles only eligible formatting failures. The daemon supplies verified discrepancies and obligations for material correction only after complete STAGE batch admission. Apply the same encoding and admission path to a complete replacement, with the prescribed follow-up projection and permissions.
+
+For current evidence verification use the dispatch renderer with the captured context and each request's own ID. Reproduce the exact request bytes, including the operation-free projection for format repair or the narrowed projection and verified feedback for material correction. Check them against the original capture and verify submission links, sequence, session, trigger, model and binding under GW-DOC-CANONICAL-CONTRACTS §§21, 26 and 34.6. Verify historical evidence from the original immutable bytes, hashes and links without rendering a new request or decoding retired responses.
 
 Keep transport success separate from Order admission. On batch rejection or material failure retain only the evidence permitted by GW-DOC-CANONICAL-CONTRACTS §34.6. Never persist raw rejected output, expose it as a draft or turn it into operator input.
 

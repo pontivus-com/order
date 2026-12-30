@@ -38,7 +38,7 @@ Apply the [verification contract](#verification-contract) to the integrated chan
 
 ### A5 — Integrate the Readiness response
 
-Start after the [chapter 6 authority amendments](solution-design-addendum.md#6-readiness-response-encoding). Use the existing shared checkout. The following custody replaces the chapter 5 allocation for A5.
+Implement [chapter 6](solution-design-addendum.md#6-readiness-response-encoding) under its cited contracts in the existing shared checkout. The following custody replaces the chapter 5 allocation for A5.
 
 1. **Core subagent** owns `src/core/provider-contract.ts` and any required reuse of field schemas in `src/core/contracts.ts`. Derive the header projection, contextual tag selection and pure assembly together. Share the exact inputs and failure distinctions with the coordinator and transport owner first.
 2. **Coordinator** owns `src/daemon/stage.ts` and `src/daemon/stage-prompt.ts`. Bind the shared captured inputs, remove conflicting R3 output instructions and preserve original correction obligations. **Transport subagent** owns `src/shell/opencode-turn.ts` and `src/daemon/provider-invocation.ts`. In parallel implement rendering, strict framing, body hashing, error routing and identical evidence reconstruction for all three request kinds.

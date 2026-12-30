@@ -122,57 +122,18 @@ Use GW-DOC-CANONICAL-CONTRACTS §11.2 to carry the required owners and registrat
 
 ### 6. Readiness response encoding
 
-**Scope and authority.** This proposal covers only STAGE turns in R3, including conversation, reassessment and both existing follow-up kinds. Before implementation amend GW-DOC-CANONICAL-CONTRACTS §25 for encoding, reconstruction and failure selection, align §37.2 with the provider's key and source selection and keep §§10–11.2 authoritative for the reconstructed values. Amend GW-DOC-OPENCODE-INTEGRATION-V1 §9 for rendering and decoding. Until then the JSON-array-only contract applies. Other stages and roles keep their current wire format and admission rules.
+**Scope and authority.** Integrate only STAGE turns in R3, including conversation, reassessment and both existing follow-up kinds. Apply [GW-DOC-CANONICAL-CONTRACTS §25](../../../contracts/canonical-contracts.md#25-provider-semantic-output) for projection, reconstruction and failure selection, §37.2 for registration and [GW-DOC-OPENCODE-INTEGRATION-V1 §9](../../../architecture/opencode-integration.md#9-semantic-output) for rendering, framing and readback. Other stages and roles keep their current wire format and admission rules.
 
 In AWB attempts 16 and 17 all five document strings decoded individually. One reply had trailing tool markup. The other put registration inside the edit list. Both formatting retries repeated the original bytes. Keep the short decisions together and finish their structure before any document body. This reduces nesting across long text. It cannot guarantee a well-formed response or a substantively correct review.
-
-#### One response with exact boundaries
-
-Use the existing completed assistant text, joined without inserted separators. The first line is a compact JSON array projected from the permitted events below. Follow it with zero or more complete UTF-8 documents and a mandatory end marker. Order renders the exact markers in the request. For each submission let `T` be the first 32 lowercase hex digits after `msg_` in its existing deterministic prompt ID. The marker is a delimiter only. Session, trigger and submission evidence still establish identity.
-
-~~~text
-response = header *( LF marker LF body ) LF "@@" T " END"
-marker   = "@@" T " " owner
-owner    = "R3" / "R1" / "R2" / "DESIGN" / "PLAN"
-~~~
-
-Quoted strings are case-sensitive ASCII. LF is one byte. End immediately after `END`. Scan only at line starts. Reserve lines beginning with the exact `@@T` prefix for this request. Require the expected labels once, in order, with no other reserved lines. Reject collisions, malformed markers, missing boundaries and trailing bytes. Strip only the framing LF on each side of a marker. A body ending in LF therefore has two LFs before its next marker. Preserve every other byte, including CRLF, indentation, code fences, embedded JSON and the absence of a final newline. Never trim, infer sections from Markdown, extract a plausible substring or strip tool markup from R3. A formatting retry has its own token.
-
-#### Who supplies each value
-
-Derive the header schema and decoder together from the admitted STAGE projection in `core/provider-contract.ts`. Select R3 from `stageCompletion.stage` before dispatch. Preserve the original event order, tag and required fields except for the substitutions below. Apply them to both required and allowed properties, including nested fields. Keep the canonical event schema for the assembled result. Never emit the full event schema alongside the header schema or store the header as a second proposal.
-
-| Reviewer supplies | Order supplies |
-|---|---|
-| For an assessment, the proposal tag, rationale, `assessment.result` and `assessment.edits` as an ordered array of owner names. Supply the R3 body first, then one body per named owner in R1, R2, DESIGN, PLAN order. | Resolve the unique R3 tuple and each named owner from the captured `editBases`. Fill role, layer, path, base hash, edit ArtifactRef, content and captured superseded head including null. Reject duplicate, unavailable or ambiguous targets. |
-| When required, `scopeEvidence.deviations` including explicit empty lists, and the existing question task reference only where allowed. | Bind the admitted Work request hash. Retain the current range, task and section checks. |
-| Optional proposal-level `registrationRequest` entries selecting key and source path. | Bind each source digest from the captured selected P3 material, using the proposed R2 bytes when that source is replaced. Reuse the current declaration, eligibility and manifest checks. Never infer applicability from a missing binding. |
-| Existing chat, evidence, observation and question fields under the admitted event grammar. | Preserve the complete batch. Never infer intent, a verdict, consent or a message from a body or an omitted field. |
-
-Explanation and question turns carry no document bodies. CLEAR and registration-only FINDINGS each declare an empty edit list and carry the review alone. Missing edits never imply CLEAR. Chapter 5 determines whether the proposed changes suffice. Only Order derives dependent revalidations.
-
-Align the R3 tag list, generated schema and decoder with the R3 prompt. Narrow the generic STAGE set to `AGENT_MESSAGE_FINAL`, `HUMAN_INPUT_REQUESTED`, `ARTIFACT_PROPOSAL_CREATED` and `OBSERVATION_RECORDED`. Exclude assistance completion and outcome tags from R3 provider output without changing human controls. Keep the stage batch rules for conversational anchors, questions and proposals. The correction projection admits only one FINDINGS proposal and one nonblank final message.
 
 #### Integration, evidence and recovery
 
 1. **Capture once.** In `stage.ts` share the same immutable selected P3 paths and digests with the existing prompt comparison and response projection. Preserve them, the source hash when applicable, offered bases, draft head and evidence through `operationFreeProjection` and correction narrowing. Preserve null as an explicit absent head or base. Fail a missing required capture before dispatch. Never fill an omitted identity from newly read project state.
 2. **Render once per request.** Keep facts and review instructions in `stage-prompt.ts`. Remove R3 instructions to echo tuples, supersession, source hashes, embedded content and registration triples from the common stage prompt, decision text and correction prompt. Keep those facts available as context. In `opencode-turn.ts` render only the projected fields, allowed labels, ordering and exact markers for the actual prompt ID. Use the same renderer for productive work, format repair and material correction with their respective projections. No additional session or per-document calls.
-3. **Decode and assemble.** In the shell separate the header and bodies before the generic JSON-array parser or closing-tag cleanup can run. Detect duplicate object keys at every depth by decoded name before lossy JSON object construction. Reject invalid Unicode before UTF-8 encoding. Supply the exact R2 body digest through the existing shell hashing boundary when R2 is replaced. Core resolves the declared sources against the capture, substitutes that digest only for the matching selected R2 path and assembles complete events. Reject missing, conflicting or unselected sources. Keep core free of file reads and shell imports. Preserve non-R3 decoding, including the existing OpenCode framing check.
+3. **Decode and assemble.** In `core/provider-contract.ts` select §25 from `stageCompletion.stage` and derive the R3 tag list, header schema and decoder together. In the shell apply §9 before the generic JSON-array parser or closing-tag cleanup can run. Pass the R2 body digest when present to pure assembly alongside the captured inputs. Keep core free of file reads and shell imports. Preserve non-R3 decoding.
 4. **Admit once.** Apply canonical parsing and contextual checks to the whole result. Return it to the existing stage batch, freshness, registration and `validateReadinessEdits` checks. Compare current authority and draft identity against the captured values. Keep registration preparation and dependent revalidation at their existing owners. Persist only the fully admitted canonical batch. Consent hashes, document previews, publication, settlement and fresh reassessment consume those events unchanged. No browser, SQLite or historical event decoder sees wire data.
-5. **Prove the request.** In `provider-invocation.ts` use the dispatch renderer in `readConfirmedProviderTurnEvidence` for the productive ID, repair ID with the operation-free projection, or correction ID with the narrowed projection and verified discrepancies. Re-derive each token and compare exact request bytes, capture links, ordering, hashes, session and model. A substituted request fails even if otherwise equivalent. Retain the existing feedback evidence sections. Historical inspection continues to pass a null prompt and verify original captures. No retained shape change, conversion or historical re-rendering follows from this encoding alone.
-
-#### Failure selection
-
-Use the failed validation step to select recovery. Split the current broad parse catch so an admission failure cannot be retried as formatting. Preserve safe diagnostics under §34.6 without rejected text or parser excerpts.
-
-| First failure | Existing action |
-|---|---|
-| Malformed encoding, duplicate JSON keys, missing or broken framing, or a missing declared body | FORMAT_REPAIR may request a complete re-encoding under its own markers. Preserve content bytes. |
-| Well-formed but forbidden field or event, identity override, duplicate or unoffered owner, extra or reordered body, invalid selection or contradictory batch | Reject the whole response without a follow-up. Distinguish an unknown label from a damaged delimiter. |
-| Intact admitted batch with an eligible omission, including a required owner absent from both declaration and bodies | Use chapter 5 R3_CORRECTION. Compare the reconstructed registration triples, required owners and citations with the original obligations. If a revised R2 changes a previously requested registration digest, refuse that replacement under §11.2. Only a fresh review can change that obligation. |
-| Changed inputs, cancellation, uncertain submission or interruption | Preserve the existing currentness and recovery disposition. Never reinterpret these as provider formatting errors. |
-
-Retain the single follow-up limit across both kinds. Never combine replies or reuse a previous response token. A failed replacement leaves the prior revision in history and the WorkItem in R3.
+5. **Prove the request.** In `provider-invocation.ts` reuse the dispatch renderer in `readConfirmedProviderTurnEvidence` for each current request. Retain the feedback evidence sections and the null-prompt historical inspection path. This encoding alone requires no retained shape change or conversion.
+6. **Route failures.** Split the broad parse catch in `opencode-turn.ts` at the §25 boundary. Preserve safe §34.6 diagnostics without rejected text or parser excerpts. Apply chapter 5 to eligible material failures. Compare reconstructed triples in `replacementGaps`. A changed registration digest requires a fresh review. A failed replacement leaves the prior revision in history and the WorkItem in R3.
 
 ## Decisions/rationale/rejected alternatives
 
@@ -192,7 +153,7 @@ Before publication reject stale or incomplete sets without writes. On interrupti
 
 ### Implementation tasks
 
-The [implementation plan](implementation-plan.md#readiness-refactoring) owns A1–A4 for chapter 5 and [A5](implementation-plan.md#a5--integrate-the-readiness-response) for chapter 6. A5 depends on the canonical amendments identified above.
+The [implementation plan](implementation-plan.md#readiness-refactoring) owns A1–A4 for chapter 5 and [A5](implementation-plan.md#a5--integrate-the-readiness-response) for chapter 6.
 
 ### Behavioral checks
 
