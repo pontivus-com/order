@@ -21,7 +21,7 @@ import {
   type StageRunInteraction,
 } from "../../src/core/stage-admission";
 import type { CurrentAttentionTag, MaterialPresentationState } from "../../src/core/workflow-observation";
-import { StageRunMaterial, useProposalEligibility } from "./ActivityWorkspace.tsx";
+import { StageRunMaterial } from "./ActivityWorkspace.tsx";
 import { DocumentChangeView, RegistrationChange } from "./DocumentChangeView.tsx";
 import { ReadOnlyLifecycleDocumentMaterial } from "./DocumentWorkspace.tsx";
 import { EvidenceViewer } from "./EvidenceViewer.tsx";
@@ -39,7 +39,7 @@ import { workbenchQueryKeys } from "./query-keys.ts";
 import { type ActivityTimelineViewState, eventEvidence, runEventPresentation } from "./run-event-presentation.ts";
 import { installedProjects } from "./settings-queries.ts";
 import type { SubmittedSaveIdentity } from "./useWorkItemCommands.ts";
-import { useReadinessRevision } from "./useWorkItemObservation.ts";
+import { useProposalEligibility, useReadinessRevision } from "./useWorkItemObservation.ts";
 import {
   type ActivityDraft,
   type ActivityDraftUpdate,

@@ -4,15 +4,48 @@ import { canonicalUtf8 } from "../../src/core/canonical.ts";
 import {
   type Approval,
   type ArtifactRef,
+  type Run,
   type RunEvent,
   Sha256Schema,
   type WorkItem,
 } from "../../src/core/contracts.ts";
-import { currentLifecycleOutput } from "../../src/core/stage-admission.ts";
+import { currentLifecycleOutput, proposalEligibilityMatchesCreated } from "../../src/core/stage-admission.ts";
 import { isPreSignoffStage } from "../../src/core/governance.ts";
 import * as api from "./http.ts";
 import { workbenchQueryKeys } from "./query-keys.ts";
 import { resolveAcceptanceSelection, runIsActive, type WorkflowMaterial } from "./workbench-presentation.ts";
+
+export const useProposalEligibility = (
+  created: RunEvent | undefined,
+  runId: Run["id"] | null,
+  sequence: number,
+  enabled: boolean,
+) => {
+  const proof = useQuery({
+    queryKey: workbenchQueryKeys.proposalEligibility(created?.id ?? null, runId, sequence),
+    queryFn: async () => {
+      if (!created || !runId) throw new TypeError("current proposal is unavailable");
+      try {
+        return await api.observeProposalAdoptionEligibility(created.id, runId, sequence);
+      } catch (error) {
+        // A newer event supersedes this exact-sequence observation. The next
+        // poll needs its own proof. A refusal for the current sequence stands.
+        if (api.isCurrentStateConflict(error) && (await api.listRunEvents(runId, sequence)).length > 0) return null;
+        throw error;
+      }
+    },
+    enabled: enabled && !!created && !!runId,
+    retry: false,
+    refetchInterval: 1000,
+    placeholderData: keepPreviousData,
+  });
+  const observed = enabled && proof.isFetchedAfterMount && !proof.isPlaceholderData;
+  const current = observed && proof.isSuccess && proof.data !== null;
+  const matches = current && proposalEligibilityMatchesCreated(created, proof.data ?? undefined);
+  const error =
+    current && !matches ? new Error("The observed proposal differs from the reviewed proposal.") : proof.error;
+  return { proof, matches, error: observed ? error : null };
+};
 
 // The workspace drives polling. The context panel only subscribes to the
 // same observation, including when the panel is opened during a retry.

@@ -1,11 +1,10 @@
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Run, WorkItem } from "../../src/core/contracts.ts";
 
 import {
   type DraftHeadInput,
   deriveProposalDecision,
   proposalDecisionMatchesPhase,
-  proposalEligibilityMatchesCreated,
   type StageRunInteraction,
   stageProposalDecisionIsCurrent,
 } from "../../src/core/stage-admission";
@@ -17,6 +16,7 @@ import { WorkbenchReview } from "./primitives/WorkbenchReview.tsx";
 import { WorkbenchState } from "./primitives/WorkbenchState.tsx";
 import { invalidateWorkbenchMutation, workbenchQueryKeys } from "./query-keys.ts";
 import type { SubmittedSaveIdentity } from "./useWorkItemCommands.ts";
+import { useProposalEligibility } from "./useWorkItemObservation.ts";
 import {
   connectivityNoticeRequired,
   lifecycleArtifactLabel,
@@ -56,7 +56,7 @@ const failureDescription = (error: unknown): string =>
       ? error.message
       : String(error);
 
-const eligibilityRefusal = (error: unknown, unproved: boolean): string => {
+const eligibilityRefusal = (error: unknown): string => {
   if (api.isOrderHttpRequestFailure(error)) {
     switch (error.orderError.code) {
       case "CURRENT_STATE_CONFLICT":
@@ -75,11 +75,7 @@ const eligibilityRefusal = (error: unknown, unproved: boolean): string => {
         return `Adopt is unavailable: authoritative applicability could not be proved. ${error.orderError.message}`;
     }
   }
-  return unproved
-    ? "Adopt is unavailable until authoritative applicability is observed for this exact proposal and Run sequence."
-    : error instanceof Error
-      ? error.message
-      : String(error);
+  return failureDescription(error);
 };
 
 export const ProposalReview = ({
@@ -149,37 +145,17 @@ export const ProposalReview = ({
   const directAdoptionOpen = decisionOpen && proposal?.role === "GOVERNANCE";
   const adoptionRetryOpen =
     ownsDecision && proposalDecisionMatchesPhase(currentDecision, selection.eventId, "ADOPTION_IN_PROGRESS");
-  // Authoritative, read-only pending-adoption proof. Raw target inspection is
-  // never publication eligibility; the browser does not interpret the patch to
-  // grant authority.
-  // The key embeds the 1s-polled Run-event sequence. Keep the last successful
-  // observation mounted while the exact next sequence is in flight so the
-  // refusal surface and controls do not flash on every poll.
-  const eligibilityQuery = useQuery({
-    queryKey: workbenchQueryKeys.proposalEligibility(selection.eventId, currentRunId, expectedSequence),
-    queryFn: () => {
-      if (currentRunId === null) throw new TypeError("proposal owner is unavailable");
-      return api.observeProposalAdoptionEligibility(selection.eventId, currentRunId, expectedSequence);
-    },
-    enabled: proposal !== null && decisionOpen && !mutationsDisabled,
-    retry: false,
-    refetchInterval: 1000,
-    placeholderData: keepPreviousData,
-  });
-  // Retained matching data stays inspectable, but it can never authorize Adopt:
-  // only the response observed for the exact proposal id and Run sequence does.
-  // Placeholder data keeps the refusal mounted; cold absence or a genuine
-  // error with no retained observation is the only pending state.
-  const observedProof = eligibilityQuery.data;
-  const proofBound = proposalEligibilityMatchesCreated(proposalEvent, observedProof);
-  const eligibilityProof =
-    eligibilityQuery.isSuccess && !eligibilityQuery.isPlaceholderData && proofBound && observedProof !== undefined
-      ? observedProof
-      : null;
-  const adoptRefusal =
-    !decisionOpen || eligibilityProof !== null || (eligibilityQuery.data === undefined && eligibilityQuery.isPending)
-      ? null
-      : eligibilityRefusal(eligibilityQuery.error, !eligibilityQuery.isError);
+  const {
+    proof: eligibilityQuery,
+    matches: eligible,
+    error: eligibilityError,
+  } = useProposalEligibility(
+    proposalEvent,
+    currentRunId,
+    expectedSequence,
+    proposal !== null && decisionOpen && !mutationsDisabled,
+  );
+  const adoptRefusal = eligibilityError === null ? null : eligibilityRefusal(eligibilityError);
   const refreshFailures = retainedRefreshFailureCount(eventsQuery, targetQuery, eligibilityQuery);
   const refreshDegraded = connectivityNoticeRequired(refreshFailures);
   const invalidate = (): Promise<void> => invalidateWorkbenchMutation(queryClient, workItem.id);
@@ -194,7 +170,7 @@ export const ProposalReview = ({
       if (action === "REJECT") {
         await api.rejectProposal(selection.eventId);
       } else {
-        if (action === "ADOPT" && (!directAdoptionOpen || eligibilityProof === null))
+        if (action === "ADOPT" && (!directAdoptionOpen || !eligible))
           throw new TypeError("separate GOVERNANCE adoption is not admitted");
         await api.adoptProposal(selection.eventId);
       }
@@ -377,7 +353,7 @@ export const ProposalReview = ({
                     label="Adopt"
                     tone="primary"
                     loading={decision.isPending}
-                    disabled={mutationsDisabled || decision.isPending || eligibilityProof === null}
+                    disabled={mutationsDisabled || decision.isPending || !eligible}
                     onClick={() => decision.mutate("ADOPT")}
                   />
                 ) : null}

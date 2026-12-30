@@ -1,6 +1,6 @@
 import { Selector } from "@astryxdesign/core/Selector";
 import { TextInput } from "@astryxdesign/core/TextInput";
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { canonicalJson } from "../../src/core/canonical.ts";
 import type {
@@ -46,6 +46,7 @@ import { WorkbenchSectionHeader } from "./primitives/WorkbenchSectionHeader.tsx"
 import { WorkbenchState } from "./primitives/WorkbenchState.tsx";
 import { WorkbenchStatus } from "./primitives/WorkbenchStatus.tsx";
 import { workbenchQueryKeys } from "./query-keys.ts";
+import { useProposalEligibility } from "./useWorkItemObservation.ts";
 import { RunEventTimeline } from "./RunEventTimeline.tsx";
 import { type ActivityTimelineViewState, conversationRunEvents } from "./run-event-presentation.ts";
 import type { SubmittedSaveIdentity } from "./useWorkItemCommands.ts";
@@ -97,34 +98,6 @@ const actionFailureDescription = (error: unknown): string =>
     : error instanceof Error
       ? error.message
       : String(error);
-
-export const useProposalEligibility = (
-  created: RunEvent | undefined,
-  runId: Run["id"] | null,
-  sequence: number,
-  enabled: boolean,
-) => {
-  const proof = useQuery({
-    queryKey: workbenchQueryKeys.proposalEligibility(created?.id ?? null, runId, sequence),
-    queryFn: () => {
-      if (!created || !runId) throw new TypeError("current proposal is unavailable");
-      return api.observeProposalAdoptionEligibility(created.id, runId, sequence);
-    },
-    enabled: enabled && !!created && !!runId,
-    retry: false,
-    refetchInterval: 1000,
-    placeholderData: keepPreviousData,
-  });
-  return {
-    error: proof.error,
-    matches:
-      enabled &&
-      proof.isSuccess &&
-      proof.isFetchedAfterMount &&
-      !proof.isPlaceholderData &&
-      proposalEligibilityMatchesCreated(created, proof.data),
-  };
-};
 
 const DECISION_STAGES = [
   "R1",

@@ -112,7 +112,13 @@ export const observeStageAuthorityCurrentness = async (
     !settled ||
     before.run === null ||
     (await stageSessionMaterialIsCurrent(runtime, before.workItem, before.run, resolution.context));
-  if (canonicalJson(stageAuthorityIdentity(runtime, workItemId, stage, expectedRunId)) !== canonicalJson(before))
+  // Live activity can arrive during this read. Keep the full history for
+  // interaction, reconciliation and every command's sequence check.
+  const authoritySnapshot = ({ workItem, run, events }: typeof before) =>
+    canonicalJson({ workItem, run, events: events.filter(({ event }) => event.tag !== "AGENT_ACTIVITY_RECORDED") });
+  if (
+    authoritySnapshot(stageAuthorityIdentity(runtime, workItemId, stage, expectedRunId)) !== authoritySnapshot(before)
+  )
     throw new TypeError("stage authority observation changed during proof");
   if (resolution.staleStage !== null)
     throw staleAuthorityFailure(resolution.staleStage, "current upstream stage authority is stale");
