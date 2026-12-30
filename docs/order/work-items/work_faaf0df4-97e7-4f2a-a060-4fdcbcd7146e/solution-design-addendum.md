@@ -129,22 +129,20 @@ In AWB attempts 16 and 17 all five document strings decoded individually. One re
 
 #### Integration, evidence and recovery
 
-1. **Capture once.** In `stage.ts` share the same immutable selected P3 paths and digests with the existing prompt comparison and response projection. Preserve them, the source hash when applicable, offered bases, draft head and evidence through `operationFreeProjection` and correction narrowing. Preserve null as an explicit absent head or base. Fail a missing required capture before dispatch. Never fill an omitted identity from newly read project state.
-2. **Render once per request.** Keep facts and review instructions in `stage-prompt.ts`. Remove R3 instructions to echo tuples, supersession, source hashes, embedded content and registration triples from the common stage prompt, decision text and correction prompt. Keep those facts available as context. In `opencode-turn.ts` render only the projected fields, allowed labels, ordering and exact markers for the actual prompt ID. Use the same renderer for productive work, format repair and material correction with their respective projections. No additional session or per-document calls.
-3. **Decode and assemble.** In `core/provider-contract.ts` select §25 from `stageCompletion.stage` and derive the R3 tag list, header schema and decoder together. In the shell apply §9 before the generic JSON-array parser or closing-tag cleanup can run. Pass the R2 body digest when present to pure assembly alongside the captured inputs. Keep core free of file reads and shell imports. Preserve non-R3 decoding.
-4. **Admit once.** Apply canonical parsing and contextual checks to the whole result. Return it to the existing stage batch, freshness, registration and `validateReadinessEdits` checks. Compare current authority and draft identity against the captured values. Keep registration preparation and dependent revalidation at their existing owners. Persist only the fully admitted canonical batch. Consent hashes, document previews, publication, settlement and fresh reassessment consume those events unchanged. No browser, SQLite or historical event decoder sees wire data.
-5. **Prove the request.** In `provider-invocation.ts` reuse the dispatch renderer in `readConfirmedProviderTurnEvidence` for each current request. Retain the feedback evidence sections and the null-prompt historical inspection path. This encoding alone requires no retained shape change or conversion.
-6. **Route failures.** Split the broad parse catch in `opencode-turn.ts` at the §25 boundary. Preserve safe §34.6 diagnostics without rejected text or parser excerpts. Apply chapter 5 to eligible material failures. Compare reconstructed triples in `replacementGaps`. A changed registration digest requires a fresh review. A failed replacement leaves the prior revision in history and the WorkItem in R3.
+1. **Capture.** Share the selected P3 paths and digests, source hash, offered bases, draft head and evidence between prompt and response projection. Preserve explicit absence through both follow-ups. Fail before dispatch if a required value is missing.
+2. **Encode and decode.** Core derives the R3 header schema and decoder from the same allowed events. The shell renders each request with its own markers, reads the ordered bodies and hashes the R2 body when present. Core assembles the events using captured identities. Never ask the reviewer to echo them or run R3 through generic array cleanup.
+3. **Validate.** Check the complete batch against current authority, draft, registration and `validateReadinessEdits`. Reuse `replacementGaps` for reconstructed registrations. Changed digests require fresh review. Only admitted events reach preview, consent and publication.
+4. **Recover.** Classify failures under §25 and retain safe §34.6 evidence. Reuse the dispatch renderer for current request verification and the existing inspection path for historical bytes. Failed correction preserves history and leaves the WorkItem in R3.
 
 ### 7. Effective Readiness review
 
 At `4436d8c5`, the packaged R3 prompt directs a verdict or return and the planning skill limits the review to reporting. The runtime selector shares earlier lifecycle instructions with signed execution. Updating the final response format alone leaves these competing directions in the assembled request. The stopped v3 adoption path replaces known skills but leaves the saved prompt unchanged.
 
-**Select by purpose.** Apply GW-DOC-LIFECYCLE-CONTEXT §6 at the existing authority selector. Supply current stage decisions to the reviewer, preserve pinned artifact obligations as evidence and leave the signed closure intact. Use the same selection at installation and Run admission. Orient the shipped method to the requested output, proposed complete corrections and evidence due now. The assigned skill cannot grant write access. GW-DOC-CANONICAL-CONTRACTS §31 retains the review headings. Chapter 6 alone renders the response contract.
+**Instructions.** Select the current review rules under GW-DOC-LIFECYCLE-CONTEXT §6 at installation and Run admission. Keep pinned artifact evidence and signed execution distinct. The shipped prompt and skill require complete proposed corrections without direct writes. Preserve §31 headings and use chapter 6 for output.
 
-**Adopt at upgrade.** Apply GW-DOC-INSTALLATION-READINESS and GW-DOC-CANONICAL-CONTRACTS §35.12 at the existing stopped converter. Select the current effective method when starting a new review or independent reassessment. Retain the bound method through dialogue and recovery within a Run. No stored WorkItem or historical request needs rewriting.
+**Upgrade.** Adopt the shipped definitions through the stopped installer under GW-DOC-CANONICAL-CONTRACTS §35.12. New reviews and independent reassessments select the current method. Dialogue and recovery keep the Run’s bound method. No WorkItem conversion is needed for this change.
 
-**Recover by validation result.** The shell can restore framing while the resulting batch still lacks required edits. The daemon currently excludes that case at dispatch and evidence readback. Use one pure §25 decision at both boundaries, with §21 guarded capture and §34.6 evidence. Re-enter the same material comparison on the successfully decoded proposal. The formatting step has no authority to add missing content. Only a fully admitted revision reaches the existing consent path.
+**Recovery.** Successful formatting can leave missing edits. Evaluate the decoded proposal with the existing material validator. Use the same pure §25 decision for dispatch and evidence verification under §§21 and 34.6. Only material correction may supply omitted content.
 
 ## Decisions/rationale/rejected alternatives
 
@@ -162,9 +160,7 @@ Before publication reject stale or incomplete sets without writes. On interrupti
 
 ## Validation obligations
 
-### Implementation tasks
-
-The [implementation plan](implementation-plan.md#readiness-refactoring) retains chapter 5 as the baseline. [A5](implementation-plan.md#a5--integrate-the-readiness-response) implements chapter 6 and [A6](implementation-plan.md#a6--align-readiness-instructions-upgrade-and-recovery) implements chapter 7 together. Establish the [verification baseline](implementation-plan.md#verification-baseline-before-signing) before signing under GW-DOC-CANONICAL-CONTRACTS §§37.7 and 40. Keep independent wire examples and protected provider fixtures outside the implementation candidate. Exercise one current R3 encoding without a fallback for old test responses.
+The [implementation plan](implementation-plan.md#readiness-refactoring) combines [A5](implementation-plan.md#a5--integrate-the-readiness-response) and [A6](implementation-plan.md#a6--align-readiness-instructions-upgrade-and-recovery) in one change.
 
 ### Behavioral checks
 
