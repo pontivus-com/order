@@ -17,7 +17,7 @@ Order can treat a proposed Readiness correction as an authorized publication dur
 
 ## Expected behavior
 
-Document the exact causes, minimum integrated corrections and bounded regression coverage in a dedicated implementation plan. This request covers investigation and planning only.
+Prepare four executable tasks for the minimum corrections to publication, document validation, human decisions and workbench feedback. After approval, keep Readiness corrections separate from Advance, align authoring checks with the reviewed documents, preserve valid review decisions across provider loss and display document-only Plans correctly.
 
 ## Reproduction/evidence
 
@@ -29,4 +29,4 @@ Preserve human control of scope, publication and phase selection, durable docume
 
 ## Impact/context
 
-Target Order 0.6.0 on `release/v0.6.0`. No product changes, live workflow operations, test changes or new environments are authorized by this request.
+Target Order 0.6.0 on `release/v0.6.0`. The current request defines the tasks and verification obligations. Execution requires separate approval. Exclude test changes, new environments and unrelated capabilities.

@@ -1,7 +1,7 @@
 <!-- Order template: defect-plan-v2; authority: GW-DOC-LIFECYCLE-CONTEXT-V2, GW-DOC-CANONICAL-CONTRACTS-V2, GW-DOC-SPECIFICATION-STANDARD-V2, GW-DOC-SYSTEMS-GOVERNANCE-PYRAMID-V1, GW-DOC-WORK-LIFECYCLE, GW-DOC-LIFECYCLE-CONTEXT, GW-DOC-TECHNICAL-ARCHITECTURE, GW-DOC-CANONICAL-CONTRACTS, GW-DOC-WORKBENCH-UX, GW-DOC-MINIMUM-CHANGE, GW-DOC-VALIDATION-STANDARD, GW-DOC-AGENT-OPERATING-RULES, GW-FR-096-LIFECYCLE-AUTHORITY-DISPOSITION, GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW -->
 # Implementation plan for workflow integrity through Readiness
 
-**Unsigned planning document** · [Work request](work-request.md) · Order 0.6.0 · `release/v0.6.0`
+**Unsigned execution plan** · [Work request](work-request.md) · Order 0.6.0 · `release/v0.6.0`
 
 The highest-risk defect is a consent error. A reviewer can propose adding a project requirement binding. Choosing **Advance** can write that binding even though the human never chose **Accept findings**. Fix the selection of authorized effects first. Then align the evidence used to enable, execute and recover each decision.
 
@@ -9,7 +9,16 @@ All line references use `3c64ca3938911d5b88416376b353aec738c0f297`. The findings
 
 ## Root-cause remediation tasks/dependencies/objectives
 
-Implement A and B before wiring the decisions in C and their workbench consumers in D. Verify settlement and recovery across the integrated change.
+Sections A–D explain the defects. The four task IDs below assign the changes by independently verifiable behavior. The canonical block owns exact file scopes and gate bindings. Each row limits edits within those files. Under GW-DOC-CANONICAL-CONTRACTS §7 every task starts from the same Approval baseline.
+
+| planTaskId | Independent on Approval.baselineCommit | Task-local refs/concern scope | Ordering-only dependsOn + rationale | Physical forecast + semantic owner/effect boundary | Independent gateIds/validation + safe overlap |
+|---|---|---|---|---|---|
+| R3-ACTIONS | Yes | A, B citations and R3 coverage, D R3 observation and dispatch | None | Core publication selection, daemon proof and settlement, R3 actions in the two workspaces | Registration, consent and recovery gates. Run first among shared writers. |
+| AUTHORING-PROOF | Yes | B upstream validation, D upstream feedback | R3-ACTIONS serializes shared settlement and Activity edits | R2, DESIGN and PLAN branches only, plus the shared refusal notice | Intent and registration gates. Exercise pre-R3 documents without a reviewer. |
+| REVIEW-CURRENCY | Yes | C and D decision visibility | AUTHORING-PROOF serializes remaining settlement edits | Core target currency, unreachable artifact assignment and WorkItem decision controls | Readiness UI and review gates. Use an already settled CLEAR review for provider loss. |
+| PLAN-INSPECTION | Yes | D authoring Plan inspection | None | DocumentWorkspace task inspection only | Document review and delivery boundary gates. Disjoint from the other writers. |
+
+Dependencies prevent simultaneous edits to shared files. No task imports another candidate's changes. Keep existing call signatures between tasks. If a correction requires another candidate's implementation, stop for replanning under §7. Do not duplicate its logic.
 
 ### A. Restrict publication to the human decision
 
@@ -55,7 +64,7 @@ Keep `decisionTargetIsCurrent`'s rejection of a bare R3 artifact. Remove the unr
 
 **Defect.** `src/daemon/stage-settlement.ts:154–195` applies delivery admission to R3 proposal observation. `ui/src/useWorkItemObservation.ts:140–187` verifies revision and base bytes, but `ReadinessWorkspace.tsx:699–714` submits repair without matching §18 eligibility. Sharing the current delivery check would block the correction that makes delivery possible.
 
-**Shared observation.** The §18 query has no action selector. Preserve its parameters and unchanged CREATED response. Share the daemon's read-only proposal proof across both commands. Bind it to the proposal, current Run and sequence, check the common identities in C and discard superseded observations. Select publication availability from A for the operation being proved. A conflict confined to one operation must never authorize or veto the other.
+**Shared observation.** The §18 query has no action selector. Preserve its parameters and unchanged CREATED response. Share the daemon's read-only proposal proof across both commands. Bind it to the proposal, current Run and sequence, consume the existing stage decision owner and discard superseded observations. Select publication availability from A for the operation being proved. A conflict confined to one operation must never authorize or veto the other.
 
 **Accept findings.** For R3 FINDINGS use the existing §18 query to prove every proposed member, its current base, the resulting package under REVIEW and REPAIR availability. Require matching success in `ReadinessWorkspace.tsx:699–714` before consent. Retain the diff, manifest freshness and unsent-message guards. Repeat the proof under the set guards. An empty current PLAN cannot prevent a valid correction.
 
@@ -80,7 +89,7 @@ Follow GW-P1-FCIS, GW-P1-SOC and GW-P1-DRY under GW-DOC-TECHNICAL-ARCHITECTURE �
 
 ## Expected production and test/validation surface
 
-Limit production changes to the named owners in A–D and their affected callers. Inspect `ui/src/ReadinessWorkspace.tsx:225–277,699–714,780–850` for consent and diff presentation. Preserve `src/daemon/artifact-commands.ts:61–90,127–245` and `src/daemon/stage-save.ts:184–215` unless a regression identifies a specific failure. No test edits are allocated.
+Only the exact paths in each task's scope are writable. Keep source and Save handling, lifecycle transitions, approval, contracts, registration validation, task parsing, test fixtures and gate definitions outside the change. Report an uncovered bypass or required out-of-scope change to its owner before widening scope. No test edits are allocated.
 
 ## Incorrect behavior to delete/replace
 
@@ -96,7 +105,16 @@ One coordinated change across core, daemon and workbench. No new persistent stat
 
 ## Verification contract including reproduction/regression/preservation
 
-Use the following bounded cases for future verification under GW-DOC-AGENT-OPERATING-RULES. Existing test names identify partial coverage only. No execution or test authoring is requested here.
+Apply GW-DOC-AGENT-OPERATING-RULES. Gate IDs below resolve through `pontivus-order.toml`. Run only authorized checks. No test execution or authoring is requested now. Each task requires typecheck and build on its candidate. At each change of owner check types and review the dependency direction before proceeding. Reuse unchanged results only for identical material.
+
+| Task | Ordered changes and architecture checkpoints | Required observations from the matrix |
+|---|---|---|
+| R3-ACTIONS | Select effects, check guards and recovery against that selection, bind exact citation bases and both command proofs, then wire the R3 controls. Confirm the observer performs no writes. | Registration alone, Citation alone, Combined, Correctable package, Correction unavailable, Registration consent, Interrupted publication, Reassessment |
+| AUTHORING-PROOF | Share existing upstream validation between observation and command without retaining artifacts during reads. Then expose refusals inline. Compare the same bytes and source identity at both boundaries. | Intent and Save, Authority, Coverage |
+| REVIEW-CURRENCY | Separate core identity from conversational consent, remove the dead assignment, then consume the core decision in the workbench. Check that invalidated lineage remains unusable. | Dialogue, Provider loss |
+| PLAN-INSPECTION | Select REVIEW at inspection and render the valid empty state. Verify that no delivery admission call changes. | Plan inspection, Execution boundary |
+
+For each criterion retain the bound gate results and independent review of the exact candidate against its assigned observations. Existing gates provide partial evidence. Require direct evidence for uncovered outcomes, including the two independent actions, refusal parity, provider loss and the empty viewer. A build alone cannot prove them. Identify any unavailable proof before sign-off and keep the criterion open. No new gate or harness is authorized.
 
 | Case | Setup and action | Required observation |
 |---|---|---|
@@ -118,12 +136,96 @@ Use the following bounded cases for future verification under GW-DOC-AGENT-OPERA
 
 For recovery compare the original consent, resulting bytes and dependency edges through `src/daemon/authority.ts:1100–1195`, `src/daemon/proposal-publication.ts:718–770` and `src/daemon/stage.ts:1142–1246`. Use existing settlement proofs. Do not replay preview on partially published files or add a parallel validator.
 
-Existing anchors in `tests/` include `readiness-intent.test.ts` (`R2-INTENT-TRACE`), `readiness-registration.test.ts` (`R3-REGISTRATION`, `R3-REGISTRATION-RECOVERY`) and `readiness-scope.test.ts` (`R3-DOCUMENT-REVIEW`, `R3-DELIVERY-BOUNDARY`, `R3-MIXED-SCOPE`). Compare Advance and Accept findings on equivalent starting material.
+**Evidence limits.** Compare Advance and Accept findings on equivalent starting material. Registration and recovery gates exercise the consent path. Inspect the ordinary Advance intent and unchanged manifest separately. The R2 intent gate checks source binding. Compare observer and command refusals on the same incomplete Design and Plan to establish parity. The review gate exercises successor failure. Verify provider loss after an already settled assessment separately. Document-review and delivery gates check the execution boundary. Inspect the authoring viewer itself for both empty and malformed blocks.
 
 ## Canonical order-tasks block
 
-The requested deliverable is this plan. No implementation work is delegated by this document.
+These definitions replace the planning-only block. Execution remains subject to review and final approval of the exact package.
 
 ```order-tasks
-{"version":1,"tasks":[]}
+{
+  "version": 1,
+  "tasks": [
+    {
+      "id": "R3-ACTIONS",
+      "objective": "Bind R3 observation, consent, publication and restart to the selected action. Prove citations against original bytes. Advance publishes only the review and validates current delivery. Accept findings alone publishes corrections and permits one reassessment.",
+      "dependsOn": [],
+      "scope": [
+        "src/core/stage-admission.ts",
+        "src/daemon/proposal-publication.ts",
+        "src/daemon/registration.ts",
+        "src/daemon/stage-settlement.ts",
+        "ui/src/ActivityWorkspace.tsx",
+        "ui/src/ReadinessWorkspace.tsx"
+      ],
+      "exclusions": [],
+      "changeSurface": [
+        "src/core/stage-admission.ts",
+        "src/daemon/proposal-publication.ts",
+        "src/daemon/registration.ts",
+        "src/daemon/stage-settlement.ts",
+        "ui/src/ActivityWorkspace.tsx",
+        "ui/src/ReadinessWorkspace.tsx"
+      ],
+      "concernIds": ["core", "daemon", "ui"],
+      "authorityRefs": ["GW-P1-FCIS", "GW-P1-DRY", "GW-DOC-TECHNICAL-ARCHITECTURE", "GW-DOC-CANONICAL-CONTRACTS", "GW-DOC-WORK-LIFECYCLE", "GW-DOC-LIFECYCLE-CONTEXT", "GW-DOC-WORKBENCH-UX"],
+      "acceptanceRefs": ["GW-FR-207-PROPOSAL-AUTHORITY-BOUNDARY", "GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW"],
+      "gateIds": ["typecheck", "build", "r3-registration", "r3-rp-consent", "r3-registration-recovery", "r3-mixed-scope", "r3-rp-review"],
+      "operationIds": [],
+      "criterionProofs": [
+        {"acceptanceRef": "GW-FR-207-PROPOSAL-AUTHORITY-BOUNDARY", "targets": [{"kind": "GATE", "id": "r3-registration"}, {"kind": "GATE", "id": "r3-rp-consent"}, {"kind": "GATE", "id": "r3-registration-recovery"}]},
+        {"acceptanceRef": "GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW", "targets": [{"kind": "GATE", "id": "r3-mixed-scope"}, {"kind": "GATE", "id": "r3-rp-review"}]}
+      ]
+    },
+    {
+      "id": "AUTHORING-PROOF",
+      "objective": "Give R2, Design and Plan proposals the same read-only material checks as Advance, preserve registration and Save behavior, and display the daemon's exact refusal inline without changing R3 decisions.",
+      "dependsOn": ["R3-ACTIONS"],
+      "scope": ["src/daemon/stage-settlement.ts", "ui/src/ActivityWorkspace.tsx"],
+      "exclusions": [],
+      "changeSurface": ["src/daemon/stage-settlement.ts", "ui/src/ActivityWorkspace.tsx"],
+      "concernIds": ["daemon", "ui"],
+      "authorityRefs": ["GW-P1-SOC", "GW-P1-DRY", "GW-DOC-TECHNICAL-ARCHITECTURE", "GW-DOC-CANONICAL-CONTRACTS", "GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM", "GW-DOC-WORKBENCH-UX", "GW-FR-201-OBSERVATIONAL-READS"],
+      "acceptanceRefs": ["GW-FR-096-LIFECYCLE-AUTHORITY-DISPOSITION", "GW-FR-226-WORKFLOW-CRITICAL-FEEDBACK"],
+      "gateIds": ["typecheck", "build", "r2-intent-trace", "r3-registration"],
+      "operationIds": [],
+      "criterionProofs": [
+        {"acceptanceRef": "GW-FR-096-LIFECYCLE-AUTHORITY-DISPOSITION", "targets": [{"kind": "GATE", "id": "r2-intent-trace"}, {"kind": "GATE", "id": "r3-registration"}]},
+        {"acceptanceRef": "GW-FR-226-WORKFLOW-CRITICAL-FEEDBACK", "targets": [{"kind": "GATE", "id": "typecheck"}, {"kind": "GATE", "id": "build"}]}
+      ]
+    },
+    {
+      "id": "REVIEW-CURRENCY",
+      "objective": "Separate current reviewed proposal identity from live conversation checks. Preserve OPEN consent, stale revision rejection and Return. Permit Advance after provider loss with proven current material and eliminate the unreachable bare R3 artifact assignment.",
+      "dependsOn": ["AUTHORING-PROOF"],
+      "scope": ["src/core/stage-admission.ts", "src/daemon/stage-settlement.ts", "ui/src/WorkItemWorkspace.tsx"],
+      "exclusions": [],
+      "changeSurface": ["src/core/stage-admission.ts", "src/daemon/stage-settlement.ts", "ui/src/WorkItemWorkspace.tsx"],
+      "concernIds": ["core", "daemon", "ui"],
+      "authorityRefs": ["GW-P1-CANONICAL-OWNERSHIP", "GW-DOC-TECHNICAL-ARCHITECTURE", "GW-DOC-CANONICAL-CONTRACTS", "GW-DOC-WORK-LIFECYCLE", "GW-DOC-WORKBENCH-UX", "GW-FR-221-READINESS-REVIEW-HIERARCHY"],
+      "acceptanceRefs": ["GW-FR-001-GOVERNED-LIFECYCLE"],
+      "gateIds": ["typecheck", "build", "r3-rp-readiness-ui", "r3-rp-review"],
+      "operationIds": [],
+      "criterionProofs": [
+        {"acceptanceRef": "GW-FR-001-GOVERNED-LIFECYCLE", "targets": [{"kind": "GATE", "id": "r3-rp-readiness-ui"}, {"kind": "GATE", "id": "r3-rp-review"}]}
+      ]
+    },
+    {
+      "id": "PLAN-INSPECTION",
+      "objective": "Inspect authoring Plans with REVIEW, show the valid zero-task state and preserve malformed-block errors and executable delivery checks.",
+      "dependsOn": [],
+      "scope": ["ui/src/DocumentWorkspace.tsx"],
+      "exclusions": [],
+      "changeSurface": ["ui/src/DocumentWorkspace.tsx"],
+      "concernIds": ["ui"],
+      "authorityRefs": ["GW-P1-SOC", "GW-DOC-TECHNICAL-ARCHITECTURE", "GW-DOC-CANONICAL-CONTRACTS", "GW-DOC-MARKDOWN-WORKBENCH", "GW-DOC-LIFECYCLE-CONTEXT", "GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW"],
+      "acceptanceRefs": ["GW-FR-021-MARKDOWN-WORKSPACE"],
+      "gateIds": ["typecheck", "build", "r3-document-review", "r3-delivery-boundary"],
+      "operationIds": [],
+      "criterionProofs": [
+        {"acceptanceRef": "GW-FR-021-MARKDOWN-WORKSPACE", "targets": [{"kind": "GATE", "id": "r3-document-review"}, {"kind": "GATE", "id": "r3-delivery-boundary"}]}
+      ]
+    }
+  ]
+}
 ```
