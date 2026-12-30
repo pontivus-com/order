@@ -196,10 +196,10 @@ For STAGE turns the producer rendering and consumer validator apply the same con
 
 The last rule guarantees a substantive conversational anchor whenever the resulting STAGE interaction is OPEN. A `HUMAN_INPUT_REQUESTED` question is itself the anchor for required input; block/completion turns do not create a reply surface.
 
-**R3 document framing.** After §8 completion concatenate the completed assistant message's text parts in order without separators. Require one response in the following form. Quoted literals are case-sensitive ASCII. LF is one byte. The header is the single-line §25 JSON array. Each body is a complete UTF-8 document.
+**R3 document framing.** After §8 completion concatenate the completed assistant message's text parts in order without separators. Require one response in the following form. Quoted literals are case-sensitive ASCII. LF is one byte. Each event is a single-line §25 JSON object. Order assembles the array in line order. Each body is a complete UTF-8 document.
 
 ~~~text
-response = header *( LF marker LF body ) LF "@@" T " END"
+response = event *( LF event ) *( LF marker LF body ) LF "@@" T " END"
 marker   = "@@" T " " owner
 owner    = "R3" / "R1" / "R2" / "DESIGN" / "PLAN"
 ~~~
@@ -210,7 +210,7 @@ Decode the header strictly. Detect duplicate keys in each object by decoded name
 
 **Admission and evidence.** Use the shell hashing boundary for exact replacement bytes and the pure §25 projection for assembly. Validate the reconstructed events with the canonical Zod schema and the complete contextual batch rules. The shell handles only eligible formatting failures. The daemon supplies verified discrepancies and obligations for material correction only after complete STAGE batch admission. Apply the same encoding and admission path to a complete replacement, with the prescribed follow-up projection and permissions.
 
-For current evidence verification use the dispatch renderer with the captured context and each request's own ID. Reproduce the exact request bytes, including the operation-free projection for format repair or the narrowed projection and verified feedback for material correction. Check them against the original capture and verify submission links, sequence, session, trigger, model and binding under GW-DOC-CANONICAL-CONTRACTS §§21, 26 and 34.6. Verify historical evidence from the original immutable bytes, hashes and links without rendering a new request or decoding retired responses.
+For current evidence verification use the dispatch renderer with the captured context and each request's own ID. Reproduce the exact request bytes, including the operation-free projection and bounded structural diagnostic for R3 format repair or the narrowed projection and verified feedback for material correction. Check them against the original capture and verify submission links, sequence, session, trigger, model and binding under GW-DOC-CANONICAL-CONTRACTS §§21, 26 and 34.6. Verify historical evidence from the original immutable bytes, hashes and links without rendering a new request or decoding retired responses.
 
 Keep transport success separate from Order admission. On batch rejection or material failure retain only the evidence permitted by GW-DOC-CANONICAL-CONTRACTS §34.6. Never persist raw rejected output, expose it as a draft or turn it into operator input.
 

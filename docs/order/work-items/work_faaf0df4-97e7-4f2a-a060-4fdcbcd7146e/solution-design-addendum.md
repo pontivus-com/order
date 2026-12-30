@@ -130,9 +130,9 @@ In AWB attempts 16 and 17 all five document strings decoded individually. One re
 #### Integration, evidence and recovery
 
 1. **Capture.** Share the selected P3 paths and digests, source hash, offered bases, draft head and evidence between prompt and response projection. Preserve explicit absence through both follow-ups. Fail before dispatch if a required value is missing.
-2. **Encode and decode.** Core derives the R3 header schema and decoder from the same allowed events. The shell renders each request with its own markers, reads the ordered bodies and hashes the R2 body when present. Core assembles the events using captured identities. Never ask the reviewer to echo them or run R3 through generic array cleanup.
+2. **Encode and decode.** Core derives the R3 header schema and decoder from the same allowed events. The shell renders each request with its own markers, reads the ordered bodies and hashes the R2 body when present. Core assembles the events from event lines using captured identities and unique literal passages in the offered bases. Never ask the reviewer to echo them or run R3 through generic array cleanup.
 3. **Validate.** Check the complete batch against current authority, draft, registration and `validateReadinessEdits`. Reuse `replacementGaps` for reconstructed registrations. Changed digests require fresh review. Only admitted events reach preview, consent and publication.
-4. **Recover.** Classify failures under §25 and retain safe §34.6 evidence. Reuse the dispatch renderer for current request verification and the existing inspection path for historical bytes. Failed correction preserves history and leaves the WorkItem in R3.
+4. **Recover.** Classify failures under §25 and retain safe §34.6 evidence. Verify recoverable body bytes across re-encoding. Reuse the dispatch renderer for current request verification and the existing inspection path for historical bytes. Failed correction preserves history and leaves the WorkItem in R3.
 
 ### 7. Effective Readiness review
 
