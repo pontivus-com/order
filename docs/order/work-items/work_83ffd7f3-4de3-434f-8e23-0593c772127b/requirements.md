@@ -38,6 +38,12 @@ The [request](work-request.md) requires a deterministic record for each stage. [
 
 Each saved revision is immutable. The workbench displays the exact selected material and the action's settled eligibility. A reviewer can trace a completed obligation back to the signed task, accepted inputs and governing edition after later edits. An installation with only a repository clone has no reconstructed queue or execution history.
 
+### Preservation before simplification
+
+Check each ledger entry against the reviewed [AS IS paths](research.md#affected-producerconsumer-path). Identify the required observable change, existing behavior that must survive, affected callers and the failure or no-effect result. Keep a reference to the governing owner and the evidence for each. Return factual gaps to R1 and product choices to the originating authority before [comparing designs](solution-design/minimum-necessary-architecture.md).
+
+In particular, distinguish document staging from repository identity repair, lifecycle editing from narrative rendering, review proposals from authority registration, and current eligibility from historical inspection. Preserve cancellation, recovery, independent verification and human consent even when the underlying representation changes. A projected saving cannot relax an acceptance criterion.
+
 ## Acceptance criteria
 
 | IDs | Observable result |

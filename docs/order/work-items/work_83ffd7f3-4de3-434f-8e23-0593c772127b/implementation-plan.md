@@ -7,14 +7,14 @@
 
 **Dispatch withheld.** Follow the [solution design meta-plan](solution-design.md#solution-design-meta-plan) starting with [R1 Research](research.md#current-stateabsence). T01–T35, specialist roles, paths, proof groups and the cumulative candidate are provisional forecasts. They do not define the scope of Research or establish that a refactor is necessary.
 
-After design review, derive the delivery plan from the accepted AS IS → TO BE differences. For each proposed change cite the R1 evidence, R2 obligation and reviewed design decision. Remove unsupported steps, retain preservation checks for unchanged behavior and revise dependencies, assignments and verification together. Trace every planned effect back to authority and every required outcome forward to proof before the fresh R3 review. The [adoption decisions](solution-design.md#decisions-required-before-implementation) precede implementation.
+After design review, derive the minimum delivery work from the [accepted AS IS → TO BE differences](solution-design/architecture-differences.md). For each proposed change cite the R1 evidence, R2 obligation and reviewed design decision. Remove unsupported steps, combine duplicate work, retain preservation checks for unchanged behavior and revise dependencies, assignments and verification together. Complete the [minimum-change forecast](#minimum-change-forecast) before A4. The [adoption decisions](solution-design.md#decisions-required-before-implementation) precede implementation.
 
 | Task | Depends on | Action and evidence required to close |
 |---|---|---|
 | A1 | Work request | Submit the P2 row for adoption with [clean cutover](solution-design.md#clean-cutover) and snapshot recovery. Require the adopted product edition before proceeding. |
 | A2 | A1 | Apply the [R2 ledger](requirements.md#functional-authority-disposition-ledger) at the three P3 owner groups. Replace DELTA obligations, preserve REFERENCE obligations and verify human acceptance of the exact Requirements revision. |
 | A3 | A2 | Apply the P4 boundaries including replacement of mandatory converter distribution in §§7 and 33.5. Record the [P5 dispositions](solution-design.md#p5-decision-scope) and adopt the P6 projections including [baseline proof](solution-design.md#approval-identity-and-replay). Verify editions, supersession and manifest bindings together. |
-| A4 | A3, reviewed SD01–SD13 and [V01–V04](#verification-preparation) | Require adopted authority, explicit delivery scope, the [proof bindings](#verification-contract) and independent P1–P7 review of the exact package in both directions. Reject any missing target, unsupported effect or authority mismatch before sign-off. |
+| A4 | A3, reviewed SD01–SD13, minimum-change forecast and [V01–V04](#verification-preparation) | Require adopted authority, explicit delivery scope, the [proof bindings](#verification-contract) and [independent R3 review](readiness-review/minimality-review.md) of the exact package in both directions. Reject any missing target, unsupported effect or authority mismatch before sign-off. |
 
 The coordinator tracks A1–A4 with the named owners. After sign-off, one cumulative candidate contains all implementation steps. Specialist assignments share that candidate under exclusive path custody. They create no separate execution tasks, approval rights or verification exemptions.
 
@@ -98,7 +98,7 @@ Track each T step by its ID in the [handoff](#context-and-handoff) and [completi
 | T32 · S8 | T01–T31, V04 | Confirm all consumers released. Remove retired readers, converters, codecs and obsolete packaging dependencies together. | I8 |
 | T33 · S8 | T32 | Integrate S5 instruction resources and S2 catalog inputs into current-only distribution. | I8 |
 | T34 · S8 | T12, T24, T33 | Verify setup, activation, complete and incomplete restore, rollback and packaged contents. | I8 |
-| T35 · Independent reviewer | T01–T34, I9 entry check | Review the frozen candidate, original authorities, diff, proof and exclusions. Report findings without editing. Return defects to their owners and repeat affected checks and review on changed inputs. | I9 |
+| T35 · Independent reviewer | T01–T34, I9 entry check | Review the frozen candidate, original authorities, proof and exclusions. Perform the [diff reduction review](implementation-plan/diff-reduction-review.md) against the baseline and forecast. Report findings without editing. Return defects to their owners and repeat affected checks and review on changed inputs. | I9 |
 
 ### Context and handoff
 
@@ -130,7 +130,7 @@ These prerequisites belong to the baseline before A4. None authorizes a test edi
 
 ## Expected production and test/validation surface
 
-At the [inventory baseline](solution-design.md#solution-design-meta-plan), `src/daemon/authority.ts` selects verification material across all manifest gates for PLAN and R3. The 50 gates name 14 test or fixture files plus `bun.lock` and `package.json`. The approval gates protect the shared UI fixture even where its own gate lists no material. V04 must check the actual closure again after registration.
+At the [inventory baseline](solution-design.md#canonical-owneraffected-boundaries), `src/daemon/authority.ts` selects verification material across all manifest gates for PLAN and R3. The 50 gates name 14 test or fixture files plus `bun.lock` and `package.json`. The approval gates protect the shared UI fixture even where its own gate lists no material. V04 must check the actual closure again after registration.
 
 The compiler-resolved test graph reaches 22 other files from `external-opencode-api.ts`, 20 from `workflow-browser-journey.test.ts`, 13 from `stage-readiness-repair.test.ts` and eight from `convert-work-items.test.ts` through `workflow-r3-repair-review.test.ts`. These sets overlap. V02 covers provider framing, native journey setup, revision-based repair, registration, publication recovery and historical approval fixtures. Trace each selected case separately. Shared imports alone do not establish a failed assertion. The following direct retirement dependencies require separate authorization under `GW-DOC-AGENT-OPERATING-RULES` before T32.
 
@@ -151,11 +151,13 @@ S8 removes the retired document export from `scripts/installer-tools.ts` and ali
 
 ## Completion evidence
 
-Attach the actual changed surface, verification results, independent review and unresolved issues to the existing evidence streams. Demonstrate the [bidirectional trace](solution-design.md#follow-one-obligation-in-both-directions) from an approved criterion to terminal evidence and back. Include interrupted recovery and both terminal research routes.
+Use the [implementation evidence procedure](implementation-plan/implementation-evidence.md) at the existing checkpoints. Attach the actual changed surface, verification results, independent review and unresolved issues to the existing evidence streams. Demonstrate the [bidirectional trace](solution-design.md#follow-one-obligation-in-both-directions) from an approved criterion to terminal evidence and back. Include interrupted recovery and both terminal research routes.
 
 ## Minimum-change forecast
 
-Expect a new SQLite schema, revised artifact and transport contracts, and removal of lifecycle path configuration. Reuse existing runtime dependencies, writer, decision streams and verification owners. No new service, migration utility, dual storage, provider access to SQLite or alternative task model.
+The provisional forecast includes a new SQLite schema, revised artifact and transport contracts, and removal of lifecycle path configuration. Reuse existing runtime dependencies, writer, decision streams and verification owners. No new service, migration utility, dual storage, provider access to SQLite or alternative task model.
+
+Before A4 use the [forecast method](implementation-plan/minimum-change-forecast.md) to record the expected additions, modifications, deletions, net change and complexity effects here against the reviewed R1 baseline. The affected scope and expected savings are still unmeasured. Explain necessary increases and remove avoidable scope before presenting the package for review.
 
 ## Verification contract
 
