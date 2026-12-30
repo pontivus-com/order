@@ -5,24 +5,24 @@
 
 ## Exact task units/dependencies/objectives
 
-The [adoption decisions](solution-design.md#decisions-required-before-implementation) precede implementation. Complete these tasks with their respective owners.
+**Dispatch withheld.** The [solution design meta-plan](solution-design.md#solution-design-meta-plan) tracks design closure. The steps below forecast the transition while that review is open. The [adoption decisions](solution-design.md#decisions-required-before-implementation) precede implementation.
 
 | Task | Depends on | Action and evidence required to close |
 |---|---|---|
 | A1 | Work request | Submit the P2 row for adoption with [clean cutover](solution-design.md#clean-cutover) and snapshot recovery. Require the adopted product edition before proceeding. |
 | A2 | A1 | Apply the [R2 ledger](requirements.md#functional-authority-disposition-ledger) at the three P3 owner groups. Replace DELTA obligations, preserve REFERENCE obligations and verify human acceptance of the exact Requirements revision. |
 | A3 | A2 | Apply the P4 boundaries including replacement of mandatory converter distribution in §§7 and 33.5. Record the [P5 dispositions](solution-design.md#p5-decision-scope) and adopt the P6 projections including [baseline proof](solution-design.md#approval-identity-and-replay). Verify editions, supersession and manifest bindings together. |
-| A4 | A3 | Require adopted authority, explicit delivery scope, the [proof bindings](#verification-contract) and independent P1–P7 review of the exact package in both directions. Reject any missing target, unsupported effect or authority mismatch before sign-off. |
+| A4 | A3, reviewed SD01–SD13 and [V01–V04](#verification-preparation) | Require adopted authority, explicit delivery scope, the [proof bindings](#verification-contract) and independent P1–P7 review of the exact package in both directions. Reject any missing target, unsupported effect or authority mismatch before sign-off. |
 
 The coordinator tracks A1–A4 with the named owners. After sign-off, one cumulative candidate contains all implementation steps. Specialist assignments share that candidate under exclusive path custody. They create no separate execution tasks, approval rights or verification exemptions.
 
 | planTaskId | independent on Approval.baselineCommit | task-local refs/concern scope | ordering-only dependsOn + rationale | physical forecast + semantic owner/effect boundary | independent gateIds/validation + safe overlap |
 |---|---|---|---|---|---|
-| SQLITE-LIFECYCLE | Yes, on the adopted and signed baseline | R01–R24 across core, foundation, shell, daemon and UI | None. All changes share the storage contract. | I1–I9 in one candidate, limited to the [consumer inventory](solution-design.md#canonical-owneraffected-boundaries) and I8 allocations below | [Verification contract](#verification-contract). No concurrent candidate. |
+| SQLITE-LIFECYCLE | Yes, on the adopted and signed baseline | R01–R24 across core, foundation, shell, daemon and UI | None. All changes share the storage contract. | [T01–T35](#execution-waves) in one candidate with [exclusive custody](#assignment-and-file-custody). Exclude signed verification inputs. | [Verification contract](#verification-contract). No concurrent candidate. |
 
 ## Requirement/design traceability
 
-The [verification contract](#verification-contract) maps R2 IDs to the steps. The After column governs completion and integration. Only the [execution waves](#execution-waves) below permit earlier work on independent portions. Exclude legacy document imports, compatibility readers, new correction permissions, unrelated account changes and delivery automation.
+I1–I9 group [acceptance evidence](#verification-contract). The After column governs integration of each group. The [engineering steps](#execution-waves) govern work within and across groups. Exclude legacy document imports, compatibility readers, new correction permissions, unrelated account changes and delivery automation.
 
 | Step | After | Design and implementation objective | Completion observation |
 |---|---|---|---|
@@ -32,7 +32,7 @@ The [verification contract](#verification-contract) maps R2 IDs to the steps. Th
 | I4 | I3 | [R2](solution-design.md#r2) through [PLAN](solution-design.md#plan) · Connect authority selection, registration, DESIGN coverage and signed task decoding to the same stage inputs. Integrate shared task validation with stage settlement before I5. | The incident's 20 keys resolve. An invalid amendment, stale edition, omitted obligation or incorrect task binding fails at its owner. Selected and proposed revisions use the same validator. |
 | I5 | I4 | [Readiness](solution-design.md#r3) and [publication](solution-design.md#publication-and-interruption) · Integrate complete checks, citations, owner eligibility, guarded decisions, prospective revalidation and interrupted publication recovery. | External findings remain visible. Stale consent changes nothing. Recovery selects the entire authorized set once and starts one reassessment. |
 | I6 | I5 | [Approval](solution-design.md#approval-identity-and-replay) through [terminal inspection](solution-design.md#sign-off-execution-and-terminal-evidence) · Bind the reviewed graph and repository baseline. Load signed tasks and follow proof through independent validation and QA. | Wrong baselines and substituted revisions fail. Later drafts cannot change signed work. No-op, mixed and incomplete candidates settle only as authorized. |
-| I7 | I5 for review actions, I6 for Approval display, S6 settings interface for project controls | [Workbench](solution-design.md#failure-behavior) · Replace lifecycle Git controls and local parsing with structured edits, comparisons, revision-bound observations and action-specific refusals. | Pending refresh, failed polling and out-of-order responses preserve the settled refusal and never enable a stale action. Unsaved local changes survive conflicts. |
+| I7 | I5 for review actions, I6 for Approval display, S8 settings interface for project controls | [Workbench](solution-design.md#failure-behavior) · Replace lifecycle Git controls and local parsing with structured edits, comparisons, revision-bound observations and action-specific refusals. | Pending refresh, failed polling and out-of-order responses preserve the settled refusal and never enable a stale action. Unsaved local changes survive conflicts. |
 | I8 | I2 for storage compatibility, I6 for signed restore, I7 for final packaging | [Cutover and recovery](solution-design.md#clean-cutover) · Align installer, project configuration, manifest and packaged assets. Retire conversion paths and verify consistent backup and isolated restore. | Incompatible state stays untouched. Missing evidence blocks affected work. Restoration preserves approved history without replaying an uncertain effect. |
 | I9 | Integrated I1–I8 | [Validation](solution-design.md#validation-obligations) · Review the integrated candidate against the signed criteria, exclusions and adopted decisions. | Independent review confirms the required results on the exact candidate and the removal of retired runtime paths. Missing or stale proof blocks completion. |
 
@@ -40,24 +40,63 @@ The [verification contract](#verification-contract) maps R2 IDs to the steps. Th
 
 The coordinator keeps the complete package, accepted baseline, current diff and checkpoint results. Use one checkout under `GW-DOC-AGENT-OPERATING-RULES`. Only the coordinator stages, commits and publishes. Assignments describe responsibilities. Reuse the same worker across related steps or execute serially when a handoff would cost more than the work.
 
-Each worker performs the mandatory authority reads and resolves its signed references. The scoped December 9 exception does not apply. In the table, section numbers refer to `GW-DOC-CANONICAL-CONTRACTS`. Read the linked design passages, assigned requirement rows, corresponding proof rows and source dependencies in addition to the required authorities. Use the [consumer inventory](solution-design.md#canonical-owneraffected-boundaries) for entry points. Paths are relative to `src/` unless qualified from the repository root. Grouped names expand to individual files.
+Each worker performs the mandatory authority reads and resolves its signed references. The scoped December 9 exception does not apply. Section numbers refer to `GW-DOC-CANONICAL-CONTRACTS`. Read the assigned design, requirement and proof rows and their dependencies. The coordinator uses this forecast to allocate the [consumers](solution-design.md#canonical-owneraffected-boundaries). A listed file may only need preservation evidence. Before A4 specify each change, retirement or preservation and the exact paths for any same-layer split. Names below are relative to `src/` with `.ts` implied unless qualified. One worker can cover several roles.
 
-| Owner and coverage | Focused reading and read-only dependencies | Exclusive implementation paths |
+| Lead | Design inputs and dependencies | Path custody forecast |
 |---|---|---|
-| Coordinator · I1 and integration · R01–R24 | [Schema](solution-design.md#candidate-schema-and-identity), [layers](solution-design.md#technical-requirementsarchitecture), §§2–5, 14, 18–19. Consume the S1 persistence and S2–S4 command interfaces. | `core/{contracts,lifecycle}.ts`, `daemon/{server,runtime}.ts`. Coordinate any authorized project manifest change at repository-root `pontivus-order.toml`. |
-| S1 persistence · I2 · R01–R08, R10 | [Revision ownership](solution-design.md#sqlite-revision-ownership), §§4–5, 12, 15–17, 39. Read core contracts and the daemon transaction callers. | `shell/sqlite.ts` |
-| S2 authoring · I3–I4 · R01–R10, R17, R20–R22 | [Editing](solution-design.md#create-edit-and-select) through [PLAN](solution-design.md#plan), [edition selection](solution-design.md#edition-selection-and-freshness), §§10–14, 25–26, 31–32, 34–37. Read S1 writes, stage admission and provider framing. | `core/{work-item-source,governance,authority-selection,provider-contract,execution}.ts`, `shell/{work-item-source,opencode-turn,registration}.ts`, `daemon/{work-item-source,source-observation,artifact-commands,work-item-documentation,registration,authority,stage,stage-prompt,stage-feedback}.ts` |
-| S3 Readiness · I4 settlement callers, I5 · R09–R12, R17 | [R3](solution-design.md#r3) through [publication](solution-design.md#publication-and-interruption), §§11–13, 17–18, 21, 25, 37. Read S1 transaction semantics, S2 material selection and S4 task validation. | I4 only `daemon/stage-settlement.ts`. I5 retains that file and adds `core/stage-admission.ts`, `daemon/proposal-publication.ts` and `daemon/stage.ts` after transfer. |
-| S4 execution · I4 shared validation, I6 · R09–R17 | [PLAN](solution-design.md#plan), [Approval](solution-design.md#approval-identity-and-replay) through [terminal evidence](solution-design.md#sign-off-execution-and-terminal-evidence), §§5–10, 13, 21, 23, 37–40. Read S1 graph access, S2 decoding and the S3 callers. | S4 alone owns `daemon/approval-authority.ts`. I4 covers the shared validator and its direct inputs and callers in that file. I6 adds signing, replay, `core/candidate-verification.ts`, `daemon/{execution-actions,candidate-proof,qa-settlement}.ts` and `core/execution.ts` after transfer. |
-| S5 workbench · I7 · R12–R14, R18–R22, R24 | [Observations](solution-design.md#boundaries-outside-the-six-documents), [failure behavior](solution-design.md#failure-behavior), §§18–19, 27–28, 34–35. Read browser-safe schemas, daemon responses, S6 settings and `GW-DOC-WORKBENCH-COMPONENT-ARCHITECTURE`. | Under repository-root `ui/src/`, edit `{DocumentWorkspace,ActivityWorkspace,ReadinessWorkspace,ProposalReview,MarkdownSourceEditor}.tsx` and `useWorkItemObservation.ts`. Bind action in `http.ts` and `query-keys.ts`. Retire lifecycle Git controls in `documentation-git.tsx` and `WorkItemWorkspace.tsx`. Use revision identity in `SignoffReview.tsx`. Remove document-root controls and stale query invalidation in `RepositorySettings.tsx` and `settings-queries.ts`. |
-| S6 installation · I8 · R23–R24 | [Cutover and restore](solution-design.md#clean-cutover), §§14–16, 22, 32, 35, 39. Read S1 schema, S4 replay checks and `GW-DOC-INSTALLATION-READINESS`. | Remove document-root migration in `daemon/settings.ts` and replace root eligibility checks in `daemon/settings-readiness.ts`. Retain unrelated project safeguards. Own the production paths in [I8 replacements](#required-deletionsreplacements), including `installer/legacy-codecs.ts` and `shell/installer-database.ts` for converter removal only. |
+| Coordinator | SD02, SD13, §§14, 18–19. Integrate shell, command and observation inputs. | `daemon/{coordinator,server,runtime}`. Prepare manifest bindings separately before signing. |
+| S1 contracts | SD01, SD03–SD04, §§2–5, 31–32, 34–37 | `core/{contracts,canonical,work-item-source,markdown-blocks}`. Preserve classification and independent Markdown rendering. |
+| S2 authority | SD03, SD06, §§5–6, 14, 25–26, 39. Consume S1 identities. | `core/{governance,authority-selection}`, `daemon/{authority,authority-reconciliation,registration}`, `shell/{authority-bytes,authority-catalog,registration}` |
+| S3 persistence | SD05, SD12, §§4–5, 12, 15–17, 39. Supply graph reads and conditional writes. | `shell/{sqlite,runtime}`. Preserve evidence isolation. S8 owns installer custody. |
+| S4 authoring | SD07, §§10–14, 17–18, 21, 25. Consume S2 selection and S3 writes. | `core/{lifecycle,stage-admission,workflow-observation}`, `daemon/{work-item-source,source-observation,artifact-commands,work-item-documentation,stage,stage-save,stage-currentness,stage-settlement,proposal-publication,run-history}`, `shell/{work-item-source,proposal-patch}`. Preserve repository patches. |
+| S5 provider and Readiness | SD08, SD10, §§10–13, 17–18, 21, 25, 37. Consume S4 admission and S6 task validation. | `core/{provider-contract,agent-instructions}`, `shell/opencode-turn`, `daemon/{stage-prompt,stage-feedback,run-evidence,instruction-binding}`, root `resources/{agent-instructions,agent-skill-library}.json`. Receive the shared review paths at T19. |
+| S6 execution | SD09, §§5–10, 13, 21, 23, 37–40. Supply shared task validation before Readiness. | `core/{execution,candidate-verification}`, `daemon/{approval-authority,execution,execution-actions,execution-turn,execution-settlement,candidate-proof,validation,qa-settlement}`, `shell/opencode`. Preserve workspace isolation and operation receipts. |
+| S7 workbench | SD11, §§18–19, 27–28, 34–35 and `GW-DOC-WORKBENCH-COMPONENT-ARCHITECTURE`. Consume daemon facts and S8 settings. | Root `ui/src/` modules for T25–T31 listed below. Preserve raw evidence access, instruction editing, account settings and unrelated primitives. |
+| S8 installation | SD12, §§14–16, 22, 32, 35, 39 and `GW-DOC-INSTALLATION-READINESS`. Consume S3 snapshots and S6 replay. | `daemon/{settings,settings-readiness}`, `shell/{documentation-git,project,project-config,setup,installer-database}`, `installer/legacy-codecs` and [I8 replacements](#required-deletionsreplacements). Preserve unrelated setup, identity and rollback behavior. |
 
 ### Execution waves
 
-1. **Foundation.** The coordinator completes I1 and pins the shared types, commands and observation shapes. S1 implements I2. S6 may read the build and installer entry points against that snapshot. Defer all converter removal until its consumers are ready.
-2. **Authoring.** After the I3 entry check, S2 completes I3 and supplies the I4 decoder and selected or prospective R2, DESIGN and PLAN material. S4 adapts `validateTaskDefinitions` to those verified revisions. S3 connects all four settlement calls for proposal review, PLAN conformance, R3 repair preview and delivery admission. Keep REVIEW and DELIVERY distinct. The coordinator verifies the joined I4 result before I5. In parallel S5 may implement field editing against stable I1 types. S6 may implement compatibility and settings changes against stable I2 reads and release the settings interface to S5.
-3. **Review and execution.** After the I5 entry check S2 releases `daemon/stage.ts` to S3. S3 completes I5 using the stable I4 validator. After the I6 entry check S2 releases `core/execution.ts` to S4. S4 implements I6 while S5 binds settled I5 actions and S6 prepares packaging changes. S5 binds Approval display and S6 binds restore only after S4 releases the verified interfaces.
-4. **Integration.** The coordinator joins I7 and I8 after all authorized consumer replacements, checks the complete diff and schedules shared checks centrally under the verification contract. Reuse a result only for the same inputs and purpose where permitted. Freeze writes before I9. A reviewer who contributed no candidate changes independently reads the signed package, exact diff and evidence. The reviewer reports findings without editing. Route fixes to the owning writer and repeat affected checks and independent review on the changed candidate.
+These are proposed internal steps of one candidate. Before A4 bind each row to its reviewed SD passages, R2 owner keys, exact inputs, authorized changes and exclusions, acceptance observations, proof targets and receiving consumer. Use the [checkpoints](#module-ownershipdecomposition-constraints-and-architecture-feedback-checkpoints) for integration. Parallel work requires satisfied prerequisites, stable interfaces and disjoint grants. The lead coordinates the result. Each path stays with its named writer until a recorded handoff.
+
+Track each T step by its ID in the [handoff](#context-and-handoff) and [completion evidence](#completion-evidence). A step remains open until the coordinator verifies its output, proof and handoff on the same inputs. Reopen dependent steps when a changed input invalidates their evidence. T35 requires an independent disposition. The IDs are local planning references only.
+
+| Step · lead | Requires | Deliverable and handoff | Evidence group |
+|---|---|---|---|
+| T01 · S1 | A4 and sign-off | Establish canonical types and lossless decoding for all admission boundaries. | I1 |
+| T02 · S1 | T01 | Close ArtifactRef variants and exclude impossible origin fields. | I1 |
+| T03 · S1 | T02 | Supply identity, ordering, equality and signed projections to S2 and S6. | I1 |
+| T04 · S1 | T01 | Define the six role schemas and route-specific choices for providers and editors. | I1 |
+| T05 · S2 | T01 | Bind permanent declarations and Order pins independently of templates. S1 retires the corresponding extraction logic. | I4 |
+| T06 · S2 | T03–T05 | Supply pure selection, closure and freshness rules to storage and workflow callers. | I2, I4 |
+| T07 · S8 | T02 | Separate repository identity repair and rollback from lifecycle Git operations. | I8 |
+| T08 · S3 | T03–T04 | Persist immutable content and seal dependency edges transactionally. | I2 |
+| T09 · S3 | T06, T08 | Supply consistent reads and conditional head changes under daemon custody. | I2 |
+| T10 · S2 | T06–T09 | Acquire exact revisions, current or committed project bytes and retained Order ranges by purpose. | I2, I6 |
+| T11 · S8 | T08 | Enforce current schema checks before writable activation. Release the settings contract to S7. | I8 |
+| T12 · S3 | T09–T11 | Capture consistent snapshots and verify isolated integrity and evidence custody. S8 integrates signed restore at T34. | I8 |
+| T13 · S4 | T09, I3 entry check | Replace discovery with creation, queue selection, source edit, title, archive and provenance operations. | I3 |
+| T14 · S2 | T10, T13 | Resolve applicability, editions, independent registration and revision-bound stage context. | I4 |
+| T15 · S4 | T14 | Centralize currentness and admission. S6 supplies `validateTaskDefinitions` for selected and prospective R2, DESIGN and PLAN. S4 connects proposal review, PLAN conformance, repair preview and delivery. | I4 |
+| T16 · S4 | T10, T15 | Separate database publication from guarded external effects. Preserve registration and candidate path safety. | I3, I5 |
+| T17 · S4 | T16 | Bind Save, retirement, exact draft discard and interruption recovery to the guarded selection. | I3 |
+| T18 · S5 | T04, T14–T15 | Integrate typed provider input, response framing and event replay. Hand the resource requirements to S8. | I3, I4 |
+| T19 · S5 | T17–T18, I5 entry check | Receive `core/stage-admission` and `daemon/{stage,stage-settlement,proposal-publication}` from S4. Integrate findings, consent, prospective revalidation and recovery. | I5 |
+| T20 · S6 | T10, T19, I6 entry check | Separate prospective review, signing, historical replay and current eligibility. | I6 |
+| T21 · S6 | T20 | Reconstruct signed definitions from approved SOURCE and PLAN with exact task membership. | I6 |
+| T22 · S6 | T21 | Use one repository protection selection for builder, reviewer, OpenCode and validation. | I6 |
+| T23 · S6 | T22 | Bind candidate proof, validation, independent review and QA settlement to signed membership. | I6 |
+| T24 · S6 | T23 | Verify terminal outcomes and release historical inspection and replay inputs to S7 and S8. | I6 |
+| T25 · Coordinator | T09, T15 | Bind commands and observations to revision, sequence and action. S7 consumes these in `http`, `query-keys`, `useWorkItemCommands` and `useWorkItemObservation`. | I7 |
+| T26 · S7 | T04, T17, T25 | Preserve exact narrative and dirty edits in `DocumentWorkspace`, `MarkdownSourceEditor` and `WorkItemWorkspace`. | I7 |
+| T27 · S7 | T13, T25 | Replace path selection in `app`, `CreateWorkItem`, `WorkItemQueue`, `WorkItemContext`, `PreSignoffStageWorkspace` and `workbench-presentation`. | I7 |
+| T28 · S7 | T19, T25 | Bind `DocumentChangeView`, `document-change-presentation`, `ProposalReview` and `ReadinessWorkspace` to admitted comparisons and findings. Preserve repository diffs. | I7 |
+| T29 · S7 | T28 | Bind `ActivityWorkspace`, `ActivityComposer` and T25 observations to settled eligibility through refresh, failure and reordering. | I7 |
+| T30 · S7 | T24, T27 | Adapt `SignoffReview`, `AcceptanceWorkspace`, `ExecutionWorkspace`, `TerminalResult`, `EvidenceViewer` and `run-event-presentation` to admitted evidence. | I7 |
+| T31 · S8 | T07, T11, T26–T27 | Retire root migration and lifecycle Git commands. S7 removes corresponding controls in `documentation-git`, `RepositorySettings`, `settings-queries` and `WorkItemWorkspace`. | I7, I8 |
+| T32 · S8 | T01–T31, V04 | Confirm all consumers released. Remove retired readers, converters, codecs and obsolete packaging dependencies together. | I8 |
+| T33 · S8 | T32 | Integrate S5 instruction resources and S2 catalog inputs into current-only distribution. | I8 |
+| T34 · S8 | T12, T24, T33 | Verify setup, activation, complete and incomplete restore, rollback and packaged contents. | I8 |
+| T35 · Independent reviewer | T01–T34, I9 entry check | Review the frozen candidate, original authorities, diff, proof and exclusions. Report findings without editing. Return defects to their owners and repeat affected checks and review on changed inputs. | I9 |
 
 ### Context and handoff
 
@@ -76,22 +115,37 @@ Use the [layer responsibilities](solution-design.md#technical-requirementsarchit
 | I6 | At the core and daemon boundaries prove guarded Save conflicts, formatting-independent R2 admission, rejection of stale repair consent and exactly one authorized reassessment after recovery. Browser evidence follows I7. |
 | I9 | On integrated I1–I8 demonstrate signed task reconstruction, stable refusal feedback through refresh, stale action rejection, guarded settings and verified restore. Confirm incompatible state stays untouched and release media exclude converters. Freeze this candidate for independent I9 verification. |
 
+### Verification preparation
+
+These prerequisites belong to the baseline before A4. None authorizes a test edit or a change to signed inputs. SD13 defines what requires proof. V01–V04 establish the actual proof bindings.
+
+| Step | Owner and prerequisite | Closure evidence |
+|---|---|---|
+| V01 | Coordinator after A2 | Map each accepted R2 key to the [required observations](#verification-contract), exact test identity, independent oracle and relevant architecture checkpoint. |
+| V02 | Verification owner after V01 | Record authorized dispositions for the complete fixture chain and every affected case. Separate reusable inputs from tests scheduled for retirement. Preserve independent behavior such as `r3-delivery-boundary`. |
+| V03 | Manifest owner after A3 and V02 | Establish authorized proof material and register the four missing targets. Retire converter-only verification after releasing its consumers. Keep the baseline buildable and preserve strict test inclusion. |
+| V04 | Coordinator after V03 | Resolve the full PLAN and R3 material set at the proposed baseline. Prove the candidate surface is disjoint from signed authority, manifest and verification material. If the baseline cannot support that separation, return the transition to PLAN before signing. |
+
 ## Expected production and test/validation surface
 
-I1–I7 use the design's consumer inventory. I8 owns installation, configuration, packaging and restore. I9 verifies the integrated result. The following test dispositions describe the future change surface under `GW-DOC-AGENT-OPERATING-RULES`. They confer no test-edit permission. If separately authorized, S5 owns both UI cases in their shared file and releases the fixture dependency before S6 retires it. S6 owns the conversion and instruction cases. The coordinator verifies these handoffs before removing production dependencies.
+At the [inventory baseline](solution-design.md#solution-design-meta-plan), `src/daemon/authority.ts` selects verification material across all manifest gates for PLAN and R3. The 50 gates name 14 test or fixture files plus `bun.lock` and `package.json`. The approval gates protect the shared UI fixture even where its own gate lists no material. V04 must check the actual closure again after registration.
+
+The compiler-resolved test graph reaches 22 other files from `external-opencode-api.ts`, 20 from `workflow-browser-journey.test.ts`, 13 from `stage-readiness-repair.test.ts` and eight from `convert-work-items.test.ts` through `workflow-r3-repair-review.test.ts`. These sets overlap. V02 covers provider framing, native journey setup, revision-based repair, registration, publication recovery and historical approval fixtures. Trace each selected case separately. Shared imports alone do not establish a failed assertion. The following direct retirement dependencies require separate authorization under `GW-DOC-AGENT-OPERATING-RULES` before T32.
 
 | Current test and manifest gate | Required disposition before removing its dependency |
 |---|---|
-| `tests/convert-work-items.test.ts` · R3-CONVERSION · `r3-conversion` | Retire the converter-specific test and gate with the obsolete tool. Replace the imported review fixture in the UI consumer first. Preserve predecessor evidence outside the runtime. |
+| `tests/convert-work-items.test.ts` · R3-CONVERSION · `r3-conversion` | Release the imported review fixture in the UI consumer first. Retire the converter-specific test and gate during verification preparation. Preserve predecessor evidence outside the runtime. |
 | `tests/readiness-instruction-adoption.test.ts` · R3-INSTRUCTION-ADOPTION · `r3-instruction-adoption` | Remove the legacy installation dependency. Verify current instruction installation and preservation of valid custom settings. Refuse stale configuration writes without modification. |
 | `tests/workflow-r3-repair-review.test.ts` · R3-RP-READINESS-UI · `r3-rp-readiness-ui` | Replace converted review setup and Markdown assertions with a native review. Prove exactly one consent, receipt and reassessment and the selected R3 revision after Advance. |
 | Same file · R3-RP-APPROVAL-UI · `r3-rp-approval-ui` | Replace lifecycle Git staging and file mutation with revision selection. Prove pending effects withhold sign-off and changing the reviewed revision invalidates eligibility. |
 
 ## Required deletions/replacements
 
-I2–I3 retire path-backed lifecycle storage and reconciliation. I4–I5 retire decision parsing from Markdown and lifecycle file publication. I6–I7 remove lifecycle Git reconstruction, staging and duplicate browser admission. Preserve permanent project authority processing, unrelated installation safeguards and historical evidence.
+I2–I3 replace path-backed lifecycle storage and reconciliation. I4–I5 replace decision parsing from Markdown and lifecycle file publication. I6–I7 replace lifecycle Git reconstruction, staging and duplicate browser admission. Remove remaining dependencies only after their consumers have moved. Preserve permanent project authority processing, unrelated installation safeguards and historical evidence.
 
 I8 removes `scripts/convert-work-items.ts` and the predecessor conversion entry in `src/installer/legacy-conversion.ts` after moving current-only configuration handling to its installation owner. Remove the converter invocation and offline path from `src/installer.ts`, both tool entries from `src/installer/layout.ts` and both build inputs from `scripts/build-application.ts`. Replace the required converter checks in `scripts/package-release.ts` and `scripts/verify-release.ts` with rejection of either converter entry and preservation of application and installer integrity checks. Remove obsolete codec and installer database paths used solely for conversion. Keep the current installer tools entry and full TypeScript test inclusion.
+
+S8 removes the retired document export from `scripts/installer-tools.ts` and aligns `scripts/application-files.ts` and `scripts/generate-authority-catalog.ts` with S2 and S5. Remove root configuration from `pontivus-order.toml.example` and offline conversion guidance from `README.md`. Retain the supported setup entry point.
 
 ## Completion evidence
 

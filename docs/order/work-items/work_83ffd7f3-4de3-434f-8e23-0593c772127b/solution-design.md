@@ -4,7 +4,7 @@
 
 **Proposed design for review · Order 0.6.0 · [Work request](work-request.md) · [Research](research.md) · [Requirements](requirements.md) · [Plan](implementation-plan.md)**
 
-The schema below is a candidate for the owners identified here. No current format, approved package or implementation authority changes with this document.
+Start with the [solution design meta-plan](#solution-design-meta-plan). This draft proposes changes to the owners identified below. It changes no current format, approved package or implementation authority.
 
 ## Requirement-to-solution map
 
@@ -37,9 +37,37 @@ The motivating [incident](../work_1a2720fa-709f-4a9b-8ed3-84e0b7007cdb/research.
 | Implementation and independent validation | Signed task, role-specific runs, gate and operation evidence | Bind each delegated criterion to the task's own acceptance reference. Reuse the signed proof targets and recorded results. |
 | QA, completion and inspection | Task terminal events, candidate membership, review events and WorkItem transition | Derive the current candidate from exact successful members. A historical read cannot complete a task or publish a patch. |
 
+### Solution design meta-plan
+
+**Design consolidation is open. Begin with SD01–SD03.** The immediate deliverable is one reviewable architecture for the [24 obligations](requirements.md#acceptance-criteria). The SQLite proposal supplies the starting point. The [prior review](readiness-review.md#lifecycle-package-completeness) covers earlier blobs. It cannot establish readiness for this revision.
+
+The incidence of imports alone says little about coupling. At `cc721bfebc23d48afa6b6414a65fc6bb98fd3f5f`, changing the lifecycle representation would also change how callers identify an owner, authorize a write, select proof and display a refusal. The design must show which consumers need those facts and which can stop interpreting storage or presentation. Apply `GW-DOC-SYSTEMS-GOVERNANCE-PYRAMID-V1` §4 and `GW-DOC-TECHNICAL-ARCHITECTURE` §§5–8 to each boundary.
+
+**How to track the work.** Each row owns the design review status for one concern. Work in the linked passages of this document. Use Open until the responsible designer records the decision, its P4–P6 owners, the producer, permitted consumers, mutation or terminal owner, rejected alternative and observable failure case. Mark Ready with links to those passages and the affected [PLAN steps](implementation-plan.md#execution-waves). Mark Reviewed only with independent evidence naming the exact inputs. Reopen affected rows and dependent reviews when their inputs change. Record the reason and affected evidence in the row. These labels organize human review only. Runtime decisions never read them.
+
+| Concern and starting passage | R2 | Required design result and check for unintended effects | Review |
+|---|---|---|---|
+| SD01 · [Types and decoding](#candidate-schema-and-identity) | R04, R08, R22 | Specify shared lossless JSON admission before HTTP, provider and storage parsing can discard duplicate members. Show rejection of nested duplicate keys and impossible variants. Keep framing at the transport boundary. | Open |
+| SD02 · [Ownership and dependencies](#technical-requirementsarchitecture) | R01–R24 | Trace each decision through the [consumer inventory](#canonical-owneraffected-boundaries). Assign one rule owner and one authorized mutation path. Separate independently changing responsibilities within a layer. Show that a storage layout change leaves pure policy untouched. | Open |
+| SD03 · [Identity and resolution](#approval-identity-and-replay) | R04, R10, R13–R14 | Close the lifecycle, project and Order variants of ArtifactRef. Define equality, selection and acquisition by origin and purpose. Prove that A → B → A cannot reuse stale consent and that signed reads ignore later working-tree edits. | Open |
+| SD04 · [Content by role](#source-and-r1) | R01–R09, R17–R18 | Map every replaced input to a typed field, narrative or retained decision for each route. Changing headings, table layout or labels must leave admission unchanged. | Open |
+| SD05 · [Persistence](#sqlite-revision-ownership) | R01–R08, R10, R22 | Distinguish inventory, selected head, candidate, accepted output and signed member. Show where the graph freezes, a competing Save loses and rollback preserves the prior selection. | Open |
+| SD06 · [Authority](#r2) | R09–R10 | Specify deterministic permanent declarations and edition selection at the existing authority owner. Eliminate heading and ledger inference in both declaration and consumption. Trace REFERENCE, DELTA, LOCAL and independent registration through failure and recovery. | Open |
+| SD07 · [Admission and publication](#publication-and-interruption) | R05, R10, R12, R17, R20–R22 | Trace the same pure checks through recommendation, command, settlement and restart. Route SOURCE changes through source invalidation. Separate database selection from guarded repository effects. | Open |
+| SD08 · [Readiness](#r3) | R09–R12, R17 | Demonstrate complete findings for every owner, independent REVIEW and REPAIR eligibility, prospective validation of unchanged dependents and one reassessment after interruption. | Open |
+| SD09 · [Approval through QA](#sign-off-execution-and-terminal-evidence) | R13–R17 | Separate live freshness from immutable replay. Reconstruct tasks from signed SOURCE and PLAN. Trace repository protection through builder, reviewer, validation and QA. Include both early terminal routes. | Open |
+| SD10 · [Provider integration](#boundaries-outside-the-six-documents) | R08–R12, R15, R17 | Trace admitted choices through catalog pins, packaged instructions, transport, event binding and replay. A framing change must leave domain admission unchanged. | Open |
+| SD11 · [Workbench](#failure-behavior) | R02, R05–R07, R11–R14, R17–R22, R24 | Trace queue, edit, preview, action, historical inspection and terminal display. Prove a refresh cannot flash away a refusal, enable a stale action or discard an edit. | Open |
+| SD12 · [Installation and recovery](#backup-and-restore) | R15, R23–R24 | Assign snapshot capture, evidence custody, isolated verification and activation. Distinguish installer compensation from recovery of approved work. Preserve Git identity repair, project settings and candidate patch handling. | Open |
+| SD13 · [Independent proof](#validation-obligations) | R01–R24 | Bind each invariant to an independent observation. Trace fixture dependencies and the entire protected manifest set through [verification preparation](implementation-plan.md#verification-preparation). A candidate cannot change its own proof. | Open |
+
+**Review order.** Settle types, ownership and identity first. Use those decisions for SD04–SD06, then SD07–SD10. Close SD11 and SD12 against the resulting command, observation and recovery contracts. Develop SD13 alongside each group and close it last. A group is ready to hand off when its rows are Ready or Reviewed and every downstream input has a named owner. Return an unresolved product choice to SOURCE or R2 and an unresolved technical choice to DESIGN. No implementation step may decide either.
+
+**Exit to delivery planning.** Require independent review of all rows against the same compatible inputs. Trace each R2 obligation forward to its owner, changed and preserved consumers, step and proof, then trace every planned effect back to authority. Reject unowned consumers, duplicate decisions, uncontrolled effects, invalid type combinations or dependencies on display text. Record actual adoption separately under [decisions required before implementation](#decisions-required-before-implementation). A completed design review alone grants no execution rights.
+
 ## Canonical owner/affected boundaries
 
-The replacement inventory uses Order revision `e2156b0a0058124291ca7dcde660f3fc97d9c6c2`. Paths below identify current consumers. The requested SQLite ownership conflicts with current product and functional authority. The [adoption sequence](#decisions-required-before-implementation) must resolve that conflict before implementation.
+The original inventory at `e2156b0a0058124291ca7dcde660f3fc97d9c6c2` and the wider consumer review at the [meta-plan baseline](#solution-design-meta-plan) have identical production, script, resource and test trees. The table identifies the affected behavior. The [path forecast](implementation-plan.md#assignment-and-file-custody) groups its consumers for planning. The [adoption sequence](#decisions-required-before-implementation) must resolve the conflict with current product and functional authority.
 
 | Boundary | Current evidence | Design consequence |
 |---|---|---|
