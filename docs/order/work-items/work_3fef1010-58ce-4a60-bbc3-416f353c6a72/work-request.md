@@ -17,7 +17,7 @@ Order can treat a proposed Readiness correction as an authorized publication dur
 
 ## Expected behavior
 
-Prepare four executable tasks for the minimum corrections to publication, document validation, human decisions and workbench feedback. After approval, keep Readiness corrections separate from Advance, align authoring checks with the reviewed documents, preserve valid review decisions across provider loss and display document-only Plans correctly.
+Define executable work for publication, document validation, human decisions and workbench feedback. Keep interdependent Readiness changes in one candidate. After approval, keep corrections separate from Advance, align authoring checks with the reviewed documents, preserve valid review decisions across provider loss and display document-only Plans correctly.
 
 ## Reproduction/evidence
 

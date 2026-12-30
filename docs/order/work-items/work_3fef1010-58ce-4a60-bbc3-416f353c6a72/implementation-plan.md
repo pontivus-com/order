@@ -9,16 +9,15 @@ All line references use `3c64ca3938911d5b88416376b353aec738c0f297`. The findings
 
 ## Root-cause remediation tasks/dependencies/objectives
 
-Sections A–D explain the defects. The four task IDs below assign the changes by independently verifiable behavior. The canonical block owns exact file scopes and gate bindings. Each row limits edits within those files. Under GW-DOC-CANONICAL-CONTRACTS §7 every task starts from the same Approval baseline.
+Sections A–D map to three tasks. Under GW-DOC-CANONICAL-CONTRACTS §7 all start from the same Approval baseline. R3-ACTIONS must prove assessment currency, action eligibility and publication together on one candidate. The canonical block owns the exact writable paths and gate bindings.
 
 | planTaskId | Independent on Approval.baselineCommit | Task-local refs/concern scope | Ordering-only dependsOn + rationale | Physical forecast + semantic owner/effect boundary | Independent gateIds/validation + safe overlap |
 |---|---|---|---|---|---|
-| R3-ACTIONS | Yes | A, B citations and R3 coverage, D R3 observation and dispatch | None | Core publication selection, daemon proof and settlement, R3 actions in the two workspaces | Registration, consent and recovery gates. Run first among shared writers. |
-| AUTHORING-PROOF | Yes | B upstream validation, D upstream feedback | R3-ACTIONS serializes shared settlement and Activity edits | R2, DESIGN and PLAN branches only, plus the shared refusal notice | Intent and registration gates. Exercise pre-R3 documents without a reviewer. |
-| REVIEW-CURRENCY | Yes | C and D decision visibility | AUTHORING-PROOF serializes remaining settlement edits | Core target currency, unreachable artifact assignment and WorkItem decision controls | Readiness UI and review gates. Use an already settled CLEAR review for provider loss. |
+| R3-ACTIONS | Yes | A, B citations and R3 coverage, C, D R3 controls | None | Core target and effect selection, daemon admission and recovery, workbench consent and Advance | Exercise both actions on the same candidate, including provider loss and restart. Run first among shared writers. |
+| AUTHORING-PROOF | Yes | B upstream validation, D upstream feedback | R3-ACTIONS serializes edits to stage-settlement and ActivityWorkspace | Read-only proposed output resolution, R2, DESIGN and PLAN checks and the refusal notice | Prove parity on pre-R3 documents without using any R3-ACTIONS candidate changes. |
 | PLAN-INSPECTION | Yes | D authoring Plan inspection | None | DocumentWorkspace task inspection only | Document review and delivery boundary gates. Disjoint from the other writers. |
 
-Dependencies prevent simultaneous edits to shared files. No task imports another candidate's changes. Keep existing call signatures between tasks. If a correction requires another candidate's implementation, stop for replanning under §7. Do not duplicate its logic.
+The ordering edge controls scheduling only. Keep R3 and upstream checks in their respective branches of the existing observer and command. Preserve shared signatures between tasks. If either task needs another candidate's changes, return the coupled work to PLAN under §7.
 
 ### A. Restrict publication to the human decision
 
@@ -42,7 +41,7 @@ On continuation and restart (`stage.ts:2174`, `proposal-publication.ts:942–103
 
 **Citations.** Reuse the admitted R3 edit bases from `src/daemon/proposal-publication.ts:111–163` and the exact read, hash and decode checks in `stage-settlement.ts:627–705`. Resolve each citation against its original owner for observation and submission. Reject drift, missing owners, invalid ranges and unchanged cited sections. Keep the proposed replacement separate from the current delivery package.
 
-**Requirement identity — preservation only.** Verify that `requireEligibleRegistration` protects existing publishing R2 bindings and checks additions against the resulting source bytes (`src/core/governance.ts:486–541`). Confirm REFERENCE and DELTA resolution at R2 acceptance and Design entry (`src/daemon/authority.ts:315–354`). Leave these validators unchanged unless a concrete publication path admits an invalid binding. In that case record the path, offending bytes and missing check, then correct only that caller or existing owner. A's consent fix remains required. Do not reconstruct registration history, scan unrelated sources or promote LOCAL rows.
+**Requirement identity — preservation only.** Verify that `requireEligibleRegistration` protects existing publishing R2 bindings and checks additions against the resulting source bytes (`src/core/governance.ts:486–541`). Confirm REFERENCE and DELTA resolution at R2 acceptance and Design entry (`src/daemon/authority.ts:315–354`). Preserve these validators. Report a demonstrated bypass with the path, bytes and missing check for separate disposition. A's consent fix remains required.
 
 **Coverage.** Use `requireRequirementCoverage` for Design and `validateTaskDefinitions` for Plan and R3. Use REVIEW for Plan authoring and the proposed corrected package. Use DELIVERY for the current package at R3 Advance and final approval. An empty task block may survive document review. A proposed task cannot satisfy current delivery admission.
 
@@ -72,7 +71,9 @@ Keep `decisionTargetIsCurrent`'s rejection of a bare R3 artifact. Remove the unr
 
 **Plan inspection.** `ui/src/DocumentWorkspace.tsx:633–645,806–814` omits the validation purpose, so `src/core/execution.ts:703–715` defaults to DELIVERY. Pass REVIEW when inspecting an authoring Plan. Show “No implementation tasks delegated” for a valid empty block and preserve errors for malformed material. Keep the empty-plan blocker on Advance using the existing pure DELIVERY check against admitted current PLAN bytes. Missing bytes cannot prove eligibility. Preserve final approval checks.
 
-Reuse B's read-only checks for R2, Design and Plan proposals in the observer and at submission (`stage-settlement.ts:960–1049`). Artifact targets have no proposal proof. Show admitted blockers and leave final validation to the command. Keep `prepareOutputContext`'s retention pass (`authority.ts:1200–1233`), publication and provider effects out of observation. Recheck source, sequence, bases and effect drainage before commit.
+**Upstream proposals.** In `src/daemon/authority.ts:1066–1087,1198–1233` reuse the proposed-byte resolution in `prepareOutputContext` through its existing private `resolveStageContextStateWithMemo` owner. Supply the proposed output identity and exact bytes keyed by its ID. Disable materialization and retention for observation. Preserve the command's retention and subsequent freshness comparison. Never substitute the on-disk draft for the proposed bytes.
+
+Use B's checks on the same selected material for observation and submission (`stage-settlement.ts:960–1049`). Keep publication and provider effects out of observation. Recheck source, sequence, bases and effect drainage before commit. For artifact targets show admitted blockers and leave final validation to the command.
 
 ## Requirement/design traceability
 
@@ -109,34 +110,34 @@ Apply GW-DOC-AGENT-OPERATING-RULES. Gate IDs below resolve through `pontivus-ord
 
 | Task | Ordered changes and architecture checkpoints | Required observations from the matrix |
 |---|---|---|
-| R3-ACTIONS | Select effects, check guards and recovery against that selection, bind exact citation bases and both command proofs, then wire the R3 controls. Confirm the observer performs no writes. | Registration alone, Citation alone, Combined, Correctable package, Correction unavailable, Registration consent, Interrupted publication, Reassessment |
-| AUTHORING-PROOF | Share existing upstream validation between observation and command without retaining artifacts during reads. Then expose refusals inline. Compare the same bytes and source identity at both boundaries. | Intent and Save, Authority, Coverage |
-| REVIEW-CURRENCY | Separate core identity from conversational consent, remove the dead assignment, then consume the core decision in the workbench. Check that invalidated lineage remains unusable. | Dialogue, Provider loss |
+| R3-ACTIONS | Separate current identity from OPEN consent and remove the unreachable assignment. Check action-specific guards and recovery. Bind citations and both command proofs, then wire all R3 controls. Verify the complete path from selection to publication. | Registration alone, Citation alone, Combined, Advance recovery, Correctable package, Correction unavailable, Registration consent, Dialogue, Provider loss, Interrupted publication, Reassessment |
+| AUTHORING-PROOF | Prove exact proposed-byte resolution without retention, share upstream checks with submission, then expose refusals inline. | Intent and Save, Authority, Coverage |
 | PLAN-INSPECTION | Select REVIEW at inspection and render the valid empty state. Verify that no delivery admission call changes. | Plan inspection, Execution boundary |
 
-For each criterion retain the bound gate results and independent review of the exact candidate against its assigned observations. Existing gates provide partial evidence. Require direct evidence for uncovered outcomes, including the two independent actions, refusal parity, provider loss and the empty viewer. A build alone cannot prove them. Identify any unavailable proof before sign-off and keep the criterion open. No new gate or harness is authorized.
+**Proof obligations.** Retain gate results and independent review of the exact candidate under GW-DOC-VALIDATION-STANDARD §11.1. Use the existing workbench, HTTP responses, Run history and file readback for the following direct checks. Bind every capture to the candidate, WorkItem, proposal or artifact and relevant sequence. Compare actions on equivalent starting material. Before sign-off establish an authorized way to obtain each observation. Missing proof keeps the criterion open. No new tests, gates or harnesses are authorized.
 
 | Case | Setup and action | Required observation |
 |---|---|---|
 | Intent and Save | Discuss an extra effect in Research, create a document, then save a revision against its expected hash | Work request remains unchanged. Save replaces the document identity, retires the superseded draft and leaves the phase selected. Stale writes fail. |
 | Authority | Replace a selected publishing R2 while retaining its existing binding. Remove or duplicate the bound declaration. | Reject before publication. Restoring one declaration permits reuse in Design. Unrelated LOCAL rows stay private. |
-| Coverage | Omit an applicable key from Design, then put it only in the header of a nonempty Plan | Observation and submission identify the affected owner. Restoring the Design key and responsible task binding clears the defect. |
+| Coverage | With a valid saved document, separately propose a Design missing an R2 key and a nonempty Plan mentioning it only in the header. Compare the eligibility GET and stage-decision POST against each identical proposal and sequence. | Both refusals identify the same owner and key. Capture the inline diagnostic and disabled Advance control. GET leaves hashes, artifacts, retained evidence, decisions, events and phase unchanged. Correct only the proposal and verify that eligibility returns, the warning clears and submission succeeds. |
 | Registration alone | Advance a valid package with only a proposed binding for an unchanged source | Only R3 publishes. The intent omits registration. Manifest and upstream hashes remain identical through retry. |
 | Citation alone | Advance with a valid deviation and replacement, then separately try a changed citation base | Valid evidence permits Advance without applying the replacement. Drift refuses before mutation. |
 | Combined | Advance with both findings on a valid package | Select AWAITING_SIGNOFF with the reviewed R3 and original upstream dependencies. No manifest write, repair receipt, reassessment or Approval. |
+| Advance recovery | Interrupt ordinary Advance after intent and before disposition on a registration-bearing review. Resume from that intent. | Match the original decision and R3 digest. Observe one adoption and no registration in the intent, manifest change, upstream write, findings consent or reassessment. A conflicting intent stops before writing. |
 | Correctable package | Current PLAN lacks delivery tasks. A complete correction supplies requested work. | Advance fails. Matching repair eligibility permits Accept findings. Approval remains unavailable. |
 | Correction unavailable | Keep a valid delivery package and current evidence. Make only a proposed correction target unavailable for writing. | Accept findings is unavailable. Advance can publish the review alone. A conflict on the review target itself still prevents Advance. |
 | Registration consent | Accept a set registering a declaration in an edited R2 | Publish all accepted changes with the resulting digest. Record unchanged dependents requiring revalidation without rewriting them. |
 | Dialogue | Explain, replace, ask a question and attempt stale acceptance | Explanation preserves the revision. Replacement supersedes it. Outstanding input, failed updates and stale observations prevent correction consent. |
-| Provider loss | Lose the provider after a settled current review | Proven reviewed material remains eligible for human Advance. A retained file without that current proposal is refused. |
+| Provider loss | Lose the provider after a settled FINDINGS revision with a valid delivery package. Keep source, bases and proposal unchanged. Repeat separately with a superseded proposal and a retained file alone. | Without an OPEN interaction, correction consent stays disabled. Current Advance publishes only R3 without another provider turn. Both stale controls refuse with no writes. |
 | Interrupted publication | Interrupt a set after one write and retry identical consent | Resume outstanding effects without new consent. Reject foreign bytes. Settle one receipt with exact dependency edges. |
 | Reassessment | Interrupt after settlement before successor admission, then recover twice | Invalidate the previous assessment. Start one independent review with fresh context. Remain in R3 and preserve history. |
-| Plan inspection | Open a valid document-only authoring Plan with zero tasks, then inspect a malformed task block. | The first shows no delegated tasks without an inspection error. The second reports the invalid block. Neither qualifies for delivery. |
+| Plan inspection | Open the authoring Plan in DocumentWorkspace with a valid empty block, a malformed block and a valid populated block. Capture the inspection area for each artifact identity. | Empty shows “No implementation tasks delegated” without an error. Malformed shows the inspection error. Populated shows the exact task IDs. Neither of the first two permits delivery. |
 | Execution boundary | Review a procedure with zero tasks, then a mixed request delegating one deliverable | Document review can clear and remain interactive. Empty delivery admission fails. Only the requested deliverable receives tasks. Advance never starts execution. |
 
 For recovery compare the original consent, resulting bytes and dependency edges through `src/daemon/authority.ts:1100–1195`, `src/daemon/proposal-publication.ts:718–770` and `src/daemon/stage.ts:1142–1246`. Use existing settlement proofs. Do not replay preview on partially published files or add a parallel validator.
 
-**Evidence limits.** Compare Advance and Accept findings on equivalent starting material. Registration and recovery gates exercise the consent path. Inspect the ordinary Advance intent and unchanged manifest separately. The R2 intent gate checks source binding. Compare observer and command refusals on the same incomplete Design and Plan to establish parity. The review gate exercises successor failure. Verify provider loss after an already settled assessment separately. Document-review and delivery gates check the execution boundary. Inspect the authoring viewer itself for both empty and malformed blocks.
+**Gate limits.** Registration recovery covers repair. Ordinary Advance recovery needs its own intent and file comparison. The review gate exercises successor failure. Provider loss requires a settled assessment first. The document-review gate checks an inline R3 delivery blocker. Require the Coverage capture for upstream feedback and the Plan inspection capture for the viewer. Compilation and build establish neither behavior.
 
 ## Canonical order-tasks block
 
@@ -148,7 +149,7 @@ These definitions replace the planning-only block. Execution remains subject to 
   "tasks": [
     {
       "id": "R3-ACTIONS",
-      "objective": "Bind R3 observation, consent, publication and restart to the selected action. Prove citations against original bytes. Advance publishes only the review and validates current delivery. Accept findings alone publishes corrections and permits one reassessment.",
+      "objective": "Prove the current R3 proposal independently of provider availability. Preserve OPEN findings consent, reject stale or bare review targets and remove the unreachable artifact assignment. Bind citations, action eligibility, dispatch and restart to the same revision. Advance validates current delivery and publishes only R3. Accept findings alone publishes repairs and permits one reassessment.",
       "dependsOn": [],
       "scope": [
         "src/core/stage-admission.ts",
@@ -156,7 +157,8 @@ These definitions replace the planning-only block. Execution remains subject to 
         "src/daemon/registration.ts",
         "src/daemon/stage-settlement.ts",
         "ui/src/ActivityWorkspace.tsx",
-        "ui/src/ReadinessWorkspace.tsx"
+        "ui/src/ReadinessWorkspace.tsx",
+        "ui/src/WorkItemWorkspace.tsx"
       ],
       "exclusions": [],
       "changeSurface": [
@@ -165,49 +167,35 @@ These definitions replace the planning-only block. Execution remains subject to 
         "src/daemon/registration.ts",
         "src/daemon/stage-settlement.ts",
         "ui/src/ActivityWorkspace.tsx",
-        "ui/src/ReadinessWorkspace.tsx"
+        "ui/src/ReadinessWorkspace.tsx",
+        "ui/src/WorkItemWorkspace.tsx"
       ],
       "concernIds": ["core", "daemon", "ui"],
-      "authorityRefs": ["GW-P1-FCIS", "GW-P1-DRY", "GW-DOC-TECHNICAL-ARCHITECTURE", "GW-DOC-CANONICAL-CONTRACTS", "GW-DOC-WORK-LIFECYCLE", "GW-DOC-LIFECYCLE-CONTEXT", "GW-DOC-WORKBENCH-UX"],
-      "acceptanceRefs": ["GW-FR-207-PROPOSAL-AUTHORITY-BOUNDARY", "GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW"],
-      "gateIds": ["typecheck", "build", "r3-registration", "r3-rp-consent", "r3-registration-recovery", "r3-mixed-scope", "r3-rp-review"],
+      "authorityRefs": ["GW-P1-FCIS", "GW-P1-DRY", "GW-P1-CANONICAL-OWNERSHIP", "GW-DOC-TECHNICAL-ARCHITECTURE", "GW-DOC-CANONICAL-CONTRACTS", "GW-DOC-WORK-LIFECYCLE", "GW-DOC-LIFECYCLE-CONTEXT", "GW-DOC-WORKBENCH-UX", "GW-FR-221-READINESS-REVIEW-HIERARCHY"],
+      "acceptanceRefs": ["GW-FR-207-PROPOSAL-AUTHORITY-BOUNDARY", "GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW", "GW-FR-001-GOVERNED-LIFECYCLE"],
+      "gateIds": ["typecheck", "build", "r3-registration", "r3-rp-consent", "r3-registration-recovery", "r3-mixed-scope", "r3-rp-review", "r3-rp-readiness-ui"],
       "operationIds": [],
       "criterionProofs": [
         {"acceptanceRef": "GW-FR-207-PROPOSAL-AUTHORITY-BOUNDARY", "targets": [{"kind": "GATE", "id": "r3-registration"}, {"kind": "GATE", "id": "r3-rp-consent"}, {"kind": "GATE", "id": "r3-registration-recovery"}]},
-        {"acceptanceRef": "GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW", "targets": [{"kind": "GATE", "id": "r3-mixed-scope"}, {"kind": "GATE", "id": "r3-rp-review"}]}
+        {"acceptanceRef": "GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW", "targets": [{"kind": "GATE", "id": "r3-mixed-scope"}, {"kind": "GATE", "id": "r3-rp-review"}]},
+        {"acceptanceRef": "GW-FR-001-GOVERNED-LIFECYCLE", "targets": [{"kind": "GATE", "id": "r3-rp-readiness-ui"}, {"kind": "GATE", "id": "r3-rp-review"}]}
       ]
     },
     {
       "id": "AUTHORING-PROOF",
       "objective": "Give R2, Design and Plan proposals the same read-only material checks as Advance, preserve registration and Save behavior, and display the daemon's exact refusal inline without changing R3 decisions.",
       "dependsOn": ["R3-ACTIONS"],
-      "scope": ["src/daemon/stage-settlement.ts", "ui/src/ActivityWorkspace.tsx"],
+      "scope": ["src/daemon/authority.ts", "src/daemon/stage-settlement.ts", "ui/src/ActivityWorkspace.tsx"],
       "exclusions": [],
-      "changeSurface": ["src/daemon/stage-settlement.ts", "ui/src/ActivityWorkspace.tsx"],
+      "changeSurface": ["src/daemon/authority.ts", "src/daemon/stage-settlement.ts", "ui/src/ActivityWorkspace.tsx"],
       "concernIds": ["daemon", "ui"],
       "authorityRefs": ["GW-P1-SOC", "GW-P1-DRY", "GW-DOC-TECHNICAL-ARCHITECTURE", "GW-DOC-CANONICAL-CONTRACTS", "GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM", "GW-DOC-WORKBENCH-UX", "GW-FR-201-OBSERVATIONAL-READS"],
       "acceptanceRefs": ["GW-FR-096-LIFECYCLE-AUTHORITY-DISPOSITION", "GW-FR-226-WORKFLOW-CRITICAL-FEEDBACK"],
-      "gateIds": ["typecheck", "build", "r2-intent-trace", "r3-registration"],
+      "gateIds": ["typecheck", "build", "r2-intent-trace", "r3-registration", "r3-document-review"],
       "operationIds": [],
       "criterionProofs": [
         {"acceptanceRef": "GW-FR-096-LIFECYCLE-AUTHORITY-DISPOSITION", "targets": [{"kind": "GATE", "id": "r2-intent-trace"}, {"kind": "GATE", "id": "r3-registration"}]},
-        {"acceptanceRef": "GW-FR-226-WORKFLOW-CRITICAL-FEEDBACK", "targets": [{"kind": "GATE", "id": "typecheck"}, {"kind": "GATE", "id": "build"}]}
-      ]
-    },
-    {
-      "id": "REVIEW-CURRENCY",
-      "objective": "Separate current reviewed proposal identity from live conversation checks. Preserve OPEN consent, stale revision rejection and Return. Permit Advance after provider loss with proven current material and eliminate the unreachable bare R3 artifact assignment.",
-      "dependsOn": ["AUTHORING-PROOF"],
-      "scope": ["src/core/stage-admission.ts", "src/daemon/stage-settlement.ts", "ui/src/WorkItemWorkspace.tsx"],
-      "exclusions": [],
-      "changeSurface": ["src/core/stage-admission.ts", "src/daemon/stage-settlement.ts", "ui/src/WorkItemWorkspace.tsx"],
-      "concernIds": ["core", "daemon", "ui"],
-      "authorityRefs": ["GW-P1-CANONICAL-OWNERSHIP", "GW-DOC-TECHNICAL-ARCHITECTURE", "GW-DOC-CANONICAL-CONTRACTS", "GW-DOC-WORK-LIFECYCLE", "GW-DOC-WORKBENCH-UX", "GW-FR-221-READINESS-REVIEW-HIERARCHY"],
-      "acceptanceRefs": ["GW-FR-001-GOVERNED-LIFECYCLE"],
-      "gateIds": ["typecheck", "build", "r3-rp-readiness-ui", "r3-rp-review"],
-      "operationIds": [],
-      "criterionProofs": [
-        {"acceptanceRef": "GW-FR-001-GOVERNED-LIFECYCLE", "targets": [{"kind": "GATE", "id": "r3-rp-readiness-ui"}, {"kind": "GATE", "id": "r3-rp-review"}]}
+        {"acceptanceRef": "GW-FR-226-WORKFLOW-CRITICAL-FEEDBACK", "targets": [{"kind": "GATE", "id": "r3-document-review"}]}
       ]
     },
     {
