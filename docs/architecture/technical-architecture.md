@@ -263,7 +263,7 @@ material canonical artifacts
 committed Git baseline
         |
         v
-R3 READY_FOR_SIGNOFF
+human selects READY_FOR_SIGNOFF in R3
         |
         v
 explicit human approval
@@ -1246,7 +1246,7 @@ The source/document implementation preserves these boundary obligations:
 - human progression consumes exactly the reviewed role/path/material and typed completion under the P6 decision owner, independently of AI outcomes/conformance;
 - for `GW-DOC-CANONICAL-CONTRACTS` §11.2 the pure core selects the applicable revision, ordered corrections and receipt members. The daemon guards `submitReadinessRepair` and restart reconciliation with WorkItem then ordered path custody. Both use the existing unlocked proposal writer and shell evidence custody. The daemon owns set settlement and recovery of the independent successor. Browser observations never initiate recovery or infer authority from prose.
 - final sign-off proves exactly one canonical executable task block from the current PLAN bytes; prompt wording or a section heading is not task-contract proof;
-- R3 `READY_FOR_SIGNOFF` additionally validates that the current PLAN task definitions resolve every signed gate, concern and authority/acceptance ref, include concern-required gates, keep each change-surface path inside signed scope/outside exclusions, and do not mutate the current material authority closure; a return-to-* R3 outcome remains available when PLAN is defective;
+- At executable admission validate that current PLAN tasks resolve every signed gate, concern and authority/acceptance ref, include concern-required gates, keep each change-surface path inside signed scope/outside exclusions and do not mutate the current material authority closure. R3 assesses the package under GW-DOC-LIFECYCLE-CONTEXT. The human owns Advance and Return under GW-DOC-WORK-LIFECYCLE.
 - Each current delivery schema uses its pinned ordered templates and the R2 disposition check in `GW-DOC-CANONICAL-CONTRACTS` §11.1. Derive applicability from the catalog, independently of template version suffixes.
 - repository v2 WorkItem documents must not declare canonical concern ownership, introduce the retired `WF-FR-*` namespace, or leave the R2 authority ledger absent or structurally empty; this is a semantic hygiene proposition established by review and applicable content validation, not by a source-topology sensor.
 

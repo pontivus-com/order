@@ -1,6 +1,6 @@
 # Solution design addendum — Requirement registration and Readiness corrections
 
-[Solution design](solution-design.md) · [Requirements](requirements.md) · [Chapter 5 tasks](implementation-plan.md#readiness-refactoring) · Chapter 5 baseline `f4d69931` · Chapter 6 baseline `79700051`
+[Solution design](solution-design.md) · [Requirements](requirements.md) · [Implementation plan](implementation-plan.md#readiness-refactoring) · Chapter 5 baseline `f4d69931` · Chapter 6 baseline `79700051` · [Chapter 7 tasks](implementation-plan.md#a6--align-readiness-instructions-upgrade-and-recovery)
 
 **CR4, CR5 and CR8.** Readiness verifies the deliverable requested by the operator. Describing an operation does not authorize performing it. Given the same approved inputs and resulting documents, ordinary publication and Readiness correction must produce equivalent active bindings, dependencies, coverage and proof obligations. Each path retains its own consent and history. CR8 covers the affected retained events.
 
@@ -15,6 +15,7 @@
 | CR8 · Continuity | Can the current reader reopen converted requests and proposals with original evidence and links intact? | A1, A4 |
 | G5 · Evidence | Can an independent reviewer detect the original error and any remaining error without being given the answer? | A4 |
 | G6 · Response integrity | Can Order recover the exact documents and verify their proposed targets against the captured request? | [Chapter 6](#6-readiness-response-encoding) |
+| G7 · Effective review | Does the installed reviewer receive consistent authority and retain the opportunity to correct material omissions after re-encoding? | [Chapter 7](#7-effective-readiness-review) |
 
 ## Canonical owner/affected boundaries
 
@@ -135,6 +136,16 @@ In AWB attempts 16 and 17 all five document strings decoded individually. One re
 5. **Prove the request.** In `provider-invocation.ts` reuse the dispatch renderer in `readConfirmedProviderTurnEvidence` for each current request. Retain the feedback evidence sections and the null-prompt historical inspection path. This encoding alone requires no retained shape change or conversion.
 6. **Route failures.** Split the broad parse catch in `opencode-turn.ts` at the §25 boundary. Preserve safe §34.6 diagnostics without rejected text or parser excerpts. Apply chapter 5 to eligible material failures. Compare reconstructed triples in `replacementGaps`. A changed registration digest requires a fresh review. A failed replacement leaves the prior revision in history and the WorkItem in R3.
 
+### 7. Effective Readiness review
+
+At `4436d8c5`, the packaged R3 prompt directs a verdict or return and the planning skill limits the review to reporting. The runtime selector shares earlier lifecycle instructions with signed execution. Updating the final response format alone leaves these competing directions in the assembled request. The stopped v3 adoption path replaces known skills but leaves the saved prompt unchanged.
+
+**Select by purpose.** Apply GW-DOC-LIFECYCLE-CONTEXT §6 at the existing authority selector. Supply current stage decisions to the reviewer, preserve pinned artifact obligations as evidence and leave the signed closure intact. Use the same selection at installation and Run admission. Orient the shipped method to the requested output, proposed complete corrections and evidence due now. The assigned skill cannot grant write access. GW-DOC-CANONICAL-CONTRACTS §31 retains the review headings. Chapter 6 alone renders the response contract.
+
+**Adopt at upgrade.** Apply GW-DOC-INSTALLATION-READINESS and GW-DOC-CANONICAL-CONTRACTS §35.12 at the existing stopped converter. Select the current effective method when starting a new review or independent reassessment. Retain the bound method through dialogue and recovery within a Run. No stored WorkItem or historical request needs rewriting.
+
+**Recover by validation result.** The shell can restore framing while the resulting batch still lacks required edits. The daemon currently excludes that case at dispatch and evidence readback. Use one pure §25 decision at both boundaries, with §21 guarded capture and §34.6 evidence. Re-enter the same material comparison on the successfully decoded proposal. The formatting step has no authority to add missing content. Only a fully admitted revision reaches the existing consent path.
+
 ## Decisions/rationale/rejected alternatives
 
 Explicit binding additions distinguish public requirements from private rows in the same file. Automatic promotion of every LOCAL row would change project intent. A separate manifest edit between acceptance and reassessment would change the reviewed context. A second R3 registration path would allow ordinary publication and correction to diverge again.
@@ -161,10 +172,13 @@ The [implementation plan](implementation-plan.md#readiness-refactoring) owns A1�
 2. **Recovery and refusal.** Exercise a changed manifest before consent and interruption between document and manifest publication. Verify refusal without writes in the first case and one complete settlement and review after retry in the second. Foreign bytes must survive untouched.
 3. **Proof and reassessment.** Present a valid but ineffective gate and an unrelated change to the same document. The defect must remain visible. After a genuine correction verify the promised observation, keep later execution evidence due and retain the conversation at zero findings. A failed reassessment leaves publication intact. Retry the review alone.
 4. **Same subject, different intent.** Review a records-retention procedure whose draft task deletes records. Correct the task and retain the documented steps without requesting deletion rights. With explicit delivery of an automated retention change, reject the same empty task block and demand an adequate proof plan. With both a procedure and a report generator requested, cover both but authorize only the generator. Verify a missing check is caught now and a future run result is never claimed. A taskless package must fail executable admission in every case.
-5. **Response integrity.** Compare exact reconstructed events and document bytes for a four-owner revision with registration, a subset, registration alone, CLEAR, a question and an explanation. Include mixed line endings, a missing terminal newline, Unicode, nested fences and marker-like text. Reject a reserved-line collision, missing or reordered body, duplicate key or owner, foreign target, old envelope, trailing markup and stale head without publication. Verify both follow-ups separately, refusal of chaining and altered capture bytes, historical inspection across the upgrade and unchanged non-R3 requests.
+5. **Response integrity.** Compare exact reconstructed events and document bytes for a four-owner revision with registration, a subset, registration alone, CLEAR, a question and an explanation. Include mixed line endings, a missing terminal newline, Unicode, nested fences and marker-like text. Reject a reserved-line collision, missing or reordered body, duplicate key or owner, foreign target, old envelope, trailing markup and stale head without publication. Verify each permitted §25 sequence, rejection of altered capture bytes, historical inspection across the upgrade and unchanged non-R3 requests.
+6. **Effective review.** Compare fresh and upgraded requests through the external provider boundary. Verify current review authority, preserved artifact references and same-Run method identity. Exercise the [A6 cases](implementation-plan.md#verification-contract) before the independent evaluation.
 
 ### AWB acceptance example
 
 For `work_f815f6b2-ae39-4e85-b5c8-3bf5c4545001`, use only Readiness. Compare the selected source `work_5c07f72f-bc1b-4ab2-8a50-9a571c8d5acc/requirements.md` against current mappings. At the observed baseline FR-01 through FR-13 were registered. Verify FR-01 through FR-20 individually, including the seven missing bindings, and their downstream coverage after settlement. Leave the source WorkItem untouched.
+
+In attempt 18 the initial review lacked replacement documents. The re-encoded proposal requested registration for FR-14 through FR-20 with no edits. The comparison exposed seven missing ledger rows and fourteen missing downstream references for those same keys. Verify the resulting rows, bindings and references individually. These counts describe that baseline only. Derive current discrepancies from the selected material.
 
 Keep this expected result outside the reviewer input. The request at line 18 asks for document review. R2 line 23 changes that outcome to modernization. Trace the effect through DESIGN to the executable `DEV-UPGRADE` objective at PLAN lines 147–149. Keep the procedure, recovery instructions, restored-state comparison and final disposition. Require no operational declarations, cluster access or execution results. Verify that one accepted revision corrects scope and registration together and reassessment stays in R3. These identifiers and counts belong only to this example.

@@ -346,6 +346,8 @@ Depending on the work, Design may create or amend applicable P4, P5, and P6 auth
 
 ### R3 — Readiness review
 
+For current R3 instructions select the Readiness sections of `GW-DOC-LIFECYCLE-CONTEXT-V5` and `GW-DOC-WORK-LIFECYCLE-V3`. Resolve pinned template and predecessor references for the artifacts they govern. Present those obligations separately from current reviewer instructions. Preserve their exact identity, evidence and freshness checks. Keep signed execution selection independent. The stage prompt, assigned skills and output contract must agree on the reviewer's authority.
+
 **Purpose:** support the human's readiness decision with the stage's adversarial evidence before final package approval.
 
 **Receives:**
@@ -363,7 +365,7 @@ Depending on the work, Design may create or amend applicable P4, P5, and P6 auth
 
 **Must not decide:**
 
-- making an upstream decision or writing documents directly. The reviewer may suggest exact corrections to admitted upstream material under `GW-DOC-CANONICAL-CONTRACTS` §11.2. Report unresolved decisions and material outside this authority even when no edit is possible.
+- making an upstream decision, directing a transition or writing documents directly. For correctable findings supply the complete proposed replacements and registration required by `GW-DOC-CANONICAL-CONTRACTS` §11.2, including affected dependents. Report unresolved decisions and material outside this authority even when no edit is possible.
 
 **Produces:** one complete assessment under `GW-DOC-SPECIFICATION-STANDARD` S12. Use the current conversation and selected revision to add, remove, combine or clarify findings. Regenerate the entire proposed set when the assessment changes, withdrawing obsolete corrections even for shared targets. If any finding lacks a complete correction, explain what is needed before the set can be accepted. Never silently omit a finding. An explanation or required question alone preserves the assessment. Never infer consent from chat.
 

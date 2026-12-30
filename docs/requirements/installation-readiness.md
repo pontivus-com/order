@@ -249,7 +249,7 @@ A successful update reports any configuration that still requires operator actio
 
 **Required behavior:** install/update retains valid current configuration and deterministically migrates supported predecessor configuration before asking for replacement input.
 
-**Acceptance criterion:** upgrading retains proven current Project-scoped model, repository and other productive choices without unnecessary re-entry; unscoped historical choices remain protected adoption evidence until explicitly attributed to a registered Project.
+**Acceptance criterion:** upgrading retains proven current Project-scoped model, repository and other productive choices without unnecessary re-entry. Unscoped historical choices remain protected adoption evidence until explicitly attributed to a registered Project. With shipped defaults, fresh installation and upgrade select identical current R3 instructions for new Runs. Preserve Project customizations and previously bound methods under GW-DOC-CANONICAL-CONTRACTS §35.12.
 
 **Failure/negative behavior:** updates must not reset valid configuration to defaults or prompt for data that can be proven from canonical existing state.
 

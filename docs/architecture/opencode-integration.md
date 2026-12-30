@@ -145,7 +145,7 @@ For each serialized request, including a follow-up, Order:
 
 The bound OpenCode build guarantees a strictly advancing idle boundary for each non-shutdown terminal projection. `session.active` is process-local liveness only and is never completion authority.
 
-Every productive turn has a fixed 3600-second wall-clock bound from admission/reconciliation through terminal projection. R3_CORRECTION uses only the remaining time in that turn. At expiry Order calls `session.interrupt` for an outstanding request. If terminal success still cannot be proved through the normal idle/outcome/context path, the Run receives `PROVIDER_FAILURE`.
+Every productive turn has a fixed 3600-second wall-clock bound from admission/reconciliation through terminal projection. Each follow-up under GW-DOC-CANONICAL-CONTRACTS §25 uses only the remaining time, including an R3 correction after successful format repair. At expiry Order calls `session.interrupt` for an outstanding request. If terminal success still cannot be proved through the normal idle/outcome/context path, the Run receives `PROVIDER_FAILURE`.
 
 If a `session.prompt` HTTP result is uncertain while the same provider process and session remain available, reconcile the durable projection. Where GW-DOC-CANONICAL-CONTRACTS §21 permits a resend, reuse the exact request ID. For R3_CORRECTION observe only, without resubmission or session replacement. Require confirmation of that specific input and its corresponding completed result within the existing timeout. If unproved, record the uncertainty and stop under §21. An earlier successful response cannot serve as the correction.
 
@@ -611,7 +611,7 @@ The following rows describe the productive boundary behavior required by `GW-FR-
 42. session creation/model binding/permission binding failure -> correct provider-origin classification;
 43. productive turn transport failure -> PROVIDER_FAILURE;
 44. productive turn timeout -> PROVIDER_FAILURE with existing bounded replacement policy;
-45. verify §7 identity and §8 completion independently for each permitted follow-up. Prove that an uncertain R3 correction is never resent, a second invalid output fails and no follow-up chains into another;
+45. verify §7 identity and §8 completion independently for each permitted follow-up, including both in GW-DOC-CANONICAL-CONTRACTS §25 order. Prove that an uncertain R3 correction is never resent, no request renews the deadline and failed formatting or invalid correction ends recovery.
 46. coordinator restart/interruption -> COORDINATOR_INTERRUPTED, not PROVIDER_FAILURE.
 
 #### 14.4.6 Freshness and restart

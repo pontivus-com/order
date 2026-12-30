@@ -147,7 +147,7 @@ The plan also records the expected semantic change surface and required validati
 
 Question:
 
-> Can an implementation worker execute this package correctly without making a material interpretation or design decision?
+> Does the package cover the requested output and only the authorized effects? Where it delegates execution, can a worker deliver it without making a material interpretation or design decision?
 
 R3 is human-owned readiness review. Its stage Run performs the established independent adversarial assessment of R1, R2, Design and Plan; that assessment is evidence for the human's decision, not phase authority or a mandatory verdict for advancement.
 
@@ -162,7 +162,7 @@ R3 verifies at least:
 - plan completely implements the design;
 - plan contains no unrelated work;
 - the expected change surface is explicit;
-- every acceptance criterion has adequate independent verification in its signed task; integrated behavior is verifiable in one cumulative task, and human-only criteria are resolved before sign-off (see GW-DOC-VALIDATION-STANDARD and GW-DOC-CANONICAL-CONTRACTS §38.1);
+- each requested outcome has an adequate verification method. For delegated work verify independent proof coverage in the proposed tasks, keeping integrated behavior in one cumulative task. Resolve human-only criteria before sign-off under GW-DOC-VALIDATION-STANDARD and GW-DOC-CANONICAL-CONTRACTS §38.1.
 - dependencies are explicit and resolved;
 - material downstream effects are covered;
 - applicable ADRs/architecture rules are identified and satisfied;
@@ -170,7 +170,7 @@ R3 verifies at least:
 
 The final adversarial question is:
 
-> What could still make this fail in production, violate a binding contract, force the implementer to guess, or cause unnecessary code/architecture to be introduced?
+> What could make the requested output incomplete, violate a binding contract, force a delegated decision or introduce unnecessary work?
 
 Human readiness actions:
 

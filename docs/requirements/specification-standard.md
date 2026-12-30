@@ -24,7 +24,7 @@ The standard applies to the complete approved package. Stage-specific agent cont
 
 ## 2. Mandatory package sections
 
-A package cannot reach `READY_FOR_SIGNOFF` unless the following information is present and internally consistent.
+For the human readiness decision, check that the following applicable information is present and internally consistent.
 
 ### S1 — Identity and state
 
@@ -191,7 +191,7 @@ Use `GW-DOC-CANONICAL-CONTRACTS` for versioned structure and admission, `GW-DOC-
 
 **Acceptance criterion:** identify material authority conflicts, shadow specifications, missing or multiple current lifecycle artifacts and traceability gaps with their evidence and owner. Under `GW-DOC-LIFECYCLE-CONTEXT` ask what the current request authorizes, which obligation each proposed effect serves, what proves each outcome and when that proof is due. Report unsupported execution, missing delivery tasks and missing verification instructions. A complete procedure can pass document review without performing its steps. The human judges readiness. `GW-DOC-CANONICAL-CONTRACTS` §37.4 governs executable admission.
 
-**Failure/negative behavior:** earlier completion claims, document volume or green implementation tests do not substitute for authority-topology evidence. Findings identify their owning layer for the human; assessment neither repairs that layer nor commands Return.
+**Failure/negative behavior:** earlier completion claims, document volume or green implementation tests do not substitute for authority-topology evidence. Identify the affected owners and propose corrections under `GW-DOC-LIFECYCLE-CONTEXT`. Only the human may authorize publication or Return.
 
 ## 3. Traceability law
 
@@ -221,7 +221,7 @@ Every approved requirement must trace downward to implementation or be explicitl
 
 ## 4. Specification validation
 
-Before R3 may return `READY_FOR_SIGNOFF`, Order validates mechanically where possible:
+For the human readiness decision Order validates the applicable package obligations mechanically where possible:
 
 - all mandatory sections exist;
 - required identifiers are unique;
