@@ -1,6 +1,6 @@
 # Solution design addendum — Requirement registration and Readiness corrections
 
-[Solution design](solution-design.md) · [Requirements](requirements.md) · [Readiness refactoring tasks](implementation-plan.md#readiness-refactoring) · Order baseline `f4d69931`
+[Solution design](solution-design.md) · [Requirements](requirements.md) · [Chapter 5 tasks](implementation-plan.md#readiness-refactoring) · Chapter 5 baseline `f4d69931` · Chapter 6 baseline `79700051`
 
 **CR4, CR5 and CR8.** Readiness verifies the deliverable requested by the operator. Describing an operation does not authorize performing it. Given the same approved inputs and resulting documents, ordinary publication and Readiness correction must produce equivalent active bindings, dependencies, coverage and proof obligations. Each path retains its own consent and history. CR8 covers the affected retained events.
 
@@ -14,6 +14,7 @@
 | G4 · Correction | Does the proposed package address the findings as a whole? Recheck the persisted result. | A3 |
 | CR8 · Continuity | Can the current reader reopen converted requests and proposals with original evidence and links intact? | A1, A4 |
 | G5 · Evidence | Can an independent reviewer detect the original error and any remaining error without being given the answer? | A4 |
+| G6 · Response integrity | Can Order recover the exact documents and verify their proposed targets against the captured request? | [Chapter 6](#6-readiness-response-encoding) |
 
 ## Canonical owner/affected boundaries
 
@@ -119,6 +120,44 @@ Use GW-DOC-CANONICAL-CONTRACTS §11.2 to carry the required owners and registrat
 
 **Bounded recovery.** Feed the combined validation result into GW-DOC-CANONICAL-CONTRACTS §25 after complete batch admission and before offering the revision. The daemon uses §§10, 21 and 34.6 for capture and interruption. The shell uses §26 and GW-DOC-OPENCODE-INTEGRATION-V1 §§6–9 for permissions, request identity and completion. Return the full replacement to the same package validator. Expose an unresolved failure in R3 without changing the conversation, publishing documents or advancing. Publication recovery and independent reassessment remain separate.
 
+### 6. Readiness response encoding
+
+**Scope and authority.** This is a proposed change for STAGE turns in R3 only, including conversation, reassessment and the two existing follow-up kinds. Before implementation amend GW-DOC-CANONICAL-CONTRACTS §25 for the R3 encoding and reconstruction and GW-DOC-OPENCODE-INTEGRATION-V1 §9 for rendering and decoding. The current JSON-array-only rule remains in force until then. Select the encoding from the admitted stage before dispatch. Other stages and roles retain their current contract.
+
+In AWB attempts 16 and 17 all five document strings decoded individually. One reply had trailing tool markup. The other put registration inside the edit list. Both formatting retries repeated the original bytes. Keep the short decisions together and finish their structure before any document body. This reduces nesting across long text. It cannot guarantee a well-formed response or a substantively correct review.
+
+#### One response with exact boundaries
+
+Use the existing completed assistant text, joined without inserted separators. The first line is a compact JSON array projected from the permitted events below. Follow it with zero or more complete UTF-8 documents and a mandatory end marker. Order renders the exact markers in the request. For each submission let `T` be the first 32 lowercase hex digits after `msg_` in its existing deterministic prompt ID. The marker is a delimiter only. Session, trigger and submission evidence still establish identity.
+
+~~~text
+response = header *( LF marker LF body ) LF "@@" T " END"
+marker   = "@@" T " " owner
+owner    = "R3" / "R1" / "R2" / "DESIGN" / "PLAN"
+~~~
+
+Quoted strings are case-sensitive ASCII. LF is one byte. End immediately after `END`. Scan only at line starts. Reserve lines beginning with the exact `@@T` prefix for this request. Require the expected labels once, in order, with no other reserved lines. Reject collisions, malformed markers, missing boundaries and trailing bytes. Strip only the framing LF on each side of a marker. A body ending in LF therefore has two LFs before its next marker. Preserve every other byte, including CRLF, indentation, code fences, embedded JSON and the absence of a final newline. Never trim, infer sections from Markdown, extract a plausible substring or strip tool markup from R3. A formatting retry has its own token.
+
+#### Who supplies each value
+
+Derive the header from the existing contextual projection in `core/provider-contract.ts`. Keep event order and discriminants. Omit only the values supplied by Order below. Reject duplicate keys, undeclared fields and attempts to override captured values. Decode directly into canonical events without a parallel stored representation.
+
+| Reviewer supplies | Order supplies |
+|---|---|
+| For an assessment, the proposal tag, rationale, `assessment.result` and `assessment.edits` as an ordered array of owner names. Supply the R3 body first, then one body per named owner in R1, R2, DESIGN, PLAN order. | Resolve the unique R3 tuple and each named owner from the captured `editBases`. Fill role, layer, path, base hash, edit ArtifactRef, content and captured superseded head including null. Reject duplicate, unavailable or ambiguous targets. |
+| When required, `scopeEvidence.deviations` including explicit empty lists, and the existing question task reference only where allowed. | Bind the admitted Work request hash. Retain the current range, task and section checks. |
+| Optional proposal-level `registrationRequest` entries selecting key and source path. | Bind each source digest from the captured selected P3 material, using the proposed R2 bytes when that source is replaced. Reuse the current declaration, eligibility and manifest checks. Never infer applicability from a missing binding. |
+| Existing chat, evidence, observation and question fields under the admitted event grammar. | Preserve the complete batch. Never infer intent, a verdict, consent or a message from a body or an omitted field. |
+
+Explanation and question turns carry no document bodies. CLEAR and registration-only FINDINGS each carry the review alone. Chapter 5 determines whether the proposed changes suffice. Only Order derives dependent revalidations. A missing declared body is a framing error. An intact package missing a required owner reaches the existing material comparison.
+
+#### Integration, evidence and recovery
+
+1. In `stage.ts` reuse the admitted projection, draft head and captured P3 sources already used for the registration comparison. Supply exact digests through the existing hashing boundary. Keep the projection and assembly pure. In `stage-prompt.ts` remove conflicting R3 serialization instructions while retaining the review criteria and ordinary R2 behavior.
+2. In `opencode-turn.ts` use one renderer for dispatch and verification, parameterized by the actual prompt ID and contextual projection. Decode the header strictly, then check the corresponding body boundaries. Feed the assembled batch through the same canonical schema, contextual admission, stage and package checks. No alternate JSON reader for R3, additional session, per-document call or partial draft.
+3. In `provider-invocation.ts` use that renderer in `readConfirmedProviderTurnEvidence` for the productive ID, format-repair ID with the operation-free projection, or correction ID with the narrowed projection and verified discrepancies. Compare exact request bytes and existing capture links, ordering, hashes, session and model. Re-derive the token from each ID. Reject a substituted request even if its content otherwise matches. Historical inspection continues to pass a null prompt and verify the original immutable captures. No retained event or evidence shape changes, conversion or historical re-rendering are required for this encoding alone.
+4. Use chapter 5 recovery unchanged. Malformed framing or encoding may consume FORMAT_REPAIR. Request a complete re-encoding under the repair markers without copying rejected content into evidence. A forbidden event, identity override or stale binding fails admission. Only an admitted batch can qualify for R3_CORRECTION. Never combine replies. A failed follow-up leaves the prior revision intact and the WorkItem in R3.
+
 ## Decisions/rationale/rejected alternatives
 
 Explicit binding additions distinguish public requirements from private rows in the same file. Automatic promotion of every LOCAL row would change project intent. A separate manifest edit between acceptance and reassessment would change the reviewed context. A second R3 registration path would allow ordinary publication and correction to diverge again.
@@ -137,7 +176,7 @@ Before publication reject stale or incomplete sets without writes. On interrupti
 
 ### Implementation tasks
 
-The [implementation plan](implementation-plan.md#readiness-refactoring) owns A1–A4, their dependencies and verification. The examples below define the outcomes to observe.
+The [implementation plan](implementation-plan.md#readiness-refactoring) owns chapter 5 tasks A1–A4, their dependencies and verification. Chapter 6 requires its contract amendments and a corresponding plan update before implementation.
 
 ### Behavioral checks
 
@@ -145,6 +184,7 @@ The [implementation plan](implementation-plan.md#readiness-refactoring) owns A1�
 2. **Recovery and refusal.** Exercise a changed manifest before consent and interruption between document and manifest publication. Verify refusal without writes in the first case and one complete settlement and review after retry in the second. Foreign bytes must survive untouched.
 3. **Proof and reassessment.** Present a valid but ineffective gate and an unrelated change to the same document. The defect must remain visible. After a genuine correction verify the promised observation, keep later execution evidence due and retain the conversation at zero findings. A failed reassessment leaves publication intact. Retry the review alone.
 4. **Same subject, different intent.** Review a records-retention procedure whose draft task deletes records. Correct the task and retain the documented steps without requesting deletion rights. With explicit delivery of an automated retention change, reject the same empty task block and demand an adequate proof plan. With both a procedure and a report generator requested, cover both but authorize only the generator. Verify a missing check is caught now and a future run result is never claimed. A taskless package must fail executable admission in every case.
+5. **Response integrity.** Compare exact reconstructed events and document bytes for a four-owner revision with registration, a subset, registration alone, CLEAR, a question and an explanation. Include mixed line endings, a missing terminal newline, Unicode, nested fences and marker-like text. Reject a reserved-line collision, missing or reordered body, duplicate key or owner, foreign target, old envelope, trailing markup and stale head without publication. Verify both follow-ups separately, refusal of chaining and altered capture bytes, historical inspection across the upgrade and unchanged non-R3 requests.
 
 ### AWB acceptance example
 
