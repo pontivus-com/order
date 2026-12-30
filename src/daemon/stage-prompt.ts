@@ -229,10 +229,10 @@ export const stagePrompt = async (
     scope
       ? [
           stage === "R3"
-            ? "\nSupply scopeEvidence with deviations on proposals and questions. Order binds the source hash. Omit question from proposals."
+            ? "\nOrder binds the source hash. Cite existing conflicts in the original documents, never in proposed replacements."
             : "\nSupply scopeEvidence on each lifecycle proposal with sourceSha256 from the current Work request and deviations: []. Omit question from proposals.",
           stage === "R3"
-            ? "For FINDINGS with existing scope conflicts populate deviations with each first divergent passage {owner,start,end} in its exact base (zero-based half-open UTF-16). Never invent a range for an omission. Otherwise and for HUMAN_INPUT_REQUESTED use empty deviations. Include scopeEvidence.question: {taskId} only for a prerequisite of a requested effect delegated to that exact current PLAN task."
+            ? "For each existing scope conflict quote a short unique passage from the first divergence verbatim. Omit citations for omissions. Include scopeEvidence.question: {taskId} only for a prerequisite of a requested effect delegated to that exact current PLAN task."
             : "Compare the request and exclusions with each proposed effect. For Defect include expected behavior and behavior to preserve. In the rationale account for each requested output and trace each actual task to the effect requested. Ask only when intent is ambiguous.",
         ]
           .filter(Boolean)
@@ -265,8 +265,8 @@ export const stageDecisionText: Record<PreSignoffStage, string> = {
     "Use ordinary Markdown prose. Answer explanations in chat. Never emit completion or outcome. Ask about scope only when the governing intent is ambiguous. If it changes, report the boundary and stop.",
     "Only for a missing fact, evidence or governing choice needed now, emit HUMAN_INPUT_REQUESTED. Explain what it blocks and cite the governing requirement for a decision. Include an AGENT_MESSAGE_FINAL listing all findings. Omit ARTIFACT_PROPOSAL_CREATED entirely. Correct a draft that conflicts with clear intent instead of asking for permission.",
     "Only for a complete assessment emit one OPEN R3 proposal plus a final message. Supply the entire review as the R3 body. Put every finding and proposed correction under ## Findings immediately after the verdict. Keep supporting evidence separate. The return-stage heading identifies affected owners only. Never direct a transition.",
-    "For FINDINGS list affected owner names in assessment.edits (empty only for registration alone). Follow R3 with one complete replacement body per listed owner in R1, R2, DESIGN, PLAN order. Remove superseded edits.",
-    `Only at zero findings use CLEAR, edits: [] and Findings text: ${clearFindingsText}`,
+    "For FINDINGS correct every affected owner. Remove superseded edits.",
+    `Only at zero findings use CLEAR and Findings text: ${clearFindingsText}`,
   ].join("\n"),
 };
 // §40: additive signed operation carriers. Historical task blocks that omit

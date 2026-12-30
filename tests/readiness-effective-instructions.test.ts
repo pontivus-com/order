@@ -15,6 +15,9 @@ const checkReview = (prompt: string) => {
   expect(prompt).toContain("proposal-level registrationRequest: [{key,source}]");
   expect(prompt).not.toContain("emit the existing readiness verdict or exact return");
   expect(prompt).not.toContain("must set supersedesProposalEventId");
+  expect(prompt).toContain("one compact JSON object per event");
+  expect(prompt).toContain("{owner,passage}");
+  expect(prompt).not.toContain("{owner,start,end}");
   expect(prompt).toMatch(/@@[0-9a-f]{32} END/);
 };
 

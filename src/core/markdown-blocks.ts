@@ -18,7 +18,14 @@ export const markdownSections = (text: string) => {
       .replace(/\r?\n *-+ *$/, "")
       .replace(/[ \t]+#+[ \t]*$/, "")
       .trim();
-    return [{ title, body: text.slice(b.to, headings[i + 1]?.from ?? text.length) }];
+    return [
+      {
+        title,
+        from: b.from,
+        to: headings[i + 1]?.from ?? text.length,
+        body: text.slice(b.to, headings[i + 1]?.from ?? text.length),
+      },
+    ];
   });
 };
 

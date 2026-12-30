@@ -29,6 +29,7 @@ const evidenceRefMatches = (left: EvidenceRef, right: EvidenceRef): boolean =>
 
 export type RunEventPayloadJsonSchemaOptions = Readonly<{
   r3Correction?: true;
+  readinessBases?: ReadonlyMap<ArtifactRefId, string>;
   readinessSources?: ReadonlyMap<RepositoryPath, Sha256>;
   scopeSourceSha256?: Sha256;
   stageBlockedOwningStage?: WorkStage;
@@ -151,6 +152,7 @@ const providerEventSchemaOptionsForRole = (
   role === "STAGE"
     ? {
         stageCompletion: context.stageCompletion,
+        readinessBases: context.readinessBases,
         readinessSources: context.readinessSources,
         r3Correction: context.r3Correction,
         scopeSourceSha256: context.scopeSourceSha256,
@@ -255,6 +257,9 @@ export const readinessDocumentLabels = (context: RunEventPayloadJsonSchemaOption
 
 // Only the two headers with Order-owned fields differ from canonical events.
 // Advertise and parse the same strict substitutions, then restore captured identities.
+export const hasSingleFinalMessage = (messages: readonly Extract<RunEventPayload, { tag: "AGENT_MESSAGE_FINAL" }>[]) =>
+  messages.length === 1 && !!messages[0].text.trim();
+
 const readinessHeaderSchemas = (context: RunEventPayloadJsonSchemaOptions) => {
   const proposal = ArtifactProposalCreatedContentSchema;
   const scope = proposal.shape.scopeEvidence.unwrap().omit({ sourceSha256: true });
@@ -263,11 +268,11 @@ const readinessHeaderSchemas = (context: RunEventPayloadJsonSchemaOptions) => {
   const sources = [...(context.readinessSources?.keys() ?? [])];
   return {
     ARTIFACT_PROPOSAL_CREATED: proposal.pick({ tag: true, rationale: true }).extend({
-      assessment: readinessAssessmentSchema.extend({
-        result: context.r3Correction ? z.literal("FINDINGS") : readinessAssessmentSchema.shape.result,
-        edits: z.array(owners.length ? z.enum(owners) : z.never()).max(owners.length),
-      }),
-      scopeEvidence: context.scopeSourceSha256 ? scope.omit({ question: true }) : z.never().optional(),
+      result: context.r3Correction ? z.literal("FINDINGS") : readinessAssessmentSchema.shape.result,
+      edits: z.array(owners.length ? z.enum(owners) : z.never()).max(owners.length),
+      deviations: z.array(
+        z.strictObject({ owner: owners.length ? z.enum(owners) : z.never(), passage: z.string().regex(/\S/) }),
+      ),
       registrationRequest: sources.length
         ? z
             .array(selection.extend({ source: z.enum(sources) }))
@@ -299,7 +304,22 @@ export const assembleReadinessEvents = (
   const proposals = entries.filter((entry) => entry.tag === "ARTIFACT_PROPOSAL_CREATED");
   if (proposals.length > 1) throw new TypeError("Multiple Readiness proposals");
   const proposal = proposals.length ? schemas.ARTIFACT_PROPOSAL_CREATED.parse(proposals[0]) : undefined;
-  const owners = proposal?.assessment.edits ?? [];
+  const owners = proposal?.edits ?? [];
+  const deviations =
+    proposal?.deviations.map(({ owner, passage }) => {
+      const base = bases.find((b) => b.owner === owner);
+      const text = base && context.readinessBases?.get(base.artifactRefId);
+      const start = text?.indexOf(passage) ?? -1;
+      if (!text || start < 0 || text.indexOf(passage, start + 1) !== -1)
+        throw new TypeError("Readiness passage must match exactly once");
+      return { owner, start, end: start + passage.length };
+    }) ?? [];
+  if (
+    proposal &&
+    (entries.some((e) => e.tag === "HUMAN_INPUT_REQUESTED") ||
+      (proposal.result === "CLEAR" && (owners.length || proposal.registrationRequest || deviations.length)))
+  )
+    throw new TypeError("Contradictory Readiness header");
   const expected = proposal ? ["R3", ...owners] : [];
   const positions = bodies.map(({ owner }) => expected.indexOf(owner));
   if (
@@ -314,23 +334,20 @@ export const assembleReadinessEvents = (
     const messages = other
       .map((entry) => canonical.parse(entry))
       .filter((event) => event.tag === "AGENT_MESSAGE_FINAL");
-    if (
-      messages.length !== 1 ||
-      !messages[0].text.trim() ||
-      (proposal?.assessment.result === "CLEAR" &&
-        (owners.length || proposal.registrationRequest || proposal.scopeEvidence?.deviations.length))
-    )
-      throw new TypeError("Contradictory Readiness header");
+    if (!hasSingleFinalMessage(messages)) throw new TypeError("Contradictory Readiness header");
     throw Object.assign(new TypeError("Missing declared Readiness document"), { missingReadinessBody: true });
   }
   return entries.map((entry) => {
     if (entry.tag !== "ARTIFACT_PROPOSAL_CREATED" && entry.tag !== "HUMAN_INPUT_REQUESTED")
       return RunEventPayloadSchema.parse(entry);
-    const value = entry.tag === "HUMAN_INPUT_REQUESTED" ? schemas.HUMAN_INPUT_REQUESTED.parse(entry) : proposal!;
-    const scope = value.scopeEvidence
-      ? { scopeEvidence: { ...value.scopeEvidence, sourceSha256: context.scopeSourceSha256 } }
-      : {};
-    if (value.tag === "HUMAN_INPUT_REQUESTED") return RunEventPayloadSchema.parse({ ...value, ...scope });
+    if (entry.tag === "HUMAN_INPUT_REQUESTED") {
+      const value = schemas.HUMAN_INPUT_REQUESTED.parse(entry);
+      return RunEventPayloadSchema.parse({
+        ...value,
+        scopeEvidence: { ...value.scopeEvidence, sourceSha256: context.scopeSourceSha256 },
+      });
+    }
+    const value = proposal!;
     const edits = owners.map((owner, index) => ({
       ...bases.find((base) => base.owner === owner)!,
       content: bodies[index + 1].content,
@@ -342,15 +359,16 @@ export const assembleReadinessEvents = (
       sourceSha256: source === editedRequirements?.targetPath ? r2Sha256 : readinessSources.get(source),
     }));
     return RunEventPayloadSchema.parse({
-      ...value,
-      ...scope,
+      tag: value.tag,
+      rationale: value.rationale,
+      scopeEvidence: { sourceSha256: context.scopeSourceSha256, deviations },
       role: target.role,
       authorityLayer: target.authorityLayer,
       targetPath: target.targetPath,
       baseSha256: target.baseSha256,
       supersedesProposalEventId: draftHeadEventId,
       content: bodies[0].content,
-      assessment: { result: value.assessment.result, edits },
+      assessment: { result: value.result, edits },
       ...(additions ? { registrationRequest: additions } : {}),
     });
   });

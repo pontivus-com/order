@@ -50,8 +50,8 @@ import {
   stageCompletionDestination,
   stageRank,
 } from "./lifecycle.ts";
-import { markdownSections, pinnedMarkdownBlocks } from "./markdown-blocks.ts";
-import { providerTagsForRole } from "./provider-contract.ts";
+import { markdownSections } from "./markdown-blocks.ts";
+import { providerTagsForRole, hasSingleFinalMessage } from "./provider-contract.ts";
 import {
   allowedR1CompletionsForSchema,
   projectRequirementOwners,
@@ -1415,10 +1415,7 @@ export const stageProviderBatchRejectionCode = (
     return "COMPLETION_STAGE_MISMATCH";
   }
 
-  if (
-    (controlling === 0 || outcomes.length > 0) &&
-    (messages.length !== 1 || messages[0]?.tag !== "AGENT_MESSAGE_FINAL" || messages[0].text.trim().length === 0)
-  ) {
+  if ((controlling === 0 || outcomes.length > 0) && !hasSingleFinalMessage(messages)) {
     return "OPEN_REQUIRES_AGENT_MESSAGE";
   }
 
@@ -1552,12 +1549,9 @@ export const durableDecisionCompletionIsAdmitted = (
 // Match by title only when unambiguous. Position comes from the parsed
 // heading, since the same cited text can occur in unrelated sections.
 const uniqueSections = (text: string) => {
-  const headings = pinnedMarkdownBlocks(text).filter((b) => b.type === "ATXHeading2" || b.type === "SetextHeading2");
   const sections = new Map<string, { from: number; to: number } | null>();
-  markdownSections(text).forEach(({ title, body }, i) => {
-    const heading = headings[i]!;
-    sections.set(title, sections.has(title) ? null : { from: heading.from, to: heading.to + body.length });
-  });
+  for (const { title, from, to } of markdownSections(text))
+    sections.set(title, sections.has(title) ? null : { from, to });
   return sections;
 };
 

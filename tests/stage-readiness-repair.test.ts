@@ -79,10 +79,10 @@ const correctionTurn = async (f: Awaited<ReturnType<typeof repairFixture>>, repe
     if(!path.endsWith("/context")) return transport(input,init);
     if(!proposal) {
       const [draft]=f.reply(1,{prompt,workspace:""}) as [ArtifactProposalCreatedContent];
-      proposal={...draft,scopeEvidence:{sourceSha256:f.item.sourceSha256,deviations:[{owner:"PLAN",start:0,end:1}]}};
+      proposal=draft;
     }
     const assessment={result:"FINDINGS",edits:proposal!.assessment!.edits.slice(0,repeat||ids.length===1?1:2)};
-    const text=readinessReply(ids.at(-1)!,[{...proposal,assessment},{tag:"AGENT_MESSAGE_FINAL",text:"Review both corrections.",evidence:[]}]);
+    const text=readinessReply(ids.at(-1)!,[{...proposal,assessment,scopeEvidence:{deviations:[{owner:"PLAN",passage:"Create uat-output.txt containing ready"}]}},{tag:"AGENT_MESSAGE_FINAL",text:"Review both corrections.",evidence:[]}]);
     return Response.json({data:[{type:"user",id:ids.at(-1)},{type:"assistant",id:"reply-"+ids.length,model:{providerID:"fixture",id:"old-model"},content:[{type:"text",text}]}]});
   },{preconnect:transport.preconnect});
   try { await submitRunInput(f.runtime,f.run.id,repeat?"Check the PLAN change":"Add one",null); await f.runtime.stageTurnTasks.get(f.run.id); }

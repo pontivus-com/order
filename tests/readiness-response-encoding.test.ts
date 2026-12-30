@@ -17,25 +17,28 @@ const context = {
   stageCompletion: { stage: "R3", outcomes: [], offeredArtifactRefIds: [] },
   scopeSourceSha256: sourceSha256, draftHeadEventId: null,
   admittedProposalTuples: [{ ...target, editBases }],
+  readinessBases:new Map([[editBases[3]!.artifactRefId,"😀\r\nFix it. aaa"]]),
   readinessSources: new Map([["R2.md", digest], ["policy.md", external]]),
 } as const;
 const message = { tag: "AGENT_MESSAGE_FINAL", text: "Review.", evidence: [] } as const;
 const prompt = { tag: "HUMAN_INPUT_REQUESTED", category: "INFORMATION", question: "Which policy?", scopeEvidence: { deviations: [] } } as const;
 const selected = { key: "P-1", source: "policy.md" };
 const proposal = { tag: "ARTIFACT_PROPOSAL_CREATED", rationale: "Correct.", scopeEvidence: { deviations: [] } } as const;
-const finding = { ...proposal, assessment: { result: "FINDINGS", edits: owners },
+const flat = {tag:proposal.tag,rationale:proposal.rationale,deviations:[]};
+const finding = { ...flat, result:"FINDINGS", edits:owners,
   registrationRequest: [selected, { key: "P-2", source: "R2.md" }] };
 const bound = { ...proposal, ...target, content: review, supersedesProposalEventId: null, scopeEvidence: { deviations: [], sourceSha256 } };
 const edits = editBases.map((base, n) => ({ ...base, content: ["First", requirements, "Design", "Plan"][n] }));
 const expected = { ...bound, assessment: { result: "FINDINGS" as const, edits }, registrationRequest: [
   { ...selected, sourceSha256: external }, { key: "P-2", source: "R2.md", sourceSha256: resultHash },
 ] };
-const header = JSON.stringify([finding, message]);
+const pair=(value:unknown)=>JSON.stringify(value)+"\n"+JSON.stringify(message);
+const header = pair(finding);
 const body = mark+"R3\n"+review;
 const end = mark+"END";
 const full = header+body+mark+"R1\nFirst"+mark+"R2\n"+requirements+mark+"DESIGN\nDesign"+mark+"PLAN\nPlan"+end;
 const clear = { result: "CLEAR", edits: [] } as const;
-const registration = { ...proposal, assessment: { result: "FINDINGS", edits: [] }, registrationRequest: [selected] } as const;
+const registration = { ...flat, result:"FINDINGS", edits:[], registrationRequest: [selected] } as const;
 const subset = { result: "FINDINGS", edits: ["PLAN"] };
 const malformed = [full+"\n", full+"</tool>", full.replace(mark+"PLAN\nPlan",""), full.replace("First",mark+"END"),
   full.replace('"tag":','"ta\\u0067":"foreign","tag":'), full.replace("Design","\ud800"), JSON.stringify([expected,message])];
@@ -47,15 +50,18 @@ const decode = (text: string) => parseReadinessResponse(text, context, promptId)
 
 test("R3-RESPONSE-ENCODING", () => {
   expect(decode(full)).toEqual([expected, message]);
-  expect(decode(JSON.stringify([message])+end)).toEqual([message]);
-  expect(decode(JSON.stringify([prompt])+end)).toEqual([{ ...prompt, scopeEvidence: { deviations: [], sourceSha256 } }]);
-  expect(decode(JSON.stringify([{...proposal,assessment:clear},message])+body+end)).toEqual([{ ...bound, assessment:clear },message]);
-  expect(decode(JSON.stringify([registration,message])+body+end)).toEqual([
-    { ...bound, assessment:registration.assessment, registrationRequest:[{ ...selected,sourceSha256:external }] },message]);
-  expect(decode(JSON.stringify([{...proposal,assessment:subset},message])+body+mark+"PLAN\nPlan"+end)).toEqual([
+  expect(decode(JSON.stringify(message)+end)).toEqual([message]);
+  expect(decode(JSON.stringify(prompt)+end)).toEqual([{ ...prompt, scopeEvidence: { deviations: [], sourceSha256 } }]);
+  expect(decode(pair({...flat,...clear})+body+end)).toEqual([{ ...bound, assessment:clear },message]);
+  expect(decode(pair(registration)+body+end)).toEqual([
+    { ...bound, assessment:{result:"FINDINGS",edits:[]}, registrationRequest:[{ ...selected,sourceSha256:external }] },message]);
+  expect(decode(pair({...flat,...subset})+body+mark+"PLAN\nPlan"+end)).toEqual([
     { ...bound, assessment:{ result:"FINDINGS",edits:[edits[3]] } },message]);
   for (const text of malformed) expect(() => decode(text)).toThrow(SyntaxError);
   for (const text of forbidden) expect(() => decode(text)).toThrow(TypeError);
+  const cite=(passage:string)=>full.replace('"deviations":[]','"deviations":'+JSON.stringify([{owner:"PLAN",passage}]));
+  expect(decode(cite("Fix it."))[0]).toMatchObject({scopeEvidence:{deviations:[{owner:"PLAN",start:4,end:11}]}});
+  for(const phrase of ["aa","missing"," "]) expect(()=>decode(cite(phrase))).toThrow(TypeError);
   const turn = providerOutputProjectionForRole("STAGE", context);
   expect(turn.tags).toEqual(["AGENT_MESSAGE_FINAL","HUMAN_INPUT_REQUESTED","ARTIFACT_PROPOSAL_CREATED","OBSERVATION_RECORDED"]);
   expect(turn.schemaText).not.toMatch(/"(sourceSha256|baseSha256|artifactRefId|supersedesProposalEventId|targetPath|content|role|authorityLayer)"/);

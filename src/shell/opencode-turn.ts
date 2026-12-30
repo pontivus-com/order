@@ -601,17 +601,26 @@ const readinessHeader = (line: string): unknown => {
   }
 };
 
+type ReadinessBody = { owner: string; content: string };
+export type RepairReason =
+  | "invalid event JSON or duplicate key"
+  | "invalid document framing"
+  | "missing declared document";
+type ReadinessCapture = { bodies: ReadinessBody[]; reason: RepairReason; ambiguous: boolean };
+
 /** OpenCode §9: only framing LFs belong to the transport. */
 export const parseReadinessResponse = (
   text: string,
   context: RunEventPayloadJsonSchemaOptions,
   promptId: string,
+  capture: ReadinessCapture = { bodies: [], reason: "invalid document framing", ambiguous: false },
 ): readonly RunEventPayload[] => {
   const prefix = readinessPrefix(promptId);
-  let boundary = text.indexOf("\n");
+  let boundary = text.indexOf("\n" + prefix);
+  capture.ambiguous = text.includes("\n");
   if (boundary < 0 || !proposalContentIsExactUtf8(text)) throw new SyntaxError("invalid Readiness encoding");
-  const header = readinessHeader(text.slice(0, boundary));
-  const bodies: { owner: string; content: string }[] = [];
+  const lines = text.slice(0, boundary).split("\n");
+  const { bodies } = capture;
   for (;;) {
     const start = boundary + 1;
     if (!text.startsWith(prefix + " ", start)) throw new SyntaxError("invalid Readiness delimiter");
@@ -623,6 +632,10 @@ export const parseReadinessResponse = (
     if (boundary <= end) throw new SyntaxError("missing Readiness framing LF or end marker");
     bodies.push({ owner, content: text.slice(end + 1, boundary) });
   }
+  capture.ambiguous = false;
+  capture.reason = "invalid event JSON or duplicate key";
+  const header = lines.map(readinessHeader);
+  capture.reason = "missing declared document";
   const r2 = bodies.find(({ owner }) => owner === "R2");
   try {
     return assembleReadinessEvents(context, header, bodies, r2 && sha256Text(r2.content));
@@ -637,9 +650,10 @@ const parseCanonicalProviderEvents = (
   text: string,
   projection: ProviderOutputProjection,
   promptId: string,
+  capture?: ReadinessCapture,
 ): readonly RunEventPayload[] =>
   isReadiness(projection)
-    ? parseReadinessResponse(text, projection.context, promptId)
+    ? parseReadinessResponse(text, projection.context, promptId, capture)
     : parseProviderJsonArray(text).map((value) => projection.canonicalParseEvent(value));
 
 const validateProviderAdmission = (
@@ -677,12 +691,12 @@ const providerOutputContract = (projection: ProviderOutputProjection, promptId: 
     const prefix = readinessPrefix(promptId);
     const markers = readinessDocumentLabels(projection.context).map((label) => `${prefix} ${label}`);
     return [
-      "Output contract: first line only, a nonempty JSON array matching the event headers below. No fences or commentary.",
+      "Output contract: one compact JSON object per event on its own line. No array around events, commas between lines, fences or commentary. Emit AGENT_MESSAGE_FINAL with text and evidence: [] on a separate line for every proposal.",
       projection.context.r3Correction
         ? "Return one complete replacement FINDINGS proposal and one nonblank AGENT_MESSAGE_FINAL. No other events."
         : "At most one proposal or one question, never both. Unless asking for input, include one nonblank AGENT_MESSAGE_FINAL.",
-      "List distinct assessment.edits owners in marker order. Use [] for CLEAR or registration alone. Edits or registration require FINDINGS.",
-      "With a proposal, follow the header with the R3 marker and complete review, then one marker and complete document per assessment.edits owner in order. Without a proposal, omit all documents.",
+      "Proposal fields are tag, rationale, result, edits, deviations and optional registrationRequest, all at the top level. List distinct edits in marker order, [] for CLEAR or registration alone. Edits or registration require FINDINGS. Use deviations: [] unless citing existing conflicts. Each citation is {owner,passage} with a short exact unique quote from that owner's original text. Never return offsets.",
+      "With a proposal, follow the header with the R3 marker and complete review, then one marker and complete document per listed edit owner in order. Without a proposal, omit all documents.",
       "Use only these exact marker lines in this order, skipping unselected owners:",
       ...markers,
       "Separate header, markers and bodies by one LF. Preserve all body bytes, adding a framing LF even after a final newline.",
@@ -1030,11 +1044,15 @@ export const productiveRequestText = (
   promptId: string,
 ): string => [prompt, providerOutputContract(asProviderOutputProjection(projection), promptId)].join("\n\n");
 
-export const formatRepairPrompt = (projection: ProviderOutputProjection | RunRole, promptId: string): string => {
+export const formatRepairPrompt = (
+  projection: ProviderOutputProjection | RunRole,
+  promptId: string,
+  reason?: RepairReason,
+): string => {
   const output = asProviderOutputProjection(projection);
   return [
     isReadiness(output)
-      ? "Re-encode the preceding answer using the new delimiters below. Preserve every document byte and all decisions. Add no substantive content."
+      ? `Repair ${reason}. Re-encode the preceding answer using the new delimiters below. Preserve every document byte and all decisions. Add no substantive content.`
       : "Re-encode the immediately preceding answer for JSON formatting only: preserve every content string's bytes exactly, including its line endings; do not append or trim text and do not normalize line endings.\n\nReturn only a valid JSON array. Do not add commentary, markdown fences, or new substantive content.",
     providerOutputContract(output, promptId),
   ].join("\n\n");
@@ -1069,7 +1087,11 @@ export const runOpenCodeTurn = async (
   referenceRoots: readonly string[],
   prompt: string,
   selectedModel: SelectedInstructionModel | null | undefined = undefined,
-  onDiagnostics: (record: ProviderDiagnosticRecord, stderr: Uint8Array | null) => void | Promise<void>,
+  onDiagnostics: (
+    record: ProviderDiagnosticRecord,
+    stderr: Uint8Array | null,
+    reason?: RepairReason,
+  ) => void | Promise<void>,
   onActivity: AgentActivitySink = () => undefined,
   onCapture?: ProviderInvocationCapture,
   assertAdmittedOwner?: () => void,
@@ -1112,6 +1134,7 @@ export const runOpenCodeTurn = async (
   let events: readonly RunEventPayload[] | null = null;
   let failure: ProviderTurnFailure | null = null;
   let localFailure: ProductiveInvocationClassification | null = null;
+  const original: ReadinessCapture = { bodies: [], reason: "invalid document framing", ambiguous: false };
   let formatRepairAttempted = false;
   let formatRepairSucceeded: boolean | null = null;
 
@@ -1216,7 +1239,7 @@ export const runOpenCodeTurn = async (
     );
 
     try {
-      events = parseCanonicalProviderEvents(text, output, promptId);
+      events = parseCanonicalProviderEvents(text, output, promptId, original);
     } catch (error) {
       if (isReadiness(output) && !(error instanceof SyntaxError))
         throw providerTurnFailure("INVALID_OUTPUT", "ADMISSION", error);
@@ -1225,17 +1248,25 @@ export const runOpenCodeTurn = async (
       formatRepairSucceeded = false;
       const repairOutput = operationFreeProjection(output);
       const repairId = formatRepairPromptId(promptId);
-      const repairedText = await submit("FORMAT_REPAIR", repairId, formatRepairPrompt(repairOutput, repairId)).catch(
-        (error: unknown) => {
-          if (isProviderTurnFailure(error)) {
-            throw providerTurnFailure(error.providerOutcome, "FORMAT_REPAIR", error);
-          }
-          throw providerTurnFailure("FAILED", "FORMAT_REPAIR", error);
-        },
-      );
+      const repairedText = await submit(
+        "FORMAT_REPAIR",
+        repairId,
+        formatRepairPrompt(repairOutput, repairId, original.reason),
+      ).catch((error: unknown) => {
+        if (isProviderTurnFailure(error)) {
+          throw providerTurnFailure(error.providerOutcome, "FORMAT_REPAIR", error);
+        }
+        throw providerTurnFailure("FAILED", "FORMAT_REPAIR", error);
+      });
 
       try {
-        events = parseCanonicalProviderEvents(repairedText, repairOutput, repairId);
+        const repaired: ReadinessCapture = { bodies: [], reason: "invalid document framing", ambiguous: false };
+        events = parseCanonicalProviderEvents(repairedText, repairOutput, repairId, repaired);
+        if (
+          original.ambiguous ||
+          original.bodies.some((b) => !repaired.bodies.some((r) => r.owner === b.owner && r.content === b.content))
+        )
+          throw new TypeError("Cannot verify Readiness document preservation");
         if (events.some((event) => event.tag === "OPERATION_REQUESTED")) {
           throw new TypeError("deny-all format repair cannot emit OPERATION_REQUESTED (zero operation capability)");
         }
@@ -1313,7 +1344,11 @@ export const runOpenCodeTurn = async (
   });
 
   await sleep(0);
-  await onDiagnostics(diagnostic, server.diagnosticStderr.snapshot());
+  await onDiagnostics(
+    diagnostic,
+    server.diagnosticStderr.snapshot(),
+    formatRepairAttempted && isReadiness(output) ? original.reason : undefined,
+  );
 
   if (failureDetail !== null) {
     if (localFailure !== null)

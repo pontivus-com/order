@@ -4,13 +4,13 @@ import type { ArtifactProposalCreatedContent } from "../src/core/contracts.ts";
 export const readinessReply = (promptId: string, events: readonly unknown[]): string => {
   const marker = "\n@@" + promptId.slice(4,36) + " ";
   const proposal = events[0] as ArtifactProposalCreatedContent;
-  if (proposal.tag !== "ARTIFACT_PROPOSAL_CREATED") return JSON.stringify(events) + marker + "END";
+  const lines=(items:readonly unknown[])=>items.map(item=>JSON.stringify(item)).join("\n");
+  if (proposal.tag !== "ARTIFACT_PROPOSAL_CREATED") return lines(events) + marker + "END";
   const {tag,rationale,assessment,scopeEvidence,registrationRequest} = proposal;
   const edits = assessment!.edits;
-  const header = {tag, rationale, assessment: { result: assessment!.result, edits: edits.map(e=>e.owner) },
-    scopeEvidence: scopeEvidence && {deviations:scopeEvidence.deviations},
+  const header = {tag, rationale, result: assessment!.result, edits: edits.map(e=>e.owner), deviations:scopeEvidence?.deviations,
     registrationRequest: registrationRequest?.map(({key,source})=>({key,source}))};
-  return JSON.stringify([header,...events.slice(1)]) + marker + "R3\n" + proposal.content +
+  return lines([header,...events.slice(1)]) + marker + "R3\n" + proposal.content +
     edits.map(e=>marker+e.owner+"\n"+e.content).join("") + marker + "END";
 };
 

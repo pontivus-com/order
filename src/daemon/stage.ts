@@ -509,8 +509,18 @@ export const runStageTurn = async (
     const capturedDraftHeadEventId =
       currentUnacceptedDraftHead(draftInputForStageRun(runtime, run))?.proposal.id ?? null;
     const requirements = runStage === "R3" ? selectedProjectRequirements(context.artifacts) : undefined;
+    const readinessBases = new Map<ArtifactRefId, string>();
+    for (const base of promptTuples.find((t) => t.role === "R3")?.editBases ?? []) {
+      const artifact = latestContext.context.artifacts.find((a) => a.id === base.artifactRefId);
+      if (!artifact) throw new TypeError("Missing Readiness edit base");
+      const bytes = await readArtifactBytes(runtime.stateRoot, workItem.repositoryRoot, artifact);
+      const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+      if (sha256Text(text) !== base.baseSha256) throw new TypeError("Readiness edit base changed");
+      readinessBases.set(base.artifactRefId, text);
+    }
     const stageProjectionOptions: RunEventPayloadJsonSchemaOptions = {
       ...(requirements && {
+        readinessBases,
         readinessSources: new Map(Array.from(requirements, ([path, source]) => [path, source.sha256] as const)),
       }),
       scopeSourceSha256: stageRequiresScopeEvidence(workItem.schemaId, runStage) ? context.source.sha256 : undefined,
@@ -581,6 +591,7 @@ export const runStageTurn = async (
       }
     };
     const startedAt = Date.now();
+    let repairReason: import("../shell/opencode-turn.ts").RepairReason | undefined;
     const productiveId = openCodePromptId(run, triggeringEventId);
     let correction:
       | {
@@ -613,6 +624,7 @@ export const runStageTurn = async (
             prompt,
             projection,
             correction,
+            repairReason,
           ),
         );
       };
@@ -626,7 +638,8 @@ export const runStageTurn = async (
         projectReferenceRootsForRun(runtime, workItem),
         correction?.prompt ?? prompt,
         retainedModel,
-        (record, stderr) => {
+        (record, stderr, reason) => {
+          if (reason) repairReason = reason;
           diagnosticEvidence = [...diagnosticEvidence, ...recordProviderDiagnostics(runtime, run.id, record, stderr)];
         },
         recordActivity,

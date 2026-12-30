@@ -17,6 +17,7 @@ import {
 } from "../core/contracts.ts";
 import { providerFollowUpAllowed } from "../core/stage-admission.ts";
 import {
+  type RepairReason,
   formatRepairPrompt,
   formatRepairPromptId,
   openCodePromptId,
@@ -332,6 +333,7 @@ export const readConfirmedProviderTurnEvidence = (
   prompt: string | null,
   projection?: ProviderOutputProjection,
   correction?: Readonly<{ prompt: string; projection: ProviderOutputProjection; evidence: EvidenceRef }>,
+  repairReason?: RepairReason,
 ): readonly EvidenceRef[] => {
   // A newly prepared turn must be confirmed against the exact contextual
   // projection that produced its captured request. A role-only contract is
@@ -435,7 +437,7 @@ export const readConfirmedProviderTurnEvidence = (
         "FORMAT_REPAIR",
         prompt === null || currentProjection === null
           ? null
-          : formatRepairPrompt(operationFreeProjection(currentProjection), repairId),
+          : formatRepairPrompt(operationFreeProjection(currentProjection), repairId, repairReason),
         productive.sequence,
       )
     : null;
