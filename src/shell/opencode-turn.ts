@@ -484,10 +484,14 @@ const failFromTerminalProviderContext = async (
   );
 };
 
+// OpenCode can include closing tool delimiters in the final text part. Recognize
+// only one complete, same-id suffix. Never search for an embedded JSON value.
+const toolClosingFrame = /<\/arg_value:([0-9a-f]{8})><\/tool_call:\1><\/tool_calls:\1>[ \t\r\n]*$/;
+
 const parseProviderJsonArray = (text: string): readonly unknown[] => {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(text);
+    parsed = JSON.parse(text.replace(toolClosingFrame, ""));
   } catch (error) {
     throw new SyntaxError("OpenCode assistant output is not JSON", {
       cause: error,
