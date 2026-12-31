@@ -140,9 +140,68 @@ Use the [implementation evidence procedure](implementation-plan/implementation-e
 
 ## Minimum-change forecast
 
-**Step 9 is not executed in this edit.** The final [minimum-change forecast](implementation-plan/minimum-change-forecast.md) must enumerate each required symbol/reader, exact additions and deletions after consumer closure, necessary moves, public/schema effects, and separate test/configuration/source impacts **once** across I1–I8. Reconcile to the [R1 measured baseline](research/code-complexity-baseline.md#exclusive-primary-module-baseline) without treating 65 affected modules or 56,215 affected physical lines as a rewrite target. Include AST decisions, semantic duplication, conversions, writers and direct dependencies, not just raw LOC.
+**PLAN Step 9 — conditional engineering forecast, not an implementation grant.** Source at `96b9cfa10965b2006031d7f9d177da8902e96b92` differs from [R1's source pin](research/code-complexity-baseline.md#measured-scope) `3241995695e16926f8483b6844e3aff4caef7b86` **only in documentation**. Forecast against the once-counted [R1 primary groups](research/code-complexity-baseline.md#exclusive-primary-module-baseline), [Step 7 D01–D11/C01–C20](solution-design/architecture-differences.md#as-is-to-be-semantic-difference-owners) and I1–I8 above. Only approved canonical ownership changes qualify. Do not create a separate service, DTO, workflow engine, mutable copy, general JSON framework, converter or backup layer to meet this forecast.
 
-A forecast with no last consumer, unsupported new state/abstraction, speculative test/gate, hidden authority update or additional mutation path fails minimum change. Compare expected code removal **and** necessary addition, preserve unrelated Git/installer/QA behavior, and record uncertainty instead of inventing a workday estimate. This document's I-unit consolidation is a **task-scope result**, not a numeric production forecast. The forecast and exact P7 `scope`/`changeSurface`/`gateIds` must be completed and independently reviewed **before A4**.
+### Measured baseline and removal boundary
+
+| R1 measurement, same Git-blob/AST method | AS IS |
+|---|---:|
+| **Full production/tooling** (`src/`, `ui/src/`, `scripts/`) | **168 TypeScript modules; 83,503 physical lines; 17,840 AST decisions; 5,782 function bodies** |
+| **Principal affected subset** (exclusive measurement custody, not a rewrite scope) | **65 modules; 56,215 lines; 12,692 AST decisions** |
+| Other production/tooling (may contain additional dependent callers) | 103 modules; 27,288 lines; 5,148 AST decisions |
+| Tests/fixtures, **excluded** from production projection | 59 files; 5,689 lines; 971 AST decisions |
+| Compiler-resolved TypeScript import graph | 1,631 local edges; 89 syntactically type-only |
+| Currently registered verification gates | 50; **none** of the four proposed `sqlite-*` identifiers exist |
+
+**Verified candidate whole-file retirement exposure: 2,849 physical lines, conditional on all final consumers being released.** These are *currently measured* file lengths, not achieved deletions.
+
+| WorkItem-only current file | Lines | Final consumer/protection before removal |
+|---|---:|---|
+| `src/shell/work-item-source.ts` | 319 | Daemon queue/source and stopped installer must consume revision authority. **I3** |
+| `src/daemon/source-observation.ts` | 527 | Queue/restart/Run source admission and useful diagnostics must move to the existing owner. **I3** |
+| `src/daemon/work-item-documentation.ts` | 289 | Documentation status/commit HTTP and UI must retire; project Git stays. **I8** |
+| `ui/src/documentation-git.tsx` | 263 | Workbench Git controls retire; rehome any still-used generic helper only if necessary. **I8** |
+| `scripts/convert-work-items.ts` | 1,451 | Installer, package/build and protected fixture consumers must be discharged lawfully. **I8** |
+| **Total conditional retirement** | **2,849** | A still-used symbol blocks whole-file deletion; an architecture-preserving relocation is counted as a move, not a saving. |
+
+**Do not delete mixed-use modules wholesale:** `src/installer/legacy-conversion.ts` (1,200 lines), `src/installer/legacy-codecs.ts` (663), `src/shell/installer-database.ts` (1,221), `src/shell/documentation-git.ts` (414), `src/core/contracts.ts` (3,093), `src/shell/sqlite.ts` (1,269) and `src/daemon/approval-authority.ts` (1,877). Their independent installer, config, Git, schema, task or recovery readers survive. The 2,986-line `ui/src/WorkItemWorkspace.tsx` requires focused consumer changes, **not** replacement.
+
+### Per-unit additions, replacements and removals
+
+The **physical-line figures are low-confidence conditional order-of-magnitude estimates**, not observed code deltas. They assume complete authorized clean cutover, reuse of existing helpers/streams, no speculative framework, and retirement of all five candidates above. A changed module shared by two units counts **once at its declaration's owner**. Replacement counts as both gross removal and addition; same-layer moves have zero net saving. Tests, Markdown, JSON, configs and generated binaries are excluded from these TypeScript numbers.
+
+| Unit / measured owner and expected concrete symbols | Necessary operation (see I-unit table above for full R2/SD trace) | Add lines | Remove lines |
+|---|---|---:|---:|
+| **I1** · `core/contracts.ts` role/origin union, `core/canonical.ts` identity, `core/work-item-source.ts` source grammar | **ADD** closed SOURCE/R1–R3/DESIGN/PLAN and pathless/external ArtifactRef variants; one raw-name ambiguity preflight on *new* machine JSON. **REPLACE** lifecycle file/heading contract. **REUSE** Zod, native JSON, UTF-8, canonical hash, task schema. | **300–750** | **100–350** |
+| **I2** · `shell/sqlite.ts` ArtifactRef/dependencies/heads and daemon transaction custody | **ADD** immutable content, frozen edges and role-head CAS; **REPLACE** file-derived lifecycle/currentness writes. **REUSE** SQLite single writer, decisions, Runs/Approval/task state. | **350–900** | **50–200** |
+| **I3** · `daemon/{work-item-source,source-observation,artifact-commands,stage-save}.ts` and `shell/work-item-source.ts` | **CHANGE** SOURCE, queue, title, archive and guarded Save to selected revisions; **RETIRE** file scan/marker/reconciliation when final caller moves. Preserve existing kind catalog and human phases. | **300–850** | **500–1,100** |
+| **I4** · `core/{governance,authority-selection,execution,work-item-source}.ts`, `daemon/{authority,registration}.ts` | **MOVE** P3 declaration meaning to pure authority owner with adopted explicit anchors; **REPLACE** R2 ledger/PLAN fence machine parsing with typed dispositions/one signed block and R2→criterion relation; **REUSE** `[refs]`, Order ranges, registration and REVIEW/DELIVERY guards. | **250–750** | **180–500** |
+| **I5** · `core/stage-admission.ts`, `daemon/{stage-settlement,proposal-publication,stage-feedback,stage-prompt}.ts` | **CHANGE** complete R3 global/R2/TASK/EDGE/PAIR review, exact field citations, proposal/repair recovery and event-bound replay; **REMOVE** English CLEAR/header eligibility. **REUSE** independent judgment, human consent, existing Git registration and provider custody. | **350–1,000** | **180–650** |
+| **I6** · `daemon/{approval-authority,execution-turn}.ts`, `core/execution.ts` and existing candidate/QA | **CHANGE** approved revision/PLAN replay and package hash; **REMOVE** duplicated protected-origin selection and committed lifecycle-file read. **KEEP** both scope guards, exact Git candidate, task definition, V0–V7/QA and all terminal outcomes. | **180–650** | **100–420** |
+| **I7** · existing `ui/src/` WorkItem/Document/Activity/Readiness/Acceptance and HTTP/observation | **CHANGE** source/revision rendering, dirty/conflict control and stable refusal; **REMOVE** lifecycle path/Git machine UI logic. **KEEP** CodeMirror, Edit/Preview/Split and existing current-attention/daemon decision owner. `ui/src/documentation-git.tsx` retirement counts in I8 only. | **300–950** | **300–1,000** |
+| **I8** · `src/installer*`, `shell/{documentation-git,installer-database,project,setup}.ts`, `scripts/` and WorkItem Git UI/daemon | **REMOVE** WorkItem-only converter, lifecycle Git/root/config and package paths after last consumer; **ADD** consistent SQLite/WAL/evidence/Git snapshot/verified isolated restore at existing installer owner. **KEEP** independent configuration/account, repository Git identity and candidate recovery. | **200–650** | **1,800–3,500** |
+| **I1–I8 conditional envelope** (I9 adds no production) | Not a promise of reduction or an approved work estimate. | **2,230–6,500** | **3,210–7,720** |
+
+**Net = added − removed.** Conditional net **−5,490 to +3,290 physical lines** over the *full* production/tooling roots; conditional resulting full-root size **78,013–86,793**, versus **83,503 AS IS**. These are independently combined low/high extremes, **not** a probability interval or guaranteed saving. The five complete-file opportunities contribute **once** to the removal figures. The affected 65-module subtotal is not a safe final-size denominator because additional current callers can be outside it. If any candidate file's live consumer survives, or target implementation needs extra behavior, **reforecast before A4**. Do not convert LOC into an engineer-day estimate or delete a required safeguard to force negative net.
+
+### Complexity, ownership and dependency forecast
+
+| Measure | Necessary semantic direction; what would disprove the reduction |
+|---|---|
+| **AST decisions and nesting** | AS IS **17,840** points full-root, **12,692** in principal affected modules, maximal affected per-function nesting **20**. File discovery/registration-by-layout, lifecycle Git and legacy converter decisions should disappear; strict variants, CAS, raw member uniqueness and R3 proof add branches. **No supportable numeric AST delta** exists before target code; re-run the same TS6 AST walk over *all* affected and extracted helpers. A reduction that merely moves branches is not a reduction. |
+| **Decision duplication** | Collapse the two `execution-turn` protected-Git-origin projections to **one semantic rule**, and the inconsistent R2 proposal/command admission to one *action-specific* core policy with separate fresh command-time recheck. Remove heading/CLEAR/prompt-label decisions. **Do not collapse** separate consent, manifest publication, candidate preflight/postflight or QA proof owners. |
+| **Mutable state and representations** | Remove productive Markdown-file/SQLite projection dual meaning, root/archive markers and lifecycle Git writer. Add only immutable content and selected role head as **two different facts**. Existing approval/Run/decision/task state remains. A new status table, duplicate title/source copy, browser authority, reconciliation cache or DTO family invalidates minimality. |
+| **Conversions/consumers** | Retire lifecycle table/header/fence, prompt-label and Git-document parsing from deterministic decisions after all consumers move; retain Markdown narrative display, exact signed task grammar, permanent P3 and Order-source resolution. Check that no new mapper recreates the old decision under another name. |
+| **Compiler-resolved coupling** | Compare to **1,631** local imports using the same TS resolver. Old source/Git/converter dependencies should disappear; newly required readers import the existing core/shell authority. Preserve acyclicity and no core→effect, shell→daemon or UI→effect import. No numeric import-count target is justified. |
+| **Recovery** | New backup/restore checks are necessary, not grounds to remove unrelated installer config, Git identity, original evidence or signed external objects. An incomplete restore, uncertain external effect or wrong project must fail before activation. |
+
+### Non-production change surface and A4 limits
+
+**Authority/docs/config:** P2/P3/P4/P5/P6 adoption must replace portable source, file Git, conversion and editor obligations at their **existing** owners before protected implementation. Current `pontivus-order.toml [refs]` has **112 GW-FR bindings across eight existing P3 source files**; this is *registry exposure*, not 112 automatically required edits. Adopt exact machine declarations only for the **currently selected live** P3 owners, retaining their stable keys/paths and one authority resolver. P6/ADR/SQLite and manifest edition changes, selected JSON prompt instructions, `pontivus-order.toml.example` and `README.md` count **separately from TypeScript totals**, only where their meaning changes. No new permanent document/registry or productive predecessor reader.
+
+**Tests/proof:** Existing 59 test files and 50 registered gates are **protected independent material**, not this task's editable surface. Four proposed `sqlite-*` GateIds are missing. Before A4 resolve an actual selected independent oracle for changed immutable storage, R3 coverage/correction, signed replay, Workbench, clean cutover and incomplete restore. An old Markdown PASS or a valid GateId name does not prove new behavior. Under `AGENTS.md` this prompt authorizes **no** test/fixture edits; any specific change and gate/manifest adoption require their owning approval before sign-off. Do not automatically add tests/gates or run a certification campaign.
+
+**A4 readiness and I9 reduction:** This is the Step 9 **forecast**, not achieved implementation, P2–P6 adoption, R3 verdict or signed candidate. A4 blocks on unsupported new semantic owner, incomplete last-consumer deletion, authority/manifest conflicts, unproved changed criterion, missing runtime checkpoint capability or unauthorized test mutation. I9 measures the **actual** added/removed/moved lines, full-root AST decisions/function nesting, independent rule implementations, mutable representations, conversion paths, dependency edges and existing verification against this one forecast. Explain material growth; reject line-count savings that preserve bad design, but retain required protections even where net LOC rises.
 
 ## Verification contract
 
