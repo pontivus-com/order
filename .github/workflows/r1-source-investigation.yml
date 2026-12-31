@@ -43,8 +43,10 @@ jobs:
           test "$(node -p "require('typescript').version")" = "7.0.2"
           node_modules/.bin/tsc --noEmit --explainFiles > "$RUNNER_TEMP/tsc-explain.txt"
           echo "R1_TSC_EXPLAIN_LINES $(wc -l < "$RUNNER_TEMP/tsc-explain.txt")"
+          npm install --prefix "$RUNNER_TEMP/r1-ts6" --no-save --ignore-scripts --no-audit --no-fund typescript@6.0.3
+          export R1_AST_TYPESCRIPT="$RUNNER_TEMP/r1-ts6/node_modules/typescript"
           node <<'R1_NODE'
-          const ts=require('typescript'),path=require('path');
+          const ts=require(process.env.R1_AST_TYPESCRIPT),path=require('path');
           const configFile=ts.readConfigFile('tsconfig.json',ts.sys.readFile);
           if(configFile.error)throw Error(ts.flattenDiagnosticMessageText(configFile.error.messageText,'\n'));
           const cfg=ts.parseJsonConfigFileContent(configFile.config,ts.sys,process.cwd()),program=ts.createProgram(cfg.fileNames,cfg.options),root=process.cwd();
