@@ -4,69 +4,73 @@
 
 ## Measured scope
 
-**Pinned source:** `9a52d1d5a1a9b507d755075c398c32bccfb0047e` on `release/v0.6.0` (30 December 2026). The Git comparison from `1d724a5ed6199400efe68571c9d4ccc0b0fdd9d9` changes only this WorkItem documentation; the TypeScript source tree is unchanged. Git tree/blob measurements below were repeated at the pinned HEAD. The former `d75a1f5b4c02660182731883edb3024f1bcab05a` totals reconcile exactly.
+**Source pin:** `3241995695e16926f8483b6844e3aff4caef7b86` on `release/v0.6.0` (31 December 2026). Comparison with `1d724a5ed6199400efe68571c9d4ccc0b0fdd9d9` shows only WorkItem documentation changes. The temporary measurement commit `eca869a5df854c99e8e5ba25ed73019dd3cd2741` changes only the measurement workflow; the measured source bytes are unchanged. Original totals at `d75a1f5b4c02660182731883edb3024f1bcab05a` reconcile exactly.
 
-| Tracked `.ts`/`.tsx` scope | Files | Physical lines | Control-statement proxy | Maximum control-brace nesting proxy |
-|---|---:|---:|---:|---:|
-| Backend and installer, `src/` | 80 | 55,669 | 5,533 | 8 |
-| Workbench, `ui/src/` | 81 | 25,891 | 1,097 | 4 |
-| Build and distribution, `scripts/` | 7 | 1,943 | 213 | 4 |
-| **Production and tooling, counted once** | **168** | **83,503** | **6,843** | **8** |
-| Tests and fixtures, `tests/`, separately | 59 | 5,689 | 582 | 3 |
-| **Affected primary-module inventory below** | **65** | **56,215** | **4,993** | **5** |
-| Other production and tooling modules | 103 | 27,288 | 1,850 | 8 |
+| Tracked `.ts`/`.tsx` scope | Files | Physical lines | Earlier lexical control proxy | AST decision points | AST function bodies | Maximum per-function AST nesting |
+|---|---:|---:|---:|---:|---:|---:|
+| Backend and installer, `src/` | 80 | 55,669 | 5,533 | 11,869 | 3,885 | 20 |
+| Workbench, `ui/src/` | 81 | 25,891 | 1,097 | 5,367 | 1,769 | 20 |
+| Build and distribution, `scripts/` | 7 | 1,943 | 213 | 604 | 128 | 15 |
+| **Production and tooling, counted once** | **168** | **83,503** | **6,843** | **17,840** | **5,782** | **20** |
+| Tests and fixtures, `tests/`, separately | 59 | 5,689 | 582 | 971 | 845 | 6 |
+| **Affected primary-module inventory below** | **65** | **56,215** | **4,993** | **12,692** | **3,797** | **20** |
+| Other production and tooling modules | 103 | 27,288 | 1,850 | 5,148 | 1,985 | **not individually consolidated** |
 
 **Physical lines:** select tracked blobs using `git ls-tree -r --name-only <commit>`, filter `.ts`/`.tsx` under the four roots, then count decoded physical lines with Python `splitlines()` (blank lines and comments included). The full 227-file count was reconciled with the previous tracked inventory, including the 33-line `ui/src/OpenCodeAccountControl.tsx`. Generated/vendor files, Markdown, resources, JSON schemas, styles, other configuration and packaging output are excluded from these TypeScript totals; they are considered as dependencies, not zero-cost code. Every affected module belongs to exactly one primary group below; shared code is not added again for the second consumer.
 
-**Complexity signal definition (measurement specification v1):** lexically mask comments and single-, double- and backtick-delimited string content while retaining newlines. Count syntactic occurrences of `if(`, `switch(`, `case … :`, `for(`, `while(` and `catch(` or `catch {`; the sum is the *control-statement proxy*. Follow the braces associated with these control introductions and record the maximum nested count as the *control-brace nesting proxy*. This is a reproducible lexical diagnostic, **not** a TypeScript-AST branch count or cyclomatic complexity. It omits ternaries, short-circuit expressions, unbraced controls, template interpolations and semantics of JSX/TypeScript types. Source-blob identities and the measurement definition must stay fixed for comparisons; a future AST result must be labeled and measured on both sides rather than silently compared as the same metric.
+**Measurement methods:** physical lines are Git-blob `splitlines()` counts. The retained lexical control proxy masks comments/strings and counts `if`, `switch`/`case`, loops and `catch` with brace-associated nesting; it excludes ternaries and short-circuit decisions. The separately measured **TypeScript AST** counts `if`, `switch`, case/default clauses, loops, `catch`, conditional expressions and `&&`/`||`/`??` binary nodes. Each syntax node contributes once to its module total. A function body is a declaration, expression, method or arrow body; its maximum decision nesting stops at inner function boundaries. A concise arrow returning another function can overlap body counts, so per-function sums are not used as the nonduplicated module total. Both measures are diagnostic, not cyclomatic complexity or behavioral correctness. Compare a measure only with the same algorithm on both revisions.
 
 These are diagnostic denominators, not code-reduction targets. In particular, the full-scope total includes unaffected responsibilities. R2 and DESIGN, not a line count, determine what may legitimately disappear.
 
 ## Compiler-resolved consumers
 
-**Existing compiler evidence:** on the unchanged source tree at `1d724a5ed6199400efe68571c9d4ccc0b0fdd9d9`, `node_modules/.bin/tsc --noEmit --explainFiles` used TypeScript **7.0.2**. Count distinct resolved local importers from the `Imported via` entries within `src/`, `ui/src/`, `scripts/` and `tests/`; production/tooling and test counts are separate. Because the Git comparison confirms no source changes through the pinned HEAD, these prior compiler-resolved counts remain applicable. They were **not** independently rerun in this investigation.
+The exact source at the pinned revision was checked by `node_modules/.bin/tsc --noEmit --explainFiles` with **TypeScript 7.0.2**, using Node **26.13.0**, Bun **1.4.4** and `bun ci`. The 14,272-line explanation run succeeded. TypeScript 7's native compiler does not export the old JavaScript compiler AST API, so a **temporary, separately installed TypeScript 6.0.3** compiler API resolved source import specifiers and measured syntax trees; it did not change the project's dependency lock or production source. The exact temporary inline procedure remains available through `git show eca869a5df854c99e8e5ba25ed73019dd3cd2741:.github/workflows/r1-source-investigation.yml`; the successful measurement is GitHub Actions [run 52879246643](https://github.com/pontivus-com/order/actions/runs/52879246643). The workflow is temporary execution scaffolding and must not survive the R1 documentation candidate.
 
-| Resolved target module | Production/tooling importers | Test importers |
-|---|---:|---:|
-| `src/core/contracts.ts` | 116 | 42 |
-| `src/core/canonical.ts` | 46 | 4 |
-| `src/core/work-item-source.ts` | 26 | 23 |
-| `src/core/authority-selection.ts` | 5 | 0 |
-| `src/core/execution.ts` | 21 | 2 |
-| `src/core/stage-admission.ts` | 31 | 12 |
-| `src/core/workflow-observation.ts` | 12 | 0 |
-| `src/shell/authority-bytes.ts` | 6 | 0 |
-| `src/shell/sqlite.ts` | 38 | 42 |
-| `src/daemon/approval-authority.ts` | 12 | 3 |
-| `ui/src/useWorkItemObservation.ts` | 8 | 0 |
+**Compiler-resolution method:** parse `tsconfig.json`, create the TypeScript 6 Program, visit the 227 tracked project `.ts`/`.tsx` sources, resolve literal import, export and dynamic-import specifiers through `ts.resolveModuleName` and build direct and reverse graphs. Count distinct importer and target modules, not duplicated symbol imports; walk the reverse graph for transitive exposure. An import edge is **type-only** only when its full declaration/import-specifier list is explicitly type-only; other edges are runtime-capable, not proof of actual execution. This analysis obtained **1,631 distinct local TypeScript edges**, **89 syntactically type-only edges** and no detected core→effect, shell→daemon or browser→effect imports. Five excluded relative references are one `package.json`, three resource JSON imports and one stylesheet, **not unresolved TypeScript modules**. Native TypeScript 7 compilation corroborates the source validity but is not represented as a TypeScript 7 AST analysis.
 
-The existing compiler-resolved reverse-graph analysis found no cycle in its extracted local import graph, no outgoing local core edge outside core, and browser-to-backend imports directly into core only. Its fixture reachability counts are `tests/external-opencode-api.ts` 22, `tests/workflow-browser-journey.test.ts` 20, `tests/stage-readiness-repair.test.ts` 13 and `tests/convert-work-items.test.ts` eight (the last has one direct importer, `tests/workflow-r3-repair-review.test.ts`). Sets overlap. These findings do not prove semantic ownership, runtime reachability or absence of dynamic/resource coupling.
+| Resolved target module | Direct production/tooling importers | Direct test importers | Type-only importers (all roots) | Direct outgoing modules | Transitive incoming exposure |
+|---|---:|---:|---:|---:|---:|
+| `src/core/contracts.ts` | 116 | 42 | 50 | 0 | 182 |
+| `src/core/canonical.ts` | 46 | 4 | 0 | 2 | 170 |
+| `src/core/work-item-source.ts` | 26 | 23 | 0 | 2 | 156 |
+| `src/core/authority-selection.ts` | 5 | 0 | 0 | 3 | 88 |
+| `src/core/execution.ts` | 21 | 2 | 0 | 2 | 122 |
+| `src/core/stage-admission.ts` | 31 | 12 | 1 | 7 | 119 |
+| `src/core/workflow-observation.ts` | 12 | 0 | 6 | 6 | 78 |
+| `src/shell/authority-bytes.ts` | 6 | 0 | 0 | 5 | 79 |
+| `src/shell/sqlite.ts` | 38 | 42 | 0 | 6 | 92 |
+| `src/daemon/approval-authority.ts` | 12 | 3 | 0 | 23 | 61 |
+| `ui/src/useWorkItemObservation.ts` | 8 | 0 | 2 | 7 | 11 |
 
-**Additional source-static survey at pinned HEAD:** relative `import`/`export from` specifiers were resolved by matching `.ts`/`.tsx` and `index` paths in the tracked tree. The survey observed 1,641 matched source edges, including 102 apparently type-only edges, plus five unresolved relative specifiers requiring non-TypeScript or syntax-specific inspection. This scanner is *not compiler resolution*. For example it identifies 142 direct source importers of `src/core/contracts.ts`, whereas the previous compiler report records 158 across production and tests; use the compiler values for dependency conclusions. Incoming/outgoing and type-only counts in the following responsibility table are **source-static exposure indicators only**, never evidence that a particular symbol or field is consumed. Reverse-graph transitive source-static exposure includes 177 importers reachable from `contracts.ts`, 156 from `work-item-source.ts`, 122 from `execution.ts`, 119 from `stage-admission.ts` and 92 from `sqlite.ts`; these values require a full compiler-resolved recount before being treated as authoritative.
+The complete 227-module source-resolution/AST result is retained in the successful job log, including per-module direct in/out, type-only importers, transitive exposure, AST branches, function count and decision nesting, plus 75 largest function bodies by branch count with file/line spans. The historical TypeScript 7 compiler-resolved direct importer counts agree with the corresponding rows above. Source importability and import counts do not prove semantic authorization, a particular field's consumption, runtime reachability or absence of resource/data coupling.
+
+Previous fixture reverse-reach counts remain 22 for `tests/external-opencode-api.ts`, 20 for `tests/workflow-browser-journey.test.ts`, 13 for `tests/stage-readiness-repair.test.ts` and eight for `tests/convert-work-items.test.ts`; their sets overlap. The directly importing test `tests/workflow-r3-repair-review.test.ts` still creates an independent dependency on conversion tooling. The previous compiler trace found no local import cycle; the repeated, source-wide resolution here found no effect-direction violation. Neither establishes the correctness of runtime workflow decisions.
 
 ## Architectural responsibilities and supporting measurements
 
 ### Exclusive primary-module baseline
 
-The 65 named production modules are partitioned by *primary measurement custody*, not by asserted semantic exclusivity. A file also called from another responsibility is counted once here. Direct **in/out** is the number of distinct external `.ts`/`.tsx` modules with a locally matched source-static import edge to/from any group member (including tests on the incoming side). **Type-only in** is the analogous lexically classified subset. No group sum of in/out equals a distinct whole-program exposure count. Functional ownership is judged separately below.
+The 65 principal affected modules are partitioned by primary measurement custody, not an assertion that a shared canonical carrier has just one reader. Each module's physical lines, AST decision points and function bodies count once. A group's maximum is the maximum **within one function body**; its direct in/out values are the earlier *source-static, deduplicated external group edges*, retained only as an exposure comparison (not rebranded as compiler output). The compiler-resolved module-level graph above and its complete run log govern dependency claims.
 
-| Responsibility and primary modules | Files | Physical lines | Control proxy | Max nesting proxy | In / out | Type-only in |
+| Responsibility and current primary modules | Files | Physical lines | AST function bodies | AST decision points | Max function nesting | Previous group in / out |
 |---|---:|---:|---:|---:|---:|---:|
-| Types, identity and SQLite (`core/contracts`, `core/canonical`, `shell/sqlite`) | 3 | 4,676 | 218 | 4 | 162 / 5 | 53 |
-| Intake, source edits and custody (`core/work-item-source`, `shell/work-item-source`, daemon source/observation/documentation/artifact commands; Create/Queue/WorkItem workspaces) | 9 | 6,931 | 392 | 3 | 54 / 40 | 0 |
-| Authority and R1 context (`core/authority-selection`, `shell/authority-catalog`, `daemon/authority`, `daemon/stage-prompt`) | 4 | 2,825 | 238 | 4 | 36 / 21 | 2 |
-| R2 and registration (`core/governance`, `daemon/registration`) | 2 | 993 | 127 | 3 | 23 / 10 | 1 |
-| PLAN tasks and coverage (`core/execution`, `ui/DocumentWorkspace`) | 2 | 2,166 | 255 | 4 | 25 / 18 | 0 |
-| R3 review and publication (`core/stage-admission`, `daemon/stage-settlement`, `daemon/proposal-publication`, Readiness/Proposal Review) | 5 | 6,808 | 726 | 5 | 48 / 46 | 3 |
-| Feedback, repair and observation (`core/workflow-observation`, `daemon/stage-feedback`, `daemon/stage-save`, `daemon/coordinator`, observation hook, Activity Workspace) | 6 | 3,690 | 366 | 3 | 51 / 51 | 5 |
-| Stage orchestration, recovery and HTTP (`daemon/stage`, `daemon/runtime`, `daemon/server`) | 3 | 4,321 | 455 | 4 | 71 / 47 | 7 |
-| Provider contract and transport (`core/provider-contract`, `shell/opencode-turn`, `shell/opencode`) | 3 | 3,397 | 233 | 3 | 24 / 7 | 3 |
-| Sign-off/Approval (`daemon/approval-authority`, `ui/AcceptanceWorkspace`, `shell/authority-bytes`) | 3 | 3,051 | 284 | 4 | 20 / 34 | 0 |
-| Execution, candidate and QA (`daemon/execution-turn`, `core/candidate-verification`, candidate proof/settlement/QA/validation, shell candidate/patch, terminal UI) | 9 | 6,221 | 616 | 4 | 24 / 42 | 1 |
-| Historical conversion, installer and packaging (`installer`, `installer/legacy-conversion`, `shell/installer-database`, four release scripts and conversion script) | 8 | 6,444 | 712 | 4 | 3 / 26 | 0 |
-| Git, project and setup recovery (`shell/documentation-git`, project/config/setup, `daemon/settings-readiness`, `core/lifecycle`) | 6 | 3,064 | 350 | 3 | 40 / 17 | 1 |
-| Remaining editor and Workbench context (`ui/MarkdownSourceEditor`, `ui/WorkItemContext`) | 2 | 1,628 | 21 | 1 | 1 / 17 | 0 |
-| **Affected union, each named module once** | **65** | **56,215** | **4,993** | **5** | *not additive* | *not additive* |
+| Types, identity and SQLite (`core/contracts`, `core/canonical`, `shell/sqlite`) | 3 | 4,676 | 261 | 513 | 9 | 162 / 5 |
+| Intake, source edits and custody (source core/shell/daemon, Create/Queue/WorkItem UI) | 9 | 6,931 | 440 | 1,488 | 20 | 54 / 40 |
+| Authority and R1 context (authority selection/catalog, authority daemon, stage prompt) | 4 | 2,825 | 212 | 542 | 9 | 36 / 21 |
+| R2 and registration (`core/governance`, `daemon/registration`) | 2 | 993 | 93 | 246 | 9 | 23 / 10 |
+| PLAN tasks and coverage (`core/execution`, Document Workspace) | 2 | 2,166 | 132 | 553 | 10 | 25 / 18 |
+| R3 review and publication (stage admission/settlement/publication, Readiness/Proposal UI) | 5 | 6,808 | 476 | 2,111 | 19 | 48 / 46 |
+| Feedback, repair and observation (workflow observation, feedback/save/coordinator, hook/Activity UI) | 6 | 3,690 | 288 | 962 | 9 | 51 / 51 |
+| Stage orchestration and HTTP (`daemon/stage`, runtime, server) | 3 | 4,321 | 275 | 1,066 | 10 | 71 / 47 |
+| Provider contract and transport (`core/provider-contract`, `shell/opencode-turn`, opencode shell) | 3 | 3,397 | 240 | 679 | 9 | 24 / 7 |
+| Sign-off/Approval (approval daemon, Acceptance UI, authority-byte shell) | 3 | 3,051 | 224 | 634 | 11 | 20 / 34 |
+| Execution, candidate and QA (execution turn, candidate proof, settlement, validation, terminal UI) | 9 | 6,221 | 446 | 1,329 | 17 | 24 / 42 |
+| Historical conversion, installer and packaging (installer/converter/database, release scripts) | 8 | 6,444 | 410 | 1,534 | 15 | 3 / 26 |
+| Git, project and setup recovery (documentation Git, project/config/setup, readiness, lifecycle) | 6 | 3,064 | 220 | 648 | 7 | 40 / 17 |
+| Editor and Workbench context (Markdown editor, WorkItem context) | 2 | 1,628 | 80 | 387 | 10 | 1 / 17 |
+| **Affected union, each named module once** | **65** | **56,215** | **3,797** | **12,692** | **20** | *not additive* |
+
+The same census covers the other 103 production/tooling modules (27,288 physical lines, 1,985 functions and 5,148 AST decision points). Examples of individual bodies requiring semantic cohesion review—not automatic deletion on size grounds—are `ui/src/WorkItemWorkspace.tsx:160–2986` (652 points, 20 nesting levels), `src/daemon/server.ts:743–1426` (278, 7), and `src/core/stage-admission.ts:2246–2556` (146, 19). The exact function/line evidence is in the measurement run.
 
 ### Decision, representation and effect ownership
 
@@ -89,10 +93,10 @@ Use the 20 producer→consumer traces in [R1](../research.md#affected-producerco
 
 - **Coverage:** every one of the 20 original consumer paths is classified in [R1](../research.md#affected-producerconsumer-path). The 65-module subset represents the principal directly affected production paths; the other 103 production/tooling files and all 59 test files were still counted in the denominator. Shared proof/fixture and packaging effects are traced without counting them as duplicated semantics.
 - **Required and legitimate foundations:** canonical types, schema validators, one signed-PLAN decoder, exact Git and authority bytes, sequenced human decisions, immutable approval identity, candidate isolation, independent proof and unrelated setup Git machinery have independent purposes. Removing their readers solely to reach a code-size target is not justified (`GW-P1-DOD`, `GW-P1-FCIS`, `GW-P1-SOC`, `GW-P1-DRY`, `GW-P1-STRICT-TYPING`, `GW-DOC-MINIMUM-CHANGE-V1`).
-- **Confirmed current gaps:** layout and English-label interpretation as control inputs, R2 recommendation versus admission asymmetry, transient refusal display, two independent execution-origin projections, P3/P6 declaration ambiguity and conflicting P4/P5 editor guidance. The first five are code/contract-boundary findings as classified in R1; declaration/editor conflicts require their respective permanent owners. The proposed SQLite replacement is not evidence that current mandated file behavior is removable.
-- **Measurement limitations:** a comprehensive TypeScript-AST branch/nesting census and full compiler-resolved import graph were not executed; the source-static table is not a substitute for compiler proof of any disputed dependency. These statistics are diagnostic, **not** prerequisites for R1 acceptance. Resolve only material unknown import direction, independent consumer reach or ownership with targeted source inspection and compiler-resolved analysis where needed. The connected Codex workspace could not execute file/status reads and the GitHub connection cannot run the compiler.
+- **Architectural classification:** layout and English-label use for workflow decisions contradict the presentation-independent P1 rule; the execution-origin filter is independently implemented twice. R2 recommendation/admission is an evidenced behavioral asymmetry, **not automatically** an unauthorized Advance. The Workbench error has a statically exposed persistence gap, not an independently reproduced browser outcome. WorkItem intake and ordinary P3 declaration recognition coexist in `src/core/work-item-source.ts` despite distinct current P4 responsibilities; this is a SoC ownership concern for the subsequent design review, not proof that a new abstraction is required. P3/P6 declaration ambiguity and conflicting P4/P5 editor guidance require authority-owner disposition. No data-model replacement is assumed.
+- **Measurement scope:** TypeScript 7 successfully compiled and explained the complete source, and the TypeScript 6 compiler API resolved the project-local source graph and calculated AST complexity for all 227 tracked TypeScript modules. This closes the requested quantitative census without making its totals architecture rules. AST declaration-level type-only classification cannot prove every symbol's actual runtime use; non-TypeScript resource/config dependencies and semantic consumer authority require the separately traced source/effect evidence. Compiler parsing does not reproduce runtime incident timing or recovery.
 - **Runtime limits:** no operator event-store replay, browser timing reproduction, interruption test or installation recovery simulation was executed. The original incident evidence is retained as an observation, not relabeled as reproduced. No test or production files were changed, and no broad test campaign was run.
 - **R1 decision boundary:** machine-readable SQLite revisions, portability, old-format retirement, authority declaration semantics and editor behavior need explicit R2/P3–P6 adoption before DESIGN can select the TO BE structure. No proposed deletion or duplication estimate here is a commitment.
 
-**R1 Step 2 status:** the existing size inventory and source-static measures provide comparison context. Completion depends on source-verified architectural responsibility, input/output and effect traces, legitimate shared foundations, demonstrated defects and independent consumers across the 20 paths—not additional branch or dependency statistics. Material architectural uncertainties must be resolved or explicitly bounded before human R1 review. Preserve this pinned inventory for any later before/after measurement.
+**R1 Step 2 status:** the quantitative census and source-verified responsibility/effect trace now cover the original 20 consumer paths and all material preservation classes. Findings remain advisory evidence for human R1 review. Runtime browser timing and recovery were not reproduced; authority changes are reserved to their owners. R2 preservation and DESIGN may begin only after the applicable human stage decision, never because the AST or import counts are large.
 
