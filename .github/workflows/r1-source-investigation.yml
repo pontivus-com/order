@@ -1,0 +1,66 @@
+name: Temporary R1 compiler and AST investigation
+on:
+  push:
+    branches: [release/v0.6.0]
+    paths: [.github/workflows/r1-source-investigation.yml]
+permissions:
+  contents: read
+jobs:
+  r1-source-metrics:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Read exact branch source
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init .
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git fetch --no-tags --depth=1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Use existing pinned toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/node"
+          curl -fsSLo "$RUNNER_TEMP/node.tar.xz" "https://nodejs.org/dist/v26.13.0/node-v26.13.0-linux-x64.tar.xz"
+          tar -xJf "$RUNNER_TEMP/node.tar.xz" -C "$RUNNER_TEMP/node" --strip-components=1
+          echo "$RUNNER_TEMP/node/bin" >> "$GITHUB_PATH"
+          curl -fsSLo "$RUNNER_TEMP/bun.zip" "https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-linux-x64.zip"
+          unzip -q "$RUNNER_TEMP/bun.zip" -d "$RUNNER_TEMP/bun-unpack"
+          mkdir -p "$RUNNER_TEMP/bun-bin"
+          cp "$RUNNER_TEMP/bun-unpack/bun-linux-x64/bun" "$RUNNER_TEMP/bun-bin/bun"
+          chmod +x "$RUNNER_TEMP/bun-bin/bun"
+          echo "$RUNNER_TEMP/bun-bin" >> "$GITHUB_PATH"
+      - name: Inspect compiler dependencies and AST
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(node --version)" = "v26.13.0"
+          test "$(bun --version)" = "1.4.4"
+          bun ci
+          test "$(node -p "require('typescript').version")" = "7.0.2"
+          node_modules/.bin/tsc --noEmit --explainFiles > "$RUNNER_TEMP/tsc-explain.txt"
+          echo "R1_TSC_EXPLAIN_LINES $(wc -l < "$RUNNER_TEMP/tsc-explain.txt")"
+          node <<'R1_NODE'
+          const ts=require('typescript'),path=require('path');
+          const configFile=ts.readConfigFile('tsconfig.json',ts.sys.readFile);
+          if(configFile.error)throw Error(ts.flattenDiagnosticMessageText(configFile.error.messageText,'\n'));
+          const cfg=ts.parseJsonConfigFileContent(configFile.config,ts.sys,process.cwd()),program=ts.createProgram(cfg.fileNames,cfg.options),root=process.cwd();
+          const rel=f=>{const x=path.relative(root,f).replaceAll('\\','/');return /^(?:src|ui\/src|scripts|tests)\/.*\.tsx?$/.test(x)?x:null;};
+          const ss=program.getSourceFiles().filter(s=>rel(s.fileName)),inbound=new Map(ss.map(s=>[rel(s.fileName),new Map()])),outbound=new Map(ss.map(s=>[rel(s.fileName),new Map()]));
+          const branch=n=>ts.isIfStatement(n)||ts.isSwitchStatement(n)||ts.isCaseClause(n)||ts.isDefaultClause(n)||ts.isConditionalExpression(n)||ts.isForStatement(n)||ts.isForInStatement(n)||ts.isForOfStatement(n)||ts.isWhileStatement(n)||ts.isDoStatement(n)||ts.isCatchClause(n)||(ts.isBinaryExpression(n)&&[ts.SyntaxKind.AmpersandAmpersandToken,ts.SyntaxKind.BarBarToken,ts.SyntaxKind.QuestionQuestionToken].includes(n.operatorToken.kind));
+          const count=(node,skipFunctions)=>{let total=0,maximum=0;function walk(n,d){if(skipFunctions&&n!==node&&ts.isFunctionLike(n))return;const next=d+(branch(n)?1:0);if(next>d){total++;maximum=Math.max(maximum,next);}ts.forEachChild(n,c=>walk(c,next));}walk(node,0);return [total,maximum];};
+          const functions=[],unknown=[];
+          for(const s of ss){const p=rel(s.fileName);const add=(spec,type)=>{const file=ts.resolveModuleName(spec,s.fileName,cfg.options,ts.sys).resolvedModule?.resolvedFileName,target=file?rel(file):null;if(target&&inbound.has(target)){outbound.get(p).set(target,type);inbound.get(target).set(p,type);}else if(spec.startsWith('.'))unknown.push(p+'->'+spec);};for(const st of s.statements){if(ts.isImportDeclaration(st)||ts.isExportDeclaration(st)){const spec=st.moduleSpecifier;if(spec&&ts.isStringLiteral(spec)){const clause=ts.isImportDeclaration(st)?st.importClause:null;const declared=ts.isExportDeclaration(st)?st.isTypeOnly:clause?.isTypeOnly;const named=ts.isExportDeclaration(st)?st.exportClause:clause?.namedBindings;const namedType=named&&(ts.isNamedImports(named)||ts.isNamedExports(named))&&named.elements.length>0&&named.elements.every(x=>x.isTypeOnly);add(spec.text,Boolean(declared||namedType));}}}
+          const walk=n=>{if(ts.isCallExpression(n)&&n.expression.kind===ts.SyntaxKind.ImportKeyword&&n.arguments.length&&ts.isStringLiteral(n.arguments[0]))add(n.arguments[0].text,false);if(ts.isFunctionLike(n)&&n.body){const stat=count(n.body,true),from=s.getLineAndCharacterOfPosition(n.getStart(s)).line+1,to=s.getLineAndCharacterOfPosition(n.end).line+1,name=n.name?.getText(s)||((ts.isVariableDeclaration(n.parent)||ts.isPropertyAssignment(n.parent))?n.parent.name.getText(s):'callback');functions.push({p,n:name,from,to,b:stat[0],depth:stat[1]});}ts.forEachChild(n,walk);};walk(s);}
+          const trans=p=>{const seen=new Set([p]),q=[p];while(q.length)for(const n of inbound.get(q.pop()).keys())if(!seen.has(n)){seen.add(n);q.push(n);}return seen.size-1;};
+          const modules=ss.map(s=>{const p=rel(s.fileName),ip=inbound.get(p),op=outbound.get(p),b=count(s,false);return {p,loc:s.text.split(/\r\n|\n|\r/).length-(s.text.endsWith('\n')?1:0),b:b[0],depth:b[1],fn:functions.filter(f=>f.p===p).length,in:ip.size,inProd:[...ip.keys()].filter(x=>!x.startsWith('tests/')).length,inTest:[...ip.keys()].filter(x=>x.startsWith('tests/')).length,inType:[...ip.values()].filter(Boolean).length,out:op.size,outType:[...op.values()].filter(Boolean).length,trans:trans(p)};});
+          const violations={coreToEffect:[],shellToDaemon:[],browserToEffect:[]};
+          for(const [src,es]of outbound)for(const target of es.keys()){if(src.startsWith('src/core/')&&!target.startsWith('src/core/'))violations.coreToEffect.push([src,target]);if(src.startsWith('src/shell/')&&target.startsWith('src/daemon/'))violations.shellToDaemon.push([src,target]);if(src.startsWith('ui/src/')&&target.startsWith('src/')&&!target.startsWith('src/core/'))violations.browserToEffect.push([src,target]);}
+          const prod=modules.filter(m=>!m.p.startsWith('tests/'));
+          console.log('R1_META '+JSON.stringify({sha:process.env.GITHUB_SHA,typescript:ts.version,modules:modules.length,prod:prod.length,prodLoc:prod.reduce((a,x)=>a+x.loc,0),prodBranch:prod.reduce((a,x)=>a+x.b,0),prodFunctions:prod.reduce((a,x)=>a+x.fn,0),edgeCount:[...outbound.values()].reduce((a,m)=>a+m.size,0),typeOnlyEdgeCount:[...outbound.values()].reduce((a,m)=>a+[...m.values()].filter(Boolean).length,0),unknown,violations}));
+          for(const m of modules)console.log('R1_MODULE '+JSON.stringify(m));
+          for(const f of functions.sort((a,b)=>b.b-a.b||b.depth-a.depth).slice(0,75))console.log('R1_FUNCTION '+JSON.stringify(f));
+          R1_NODE
