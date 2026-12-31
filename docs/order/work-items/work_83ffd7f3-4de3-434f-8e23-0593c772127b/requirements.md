@@ -3,7 +3,11 @@
 
 ## P2 intent and R1 factual basis
 
-The [request](work-request.md) requires a deterministic record for each stage. [Research](research.md) shows how layout, conditional validation and temporary query state affect decisions today. These are proposed changes to existing owners. The ledger uses the currently admitted format until its successor is adopted.
+The [Work request](work-request.md#requested-outcome) explicitly seeks installation-local SQLite authority for WorkItem identity, originating intent and immutable lifecycle revisions, while retaining Git authority over code, project manifests and permanent project governance. This is the supplied product constraint, **not** an adopted technical design. A repository clone alone must not recreate an installation's queue or execution history; verified recovery and separate preservation of predecessor evidence are required.
+
+The [R1 investigation](research.md#affected-producerconsumer-path) and [baseline](research/code-complexity-baseline.md#architectural-responsibilities-and-supporting-measurements) trace all 20 materially affected consumer paths. They identify layout-dependent workflow decisions, unequal R2 recommendation/admission checks, unstable refusal visibility, repeated execution-origin selection and mixed source/authority ownership. They also identify legitimate canonical sharing, distinct Git/installer consumers, human consent and independent QA. The evidence supports bounded requirements, not wholesale code replacement.
+
+R01–R24 remain the original requested outcomes. R25–R37 account for **13 materially affected, already-binding P3 owners** cited in R1 but omitted from the prior ledger. These are preservation/authority-coverage obligations, not new features. DELTA signals a proposed change to the existing concern; REFERENCE keeps its outcome unchanged. Neither changes permanent authority or advances the WorkItem.
 
 ## Functional authority disposition ledger
 
@@ -33,39 +37,90 @@ The [request](work-request.md) requires a deterministic record for each stage. [
 | R22 Guard writes by selected revision and custody | DELTA | GW-FR-071-DOCUMENTATION-GIT-ELIGIBILITY |
 | R23 Recover from consistent backups and preserve predecessor evidence separately | DELTA | GW-FR-082-REPOSITORY-AND-DOCUMENT-CONTINUITY |
 | R24 Retire lifecycle root configuration and migration | DELTA | GW-FR-093-DOCUMENT-ROOT-MIGRATION-SAFETY |
+| R25 Preserve exact reproducible authority | REFERENCE | GW-FR-002-REPRODUCIBLE-AUTHORITY |
+| R26 Preserve controlled intake selections | REFERENCE | GW-FR-012-CATALOG-DRIVEN-AUTHORING |
+| R27 Preserve originating-intent freshness | DELTA | GW-FR-014-SOURCE-FRESHNESS |
+| R28 Preserve required stage source context | DELTA | GW-FR-015-SOURCE-CONTEXT-PROJECTION |
+| R29 Preserve source conformance identity | DELTA | GW-FR-016-SOURCE-CONFORMANCE-IDENTITY |
+| R30 Preserve one source for all consumers | DELTA | GW-FR-018-SOURCE-CONSUMER-CLOSURE |
+| R31 Preserve governed authoring mutations | DELTA | GW-FR-022-GOVERNED-MARKDOWN-EDITING |
+| R32 Preserve read-only signed/execution material | REFERENCE | GW-FR-027-READONLY-EXECUTION-EDITOR-BOUNDARY |
+| R33 Preserve Edit/Preview/Split behavior | REFERENCE | GW-FR-066-DOCUMENT-EDIT-PREVIEW-MODES |
+| R34 Preserve dirty/conflict continuity | REFERENCE | GW-FR-069-EDITOR-STATE-CONTINUITY |
+| R35 Preserve human-first source editing | DELTA | GW-FR-089-HUMAN-FIRST-WORKITEM-SOURCE-EDITOR |
+| R36 Preserve active-Run mutation protection | REFERENCE | GW-FR-208-ACTIVE-RUN-AUTHORITY-EXCLUSION |
+| R37 Preserve asynchronous workflow convergence | REFERENCE | GW-FR-210-ASYNC-WORKFLOW-CONVERGENCE |
 
 ## Required observable outcome/delta
 
-Each saved revision is immutable. The workbench displays the exact selected material and the action's settled eligibility. A reviewer can trace a completed obligation back to the signed task, accepted inputs and governing edition after later edits. An installation with only a repository clone has no reconstructed queue or execution history.
+An operator can create, discover, edit, review, return to and recover a WorkItem through one selected lifecycle history. Saved content remains inspectable after later drafts, failures and restarts. A saved revision, proposed revision, human decision and signed package have distinguishable meaning. Presentation-only changes to headings, UI copy or prompt text must not change deterministic eligibility. The last settled refusal and its owning recovery must remain visible through refresh and polling.
+
+The requested SQLite ownership replaces lifecycle-document Git and clone-based discovery **only if the necessary authority changes are adopted**. Git continues to govern repository code, project authority, candidate protection and signed Git material. Recovery requires verified state and evidence, not mere repository configuration.
 
 ### Preservation before simplification
 
-Check each ledger entry against the reviewed [AS IS paths](research.md#affected-producerconsumer-path). Identify the required observable change, existing behavior that must survive, affected callers and the failure or no-effect result. Keep a reference to the governing owner and the evidence for each. Return factual gaps to R1 and product choices to the originating authority before [comparing designs](solution-design/minimum-necessary-architecture.md).
+The single acceptance matrix below reconciles R01–R37 with the [20 R1 consumer paths](research.md#affected-producerconsumer-path). R01–R24 define the proposed outcomes; R25–R37 preserve otherwise omitted, already-binding concerns. The matrix records observable behavior, protected independent consumers and negative results, **not** implementation tasks.
 
-In particular, distinguish document staging from repository identity repair, lifecycle editing from narrative rendering, review proposals from authority registration, and current eligibility from historical inspection. Preserve cancellation, recovery, independent verification and human consent even when the underlying representation changes. A projected saving cannot relax an acceptance criterion.
+Across every change, preserve all four governed work kinds, currentness and human-owned phase decisions, Returns, R3 independent assessment, exact sign-off, bounded execution, independent verification/QA, terminal Investigation/Audit, exact human narrative, dirty-buffer safety, distinct project/candidate Git effects, provider isolation and interruption/recovery. A smaller implementation may remove a mechanism only after DESIGN identifies the final independent consumer and proves these outcomes remain possible.
 
 ## Acceptance criteria
 
-| IDs | Observable result |
-|---|---|
-| R01–R08 | Reopen all four kinds after restart. Preserve identity, drafts, title and archive state. Concurrent saves admit one winner. No lifecycle path participates in a read or write. |
-| R09–R12 | Formatting changes preserve the 20 selected keys. An unknown key prevents a recommendation. Missing subjects prevent clearance. A complete nonrepairable finding remains visible. Stale or partial consent selects nothing. Recovery consumes a committed repair once. |
-| R13–R17 | Sign only exact reviewed material proved at the selected baseline. A substituted revision fails even with identical text. Replay uses the signed graph. No-op, mixed, failed and incomplete candidates retain distinct outcomes. Investigation and Audit end without delivery. |
-| R18–R22 | Preserve dirty edits and literal narrative. A failed initial poll followed by refresh never removes the settled refusal or grants permission. A different action cannot override it. An editor changes the selection only through a successful guarded save. |
-| R23–R24 | Fresh activation leaves predecessor stores untouched. Restore verified state with matching evidence and repository objects. Incomplete proof blocks affected work. Neither installed tools nor release media include the retired document converter. |
+Acceptance is assessed at the relevant public workflow boundary against the exact selected material; these criteria do not authorize new tests in R2. R1 provides source locations for the affected producers and consumers.
+
+| ID | Required observable result | Preservation and negative behavior |
+|---|---|---|
+| R01 | Reopen the same ID, kind, request and title after restart/verified restore. | A clone cannot fabricate the queue; source identity is not inferred from paths. |
+| R02 | List one current selection and archive state per WorkItem. | Source/queue readers cannot create duplicate IDs or past human decisions. |
+| R03 | Recover exact saved R1/R2/DESIGN/PLAN/R3 content without lifecycle files. | Project/code Git material and exact human narrative remain independently intact. |
+| R04 | Inspect a historical, proposed or selected document by WorkItem, role and revision. | Reject foreign/ambiguous identity; no silent newer-revision substitution. |
+| R05 | Reopen drafts after restart separately from accepted output. | Existence, edit time or replay never confers acceptance. |
+| R06 | Archive/restore queue visibility while retaining identity and history. | Archive neither deletes material nor creates another terminal state. |
+| R07 | One canonical title edit survives reload. | No independently writable title copy or stale overwrite. |
+| R08 | Kind and pinned version select one authoring/document route. | Preserve four work kinds and controlled catalogs; no shadow UI/provider variant. |
+| R09 | An action recommended as eligible admits the exact resolved requirement owners, or visibly states its blocker. | Registration remains separately authorized; advisory text cannot grant consent; commands recheck. |
+| R10 | Changes in material or authority invalidate dependent currentness. | Do not decide from heading/format or retain obsolete acceptance. |
+| R11 | Readiness covers the complete material package and current findings. | CLEAR cannot depend on English display copy; reviewer judgment stays independent. |
+| R12 | Repair consent binds the exact displayed revision/findings and settles once. | Partial, stale and superseded consent perform no effect; Return remains human-owned. |
+| R13 | Sign-off binds exact originating request, PLAN, R3, authority and Git baseline. | Identical content on different material dependencies cannot inherit approval. |
+| R14 | Currentness checks and historical inspection remain distinct and non-mutating. | Later edits cannot rewrite signed history or authorize stale work. |
+| R15 | Approved task/Run progress recovers after interruption within bounded retry rules. | Provider session or abandoned checkout never becomes task authority. |
+| R16 | Candidate completion requires actual current deterministic and independent proof. | No skipped gates, builder self-approval or QA compensation. |
+| R17 | Only human commands advance/Return/sign; Investigation/Audit can end without PLAN. | Preserve no-op, mixed, failed, blocked and successful outcomes distinctly. |
+| R18 | The editor preserves structured fields and exact Markdown narrative. | No alternate rich-text authority, arbitrary code editor or implicit submission. |
+| R19 | Last settled refusal remains visible until a newer authoritative observation supersedes it. | Polling, placeholders and historical navigation cannot clear errors or grant permission. |
+| R20 | A guarded lifecycle save persists content without document Git commits. | No automatic staging, code commit, project authority write or unrelated Git effect. |
+| R21 | Show dirty, persisted, proposed and signed status distinctly. | A saved draft must not be presented as accepted, committed or backed up. |
+| R22 | Concurrent/stale saves yield one guarded winner and explicit recoverable conflict. | No hidden merge or unauthorized alternate writer. |
+| R23 | Verified recovery restores state, exact revisions and referenced evidence. | Missing material blocks affected work; predecessor evidence is retained untouched. |
+| R24 | Clean productive activation needs no lifecycle-document root or runtime legacy converter. | Preserve independent repository, candidate, account/configuration and installer safety. |
+| R25 | Reconstruct each signed task from exact selected governing and verification authority. | No guessed editions, parallel registry or uncommitted material authority. |
+| R26 | Creation selects kind, project and concerns, deriving system metadata. | No user-entered process keys, paths or invented work kinds. |
+| R27 | An intent change invalidates affected downstream stage and sign-off currentness. | Source revision identity cannot be ignored after outputs exist. |
+| R28 | Each stage receives the current intended request and applicable resolved authority. | Prompt summaries and source language cannot replace governed stage inputs. |
+| R29 | Changing the selected source invalidates dependent conformance even if displayed title is unchanged. | No projection-only equality that preserves stale evidence. |
+| R30 | Queue, prompt, review, sign-off and execution consume one reconciled source selection. | No independent source lookup/selection authority in another layer. |
+| R31 | Permitted edits save only governed current material with exact conflict response. | R3, signed material, production code and unrelated authority are not directly editable. |
+| R32 | Signed documents and execution evidence remain inspectable, not mutable by the editor. | No candidate code/test/configuration or approval-state editor after sign-off. |
+| R33 | Edit/Preview/Split share the current buffer and keep the selected document. | A mode change never saves or normalizes source. |
+| R34 | Refresh and external changes retain dirty state and disclose conflicts. | No silent reset, rebasing or loss of final source lines/controls. |
+| R35 | Normal source editing emphasizes the human request and hides technical metadata from ordinary editing. | Preserve exact technical inspection and one canonical identity. |
+| R36 | Active provider work and durable effects exclude ordinary competing Save. | Preserve the exact authorized settled-stage Save exception only. |
+| R37 | Asynchronous completion, Return and failure become visible without page reload. | Terminal event history and the current blocker remain inspectable. |
 
 ## Scope/exclusions
 
-The [plan](implementation-plan.md) describes future delivery. This package requests documentation only. No runtime conversion, import, dual write, background commit, expanded correction entitlement, automatic acceptance, merge or deployment. No registration request is needed for these existing owners.
+This R2 pass changes requirements analysis only. It does not adopt P2–P6 authority, choose schemas/tables/algorithms, authorize implementation or tests, add workflow controllers, permit conversion, import or dual-write, or approve deployment. R25–R37 add no new functionality and require no new manifest registration: their permanent P3 keys already resolve. Retain the existing twelve-step meta-plan. Design and PLAN derive only from a subsequently reviewed requirements package.
 
 ## Failure/negative behavior
 
-Refuse ambiguous content, foreign identities, stale bases and wrong editions at their owning boundary. Keep the prior selection and user draft. An incomplete external effect stays pending until its exact outcome is proved. A changed authority cannot be accepted through narrative or registration alone.
+Invalid, missing, foreign or ambiguous source/role/revision/project/authority/task/evidence fails at its owning boundary with an explicit actionable reason and no unauthorized side effect. Stale writes keep the current selection and the operator's draft. Unsettled effects and provider work cannot be accepted through another interface. Preserve valid independent judgments and protected history rather than rewriting them to match a later failure.
 
 ## Material compatibility/security/performance constraints
 
-Keep project isolation, single-writer custody, existing account and configuration safeguards and provider containment. No database access from browser or provider. Exclude provider, Git and filesystem operations from database transactions. History outside this installation remains preserved in its original state and cannot authorize work here.
+Keep project isolation, installation-local custody, exclusive daemon writers, exact identity/digest verification, guarded transactions, provider/session containment, account/settings continuity, repository source identity and independent candidate/QA protection. Browser and provider cannot write SQLite. No storage transaction spans provider, Git or filesystem effects. A restore must prove the selected state, evidence and required Git objects together. Original predecessor evidence is retained outside the new productive runtime.
 
 ## Open product/authority questions
 
-The proposed policy is a clean start with predecessor evidence retained outside the runtime. There is no implementation choice between migration and clean start. [Adoption](solution-design.md#decisions-required-before-implementation) and human acceptance remain outstanding. The ledger grants neither.
+The Work request supplies the intended installation-local authority, clone-independent queue, clean cutover and separately retained predecessor evidence. R2 does not invent an alternative product objective or imply that clean start is already legal under current permanent P3. **Formal P2–P6 adoption remains outstanding:** [the governing sequence](solution-design.md#decisions-required-before-implementation) identifies conflicting portable-source, document-Git, rediscovery, editor and installation continuity owners. Ordinary P3 declaration semantics and contradictory editor guidance remain decisions for their permanent owners, not implementation workers.
+
+**R2 assessment:** the original 24 outcome rows are preserved, 13 previously omitted P3 obligations are dispositioned, and observable behavior, failure and preservation are traceable for all 37 entries. This is an R2 analysis for human review, **not** a persisted lifecycle transition, permanent requirements adoption, signed package or implementation authorization.
