@@ -76,7 +76,7 @@ Acceptance is assessed at the relevant public workflow boundary against the exac
 | R05 | Reopen drafts after restart separately from accepted output. | Existence, edit time or replay never confers acceptance. |
 | R06 | Archive/restore queue visibility while retaining identity and history. | Archive neither deletes material nor creates another terminal state. |
 | R07 | One canonical title edit survives reload. | No independently writable title copy or stale overwrite. |
-| R08 | Kind and pinned version select one authoring/document route. | Preserve four work kinds and controlled catalogs; no shadow UI/provider variant. |
+| R08 | Kind and pinned version select one authoring/document route; while the WorkItem remains an unprogressed IDEA with no STAGE Run, allow an explicitly guarded correction of `schemaId` or `projectId` against the uniquely selected Project and any immutable remediation parent. | Preserve four kinds, fixed WorkItem ID/derived origin and controlled catalogs. Historical SOURCE revisions retain original Project attribution and access checks. After progression or a STAGE Run, refuse reclassification without changing history; never create another project/queue identity. |
 | R09 | An action recommended as eligible admits the exact resolved requirement owners, or visibly states its blocker. | Registration remains separately authorized; advisory text cannot grant consent; commands recheck. |
 | R10 | Changes in material or authority invalidate dependent currentness. | Do not decide from heading/format or retain obsolete acceptance. |
 | R11 | Readiness covers the complete material package and current findings. | CLEAR cannot depend on English display copy; reviewer judgment stays independent. |
