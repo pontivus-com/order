@@ -1,3 +1,4 @@
+<!-- Order template: change-plan-v2; authority: GW-DOC-LIFECYCLE-CONTEXT-V2, GW-DOC-CANONICAL-CONTRACTS-V2, GW-DOC-SPECIFICATION-STANDARD-V2, GW-DOC-LIFECYCLE-CONTEXT, GW-DOC-CANONICAL-CONTRACTS, GW-DOC-SPECIFICATION-STANDARD, GW-DOC-TECHNICAL-ARCHITECTURE, GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM, GW-DOC-WORKBENCH-UX, GW-DOC-MARKDOWN-WORKBENCH, GW-DOC-WORKBENCH-COMPONENT-ARCHITECTURE, GW-DOC-MINIMUM-CHANGE, GW-DOC-VALIDATION-STANDARD, GW-DOC-AGENT-OPERATING-RULES -->
 # Order 0.6.0 implementation plan — restore the Workbench over SQLite
 
 **Current plan · 2 January 2027 · implementation and acceptance outstanding**
@@ -61,7 +62,7 @@ Use the following as a disposition of the entire `ui/src/` delta. Reapply the or
 |---|---|
 | `DocumentWorkspace.tsx` | Restore one complete document, currentness and read-only status, relevant context, Save consequences and feedback. Remove field selection, schema forms, duplicate Saved revision and partial document reconstruction. |
 | `CreateWorkItem.tsx` | Restore the original dialogue and established controls. Collect only content required to create a valid request. Remove raw feature-local form controls and obsolete location display. |
-| `MarkdownEditor.tsx` | Preserve CodeMirror, Edit/Preview/Split, formatting, keyboard use, Save/Cancel, dirty buffer, conflict and retry. Bind confirmation to the exact draft being discarded. |
+| `MarkdownEditor.tsx` | Preserve CodeMirror, Edit/Preview/Split, formatting, keyboard use, Save/Cancel, dirty buffer, conflict and retry. Bind confirmation to the exact draft being discarded. The migration removed the custody-pending Save path and hard-coded `custodyPending: false`. Retain the submitted draft and its identity until revision readback resolves an uncertain Save. Keep the retired filesystem reconciliation path removed. |
 | `ProposalReview.tsx` | Restore the complete marked-up proposal as the primary review surface. Bind it to the exact candidate and base. |
 | `DocumentChangeView.tsx` | Compare human-readable document changes, including meaningful changes to relationships. Preserve separate project manifest comparison. Never send serialized lifecycle JSON to the Markdown diff. |
 | `ReadinessWorkspace.tsx` | Restore one formatted Findings document, whole-set consent, conversation and composer. Show each proposed correction and meaningful diff before consent. Separate technical evidence from findings. |
