@@ -62,7 +62,7 @@ It provides at minimum:
 - validation feedback when the edited WorkItem source no longer satisfies its canonical source/schema contract;
 - read-only presentation for documents that are not editable under §6.
 
-The editor must not transform the operator's Markdown into an alternate rich-text authority. For lifecycle Markdown and other wholly human-authored governed documents, the exact source being saved remains visible/editable. For the portable WorkItem source, the system-owned metadata envelope follows `GW-FR-087-WORKITEM-AUTHORING-OWNERSHIP` and `GW-FR-088-WORKITEM-METADATA-PRESERVATION`: ordinary authoring may present only the human-authored body while exact complete-file inspection remains available as a secondary technical surface.
+The editor must not transform the operator's Markdown into an alternate rich-text authority. For successor lifecycle revisions, the operator edits the exact declared human Markdown **field** in the selected typed SOURCE/R1/R2/DESIGN/PLAN content; controlled metadata and revision identity are shown separately without exposing a repository front-matter/H1 file as writable authority. `GW-FR-087-WORKITEM-AUTHORING-OWNERSHIP` and `GW-FR-088-WORKITEM-METADATA-PRESERVATION` keep metadata system-controlled, preserve unchanged fields on Save and permit read-only technical inspection of the exact full typed content.
 
 Rendered Markdown preview and syntax-aware source editing are now part of the editor extension in §17. Code completion, repository-aware navigation and IDE-style editing remain outside the required behavior.
 
@@ -72,7 +72,7 @@ The existing interactive STAGE dialogue remains part of the WorkItem workspace.
 
 The UI distinguishes transient conversation from durable Markdown authority.
 
-When clarification materially changes originating intent under GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM, present proposed exact source wording from the dialogue in the existing body-only Source editor for operator review/confirmation. Save uses the current complete-file expected hash and exact settled-owner fence under GW-DOC-CANONICAL-CONTRACTS §18/35.8; no automatic write or second editor. Show conflict/dirty state and preserve the selected phase. Permanent authority changes require separate consent.
+When clarification materially changes originating intent under GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM, present proposed exact wording in the selected SOURCE human Markdown field for operator review. Save uses the selected SOURCE `ArtifactRefId` as its expected base plus the exact Run/decision/custody fence under GW-DOC-CANONICAL-CONTRACTS §§18/35.8; it creates and selects one new immutable SQLite revision only on authorized acceptance. Refuse stale or competing saves without changing the phase or losing the local draft. No automatic chat write, second editor or project-authority adoption; permanent authority changes require separate consent.
 
 The workbench must not silently copy a chat answer into Markdown or silently treat the answer as durable authority.
 
@@ -164,20 +164,20 @@ The successor's guarded lifecycle Save selects an immutable installation-local r
 ### GW-FR-025-DURABLE-INTENT-INTERACTION
 <!-- order-requirement:GW-FR-025-DURABLE-INTENT-INTERACTION -->
 
-**Required behavior:** interactive human clarification that materially changes durable intent is visibly separated from transient Run conversation and requires an explicit canonical Markdown/authority update before downstream progression may rely on it.
+**Required behavior:** human clarification that materially changes durable originating intent remains separate from transient Run conversation and requires an explicit guarded update to the selected typed SOURCE Markdown field (or separately adopted permanent project authority) before downstream stages may rely on it.
 
-**Acceptance criterion:** operator confirms exact source wording through existing body Save, including current expected hash and draft invalidation consequences; the durable source and internally admitted owner retain that intent across provider/session loss. Cancel or conflict cannot silently authorize a write.
+**Acceptance criterion:** the operator confirms exact SOURCE wording against the expected selected revision and applicable Run/decision fence; successful Save selects a new immutable SOURCE, updates dependent currentness and survives restart/provider loss. Cancel or conflict keeps the old head and local draft and cannot grant a human decision.
 
-**Failure/negative behavior:** the workbench must not silently promote chat text into canonical intent or automatically rewrite WorkItem Markdown from conversational text.
+**Failure/negative behavior:** the Workbench cannot promote chat into SOURCE, rewrite repository WorkItem Markdown, bypass revision CAS or infer phase/authority acceptance.
 
 ### GW-FR-026-SOURCE-BOUND-SIGNOFF-INTEGRATION
 <!-- order-requirement:GW-FR-026-SOURCE-BOUND-SIGNOFF-INTEGRATION -->
 
-**Required behavior:** the existing sign-off review integrates current WorkItem-source/package freshness and direct navigation to the exact lifecycle Markdown documents it depends on.
+**Required behavior:** the existing sign-off review displays the exact selected immutable SOURCE/PLAN/R3 revisions, frozen dependency closure, currentness, signed task scope and separately verified external project/Order Git baseline.
 
-**Acceptance criterion:** the operator can inspect the source-backed Markdown package from the existing sign-off surface, and stale/changed source or lifecycle Markdown prevents that old package from remaining signable under the existing sign-off contract.
+**Acceptance criterion:** the operator can inspect the exact typed revision and its human Markdown fields from the existing sign-off surface; a new SOURCE/upstream revision, changed material graph or external committed baseline refuses stale sign-off without rewriting the earlier approved historical package.
 
-**Failure/negative behavior:** this extension must not create a second package-hash/task/approval representation, and editing package Markdown must not preserve the old readiness/approval identity.
+**Failure/negative behavior:** no second package-hash/task/Approval representation, file-based lifecycle signature, implicit accepted draft or retained Approval authority after changed material.
 
 ### GW-FR-027-READONLY-EXECUTION-EDITOR-BOUNDARY
 <!-- order-requirement:GW-FR-027-READONLY-EXECUTION-EDITOR-BOUNDARY -->

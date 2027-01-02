@@ -1187,11 +1187,11 @@ Evidence size is bounded by the existing Run-evidence policy; stderr capture use
 
 #### GW-TR-054-WORKITEM-MANAGEMENT-CANONICALITY
 
-**Required behavior:** direct title edit rewrites only the canonical source H1 and archive/restore derives from the deterministic repository marker.
+**Required behavior:** direct title edit changes only the title of the exact selected typed SOURCE through guarded immutable-revision Save; archive/restore changes only the existing WorkItem SQLite archive flag under its guarded command.
 
-**Acceptance criterion:** no second title/archive semantic owner exists and clone/reconciliation restores archive state.
+**Acceptance criterion:** the new selected SOURCE title and archive visibility survive restart, while the same WorkItem ID, other SOURCE fields, old revisions, phase, Approval and history remain unchanged; stale or active-Run edits refuse without mutating either owner.
 
-**Failure/negative behavior:** browser Markdown reconstruction, DB-only archive flags, source deletion and signed-Markdown archive mutation are prohibited.
+**Failure/negative behavior:** no source-H1/file rewrite, repository archive marker, clone-derived queue, duplicate title/archived writer or implicit Git effect. The retained V4 edition alone governs the pre-cutover file/marker semantics.
 
 #### GW-TR-055-TYPED-API-FAILURE-CLASSIFICATION
 
@@ -1620,11 +1620,11 @@ For productive OrderConfig **v5** (historical v4 remains migration input):
 
 - zero configured repositories is valid configuration state;
 - absent Project-specific default models are structurally valid but block affected new work lacking a Project assignment-specific model; there is no global productive model field;
-- repository/source reconciliation uses coherent-root admission under GW-DOC-CANONICAL-CONTRACTS §35.7; productive readiness remains a separate admission prerequisite;
+- configuration activation proves exact registered Git Project/root identity and the selected SQLite WorkItem/SOURCE association under GW-DOC-CANONICAL-CONTRACTS §§35.5–35.7; it neither discovers WorkItems from repository files nor migrates a document root, and productive readiness remains a separate admission prerequisite;
 - model preflight applies only to the exact Project/assignment model selected for the affected new productive Run; never substitute another Project or v4 model;
 - productive Run start/tick commands enforce readiness and return a canonical configuration blocker instead of crashing startup.
 
-The installer/update path reuses the same config and archived-original/candidate custody owners. P6 §§15–16/35.12 owns the stopped predecessor migration chain, exact historical-provenance carrier/Run anchor and additive empty WorkItem-decision table. Current runtime opens only schema7; installer v6→v7 neither rewrites old facts nor generates retrospective human receipts. The immutable anchored history remains inspection-only through the existing authenticated model-selection reader, with no historical decoder in productive admission. Failed migration/activation uses the existing reverse-order rollback and physical custody proof.
+The installer/update path retains existing config/account, source-marker, custody and rollback owners. For the SQLite lifecycle successor, P6 §§15–16 opens **only a new or verified restored v8 state root**: a fresh root is initialized to v8, verified v8 is read as-is, and a predecessor v7/v6 database refuses productive activation without modification, conversion or retrospective human receipts. Predecessor WorkItems, Approvals and immutable history remain separate read-only evidence, never current Run/Approval records. Independently supported **configuration and Project-scoped instruction** migrations remain installer-only under P6 §35.12; they do not admit lifecycle document or database migration. Failed activation retains the original state/configuration and existing rollback custody.
 
 Update from 0.2.0/v3:
 
@@ -1632,13 +1632,13 @@ Update from 0.2.0/v3:
 2. perform supported predecessor v3→v4→v5 configuration and v1/v2→v3 instruction conversion **only inside the stopped installer-owned one-way tool**; ordinary CLI/setup, daemon and browser import no predecessor parser, and ambiguous Project attribution requires separate explicit operator adoption rather than guessed choices;
 3. preserve the installation-owned OpenCode private state directory as part of state-root continuity;
 4. never import ambient/global OpenCode secrets;
-5. retain the existing v2 repository-document migration before final v5 activation where applicable;
+5. preserve the predecessor repository-document bytes as read-only history; **do not** run its v2 document-root migration or WorkItem converter in the SQLite successor, while keeping independently necessary Project Git/configuration admission;
 6. start the daemon even when post-update account readiness requires operator action;
 7. expose missing exact Project settings/readiness through authenticated Settings without treating an otherwise valid installation as corrupt or blocking an unrelated READY Project.
 
 Fresh installer admission consumes `GW-FR-007-GUIDED-PRODUCTIVE-BOOTSTRAP` and `GW-FR-079-PRODUCTIVE-INSTALLATION-READINESS` (including §2 historical ambiguity). Resolve one invocation-local established-installation decision before migration or staging. Inspect only the exact current or supported predecessor install root and its corresponding launcher/unit: regular readable `SOURCE_COMMIT` containing one lowercase 40-hex commit plus newline, the current `app/runtime/bin/order.js` or, for installer-only predecessor detection, `app/src/cli.ts`, `app/dist/index.html`, executable `runtime/bun/bin/bun`, executable launcher and regular user-service unit. Do not follow symlinks as proof or combine parts across roots; existing conflict checks remain authoritative. A complete footprint identifies a candidate deployment, not completed installation history: v0.2.0–v0.5.0 publish the identical marker before completion and its bytes cannot distinguish historical or newer publication semantics. Use the existing terminal-question boundary for every otherwise complete footprint, identifying its exact install root and asking whether installation admission previously completed (ordinary successful installation/update or explicitly reported committed with finalization incomplete) [y/N]. Only explicit y/yes, case-insensitive after trimming, confirms the established exemption; n/no, blank or unknown means fresh/unproven, other input is rejected and re-prompted, and cancellation/EOF/unavailable input stops before mutation. This consumes the history disposition owned by P3 §2, not a new current readiness test. Do not infer prior completion from liveness, marker, version, timestamps, config, account or database residue. Missing/malformed/partial footprint takes fresh/unproven admission or explicit recovery if existing conflict prevents safe continuation. Preserve valid retained configuration and private provider state; keep legacy migration permission independent of this decision. Use the resolved decision consistently for guided setup, readiness gating and operator-facing start/completion classification; broad footprint detection is restricted to migration/conflict/rollback. Fresh/unproven attempts consume the existing daemon-owned readiness query (P6 §35.3) after service activation and liveness; blocked or unproven observation fails the reversible transaction. Established update/recovery does not require productive readiness. Remove source-marker publication from staging for all attempts; the unchanged marker bytes are published only at the §2 installation commit boundary, not as retrospective proof of previous completion. No new installation-history marker, schema, alternate setup flow, CLI command or readiness owner; invocation custody is owned by §21.
 
-Migration preserves exact historical v4 configuration and v1/v2 instruction preimages, the immutable history-anchor proof, current v5/v3 Project settings with no automatic global choice copy, retained OpenCode state and explicit per-Project adoption. Persistence version transitions follow P6 §§15–16 rather than a parallel architecture schema contract.
+Installer-only configuration/instruction migration preserves exact historical v4 configuration and v1/v2 instruction preimages, existing independent history-anchor evidence, current v5/v3 Project settings without automatic global-choice copying, retained OpenCode state and explicit per-Project adoption. It does **not** import v7 WorkItem lifecycle history: current SQLite schema admission is v8-only under P6 §§15–16, without a parallel architecture schema contract.
 
 #### GW-TR-070-CONFIGURATION-CAPABLE-DAEMON-BOOT
 
