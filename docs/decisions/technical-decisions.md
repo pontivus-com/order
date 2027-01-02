@@ -208,7 +208,7 @@ The root Astryx Theme is the single mounted component owner of ongoing root them
 
 **Status:** RESOLVED
 
-Public product identity is owned by `GW-DOC-PRODUCT-IDENTITY-V1`. The live technical namespace and bounded predecessor migration are owned by `GW-DOC-TECHNICAL-ARCHITECTURE`.
+Public product identity is owned by `GW-DOC-PRODUCT-IDENTITY-V1`. The live namespace and current-only installer are owned by `GW-DOC-TECHNICAL-ARCHITECTURE`.
 
 The identity change is a semantic-preserving product/technical rename, not a lifecycle or domain redesign. Stable `GW-*` authority identifiers remain unchanged. The productive runtime has one live identity after cutover; Gateweft recognition is limited to historical provenance, the final pre-cutover task-fence bootstrap, and bounded installer-owned predecessor migration.
 
@@ -288,7 +288,7 @@ Order retains its existing proposal concerns: exact target path and role/layer i
 | D3 | One closed ArtifactRef origin union distinguishes SQLite lifecycle revisions from project-Git and retained Order sources. Approved lifecycle identity includes revision ID, digest and frozen dependency identities; external Git and Order bytes retain exact baseline/origin proof. | Canonical SHA-256 encoding, immutable historical approvals and project/Order provenance. |
 | D6 | Human SOURCE/stage edits write guarded immutable revisions and preserve exact Markdown narrative; Review/Return/Advance/sign-off remain distinct explicit decisions. | The existing user-owned phase, no CLI sign-off and independent provider authority. |
 | D11 | Use the **existing** CodeMirror exact Markdown-text editor for human narrative fields in the typed SOURCE/role value, with already-selected form controls for structured fields. Supersede textarea-only and repository-source restrictions for this case. | Pinned runtime and UI dependencies, TanStack Query, Astryx, no rich-text or alternate document authority. |
-| D15 | Retire WorkItem file discovery, repository document-root configuration and predecessor WorkItem conversion on successor activation. Use existing installer/SQLite/Git custody for stopped-writer consistent backup and isolated verified restore. | Project Git identity, independent configuration/account continuity, pinned installer/release integrity. |
+| D15 | Retire productive WorkItem file discovery, repository document-root configuration and installer conversion. Permit one checkout-only offline WorkItem migration under `GW-DOC-CANONICAL-CONTRACTS` §32. Reuse stopped-writer backup and isolated verified restore. | Project Git identity, current configuration/account continuity, original evidence and pinned release integrity. |
 | D16 | Reuse Astryx controls and CodeMirror for the typed lifecycle editor with one dirty/Save and feedback owner. | Existing Workbench information hierarchy, accessible presentation, local draft protection. |
 | D18 | SOURCE and R1–R3/DESIGN/PLAN revisions move to installation-private SQLite; no lifecycle documentation Git status/stage/commit or clone-derived WorkItem identity in successor. | Existing repo Git for P2–P6, code, candidate evidence, and untouched read-only predecessor history. |
 | D21 | Lifecycle comparisons derive from exact immutable base/candidate revisions; no model-authored diff, semantic reconstruction or Git publication for DB-only changes. | Git continues to own repository authority/candidate diffs, its separate guarded intents and readback. |

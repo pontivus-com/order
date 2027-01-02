@@ -427,28 +427,16 @@ export const claimInstallerStateRootCustody = (
   stoppedPredecessor?: InstalledServiceContainment,
 ): boolean => claimInvocation(stateRoot, { mode: "FOREGROUND", pid: process.pid }, stoppedPredecessor);
 
-const requireInvocationOwner = (custody: StateRootCustody, recordRoot = custody.stateRoot): void => {
+const requireInvocationOwner = (custody: StateRootCustody): void => {
   requireNamedLock(custody.stateRoot, custody.descriptor);
   const root = lstatSync(custody.stateRoot, { bigint: true });
   if (root.dev !== custody.device || root.ino !== custody.inode)
     throw new TypeError("state-root directory identity changed");
-  const prior = readCustodyRecord(statePaths(custody.stateRoot).custody, recordRoot);
-  const expected = custodyRecord(recordRoot, "OWNED", custody.identity);
+  const prior = readCustodyRecord(statePaths(custody.stateRoot).custody, custody.stateRoot);
+  const expected = custodyRecord(custody.stateRoot, "OWNED", custody.identity);
   if (prior === null || Object.entries(expected).some(([key, value]) => prior[key as keyof typeof prior] !== value)) {
     throw new TypeError("state-root settlement ownership changed");
   }
-};
-
-// A legacy rename moves the locked inode, not a copied or recreated lock.
-export const rebindInstallerStateRootCustody = (from: string, to: string): void => {
-  const previous = stateRootCustody.get(from);
-  if (previous === undefined || stateRootCustody.has(to))
-    throw new TypeError("installer root move lacks exclusive custody");
-  const moved = { ...previous, stateRoot: to };
-  requireInvocationOwner(moved, from);
-  writeCustodyRecord(to, "OWNED", moved.identity);
-  stateRootCustody.delete(from);
-  stateRootCustody.set(to, moved);
 };
 
 export const requireInstallerStateRootCustody = (stateRoot: string): void => {

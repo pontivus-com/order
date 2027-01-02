@@ -18,7 +18,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { basename, dirname, isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { pathToFileURL } from "node:url";
 import type { InstallerDatabaseCustody } from "./shell/installer-database.ts";
@@ -31,7 +31,7 @@ import type {
   InstallerManifestEffects,
 } from "./shell/setup.ts";
 
-import { applicationEntry, installerToolsEntry, conversionEntry } from "./installer/layout.ts";
+import { applicationEntry, installerToolsEntry } from "./installer/layout.ts";
 type InstallerTools = typeof import("../scripts/installer-tools.ts");
 
 const bunVersion = "1.4.4";
@@ -248,10 +248,6 @@ const writeProfilePath = (home: string, binDir: string): void => {
   if (existsSync(profile)) {
     const current = readFileSync(profile, "utf8");
     if (current.includes(marker)) return;
-    if (current.includes("# Gateweft user-local launcher")) {
-      writeFileSync(profile, current.replace("# Gateweft user-local launcher", marker), "utf8");
-      return;
-    }
   }
   const addition = [
     "",
@@ -458,49 +454,15 @@ const prepareDistribution = (
 
 const configureOrder = async (
   tools: InstallerTools,
-  media: string,
   locations: InstallerLocations,
   established: boolean,
   publication: InstallerConfigPublication,
   projectManifestCreated: (custody: InstallerManifestCustody) => void,
   question: typeof terminalQuestion,
-  onIncompleteDatabaseInspection: () => void,
   manifestEffects?: InstallerManifestEffects,
-  identityWritten?: Parameters<typeof import("./shell/setup.ts").runInstallerGuidedSetup>[8],
+  identityWritten?: Parameters<typeof import("./shell/setup.ts").runInstallerGuidedSetup>[7],
 ) => {
   const { setupModule } = tools;
-  const converterUrl = pathToFileURL(join(media, conversionEntry)).href;
-  const converter = async () => (await import(converterUrl)) as typeof import("./installer/legacy-conversion.ts");
-  // A current schema can still contain earlier shipped skill definitions.
-  // Validate retained files with the productive readers before setup.
-  const configure = async (): Promise<import("./installer/legacy-conversion.ts").LegacyConversionResult> => {
-    const result = await (await converter()).convertLegacyStateForInstall({
-      stateRoot: locations.stateRoot,
-      publication,
-      projectManifestCreated,
-      manifestEffects,
-      writeStdout: (value) => process.stdout.write(value),
-      onIncompleteDatabaseInspection,
-    });
-    if (!result.configConverted && publication.snapshot.original !== null)
-      setupModule.readInstalledOrderConfigForInstall(locations.stateRoot);
-    if (result.instructions === null && publication.instructions?.snapshot.original != null)
-      setupModule.readInstalledInstructionsForInstall(locations.stateRoot);
-    return result;
-  };
-  const conversion = await configure().catch((error: unknown) => {
-    throw new TypeError("BLOCK_UNPROVABLE: preserve original configuration and instructions. " + String(error), {
-      cause: error,
-    });
-  });
-  if (conversion.configConverted)
-    process.stdout.write(
-      `Configuration preimage: ${publication.snapshot.recoveryPath} SHA-256 ${publication.snapshot.original?.sha256}\n`,
-    );
-  if (conversion.instructions !== null)
-    process.stdout.write(
-      `Review original workflows and models at ${publication.instructions?.snapshot.recoveryPath} SHA-256 ${conversion.instructions.expectedSha256}\n`,
-    );
   let selectedProject: import("./shell/project.ts").ConfiguredProject | undefined;
   const code = await setupModule.runInstallerGuidedSetup(
     runtimeEnvironment(locations),
@@ -509,15 +471,8 @@ const configureOrder = async (
     established,
     publication,
     projectManifestCreated,
-    onIncompleteDatabaseInspection,
     manifestEffects,
     identityWritten,
-    conversion.converted
-      ? {
-          roots: conversion.configConverted ? conversion.roots : null,
-          instructions: conversion.instructions,
-        }
-      : null,
     (project) => {
       selectedProject = project;
     },
@@ -527,7 +482,6 @@ const configureOrder = async (
   if (currentConfig.version !== 5) fail("installer requires the current v5 OrderConfig");
   return {
     setupModule,
-    conversion,
     currentConfig,
     selectedProject,
   } as const;
@@ -865,11 +819,7 @@ const completeDeploymentFootprint = (root: string, launcher: string, unit: strin
       lstatSync(root).isDirectory() &&
       marker !== null &&
       /^[0-9a-f]{40}\n$/.test(marker) &&
-      readRegular(
-        footprintEntryExists(join(root, "app", applicationEntry))
-          ? join(root, "app", applicationEntry)
-          : join(root, "app", "src", "cli.ts"),
-      ) !== null &&
+      readRegular(join(root, "app", applicationEntry)) !== null &&
       readRegular(join(root, "app", "dist", "index.html")) !== null &&
       readRegular(join(root, "runtime", "bun", "bin", "bun"), true) !== null &&
       readRegular(launcher, true) !== null &&
@@ -898,44 +848,7 @@ const confirmInstallationHistory = async (root: string, question: typeof termina
   }
 };
 
-type LegacyGateweftLocations = Readonly<{
-  installRoot: string;
-  stateRoot: string;
-  launcher: string;
-  unitPath: string;
-}>;
-
-export type LegacyGateweftMigration = Readonly<{
-  locations: LegacyGateweftLocations;
-  detected: boolean;
-  installMoved: boolean;
-  stateMoved: boolean;
-  serviceWasActive: boolean;
-  databaseMoves: readonly ("" | "-wal" | "-shm")[];
-}>;
-
-const legacyGateweftLocations = (
-  locations: InstallerLocations,
-  environment: NodeJS.ProcessEnv,
-): LegacyGateweftLocations => ({
-  installRoot: join(locations.home, ".local", "share", "gateweft"),
-  stateRoot: join(environment.XDG_STATE_HOME ?? join(locations.home, ".local", "state"), "gateweft"),
-  launcher: join(locations.binDir, "gateweft"),
-  unitPath: join(locations.userConfigHome, "systemd", "user", "gateweft.service"),
-});
-
 const footprintEntryExists = (path: string): boolean => lstatSync(path, { throwIfNoEntry: false }) !== undefined;
-
-const legacyGateweftFootprintExists = (locations: LegacyGateweftLocations): boolean =>
-  [locations.installRoot, locations.stateRoot, locations.launcher, locations.unitPath].some(footprintEntryExists);
-
-const currentOrderFootprintExists = (locations: InstallerLocations): boolean =>
-  [
-    locations.installRoot,
-    locations.stateRoot,
-    join(locations.binDir, "order"),
-    join(locations.userConfigHome, "systemd", "user", "pontivus-order.service"),
-  ].some(footprintEntryExists);
 
 // Observe only existing installer backup-name families for diagnostics. Never
 // adopt, move, or remove a backup from an earlier invocation automatically.
@@ -947,23 +860,6 @@ const retainedDeploymentBackups = (target: string): readonly string[] => {
     .filter((name) => name.startsWith(prefix))
     .map((name) => join(parent, name));
 };
-
-const predecessorConflict = (locations: InstallerLocations, legacy: LegacyGateweftLocations): never =>
-  fail(
-    "Gateweft predecessor and Order productive roots both exist; resolve the conflict before installing: " +
-      [
-        legacy.installRoot,
-        legacy.stateRoot,
-        legacy.launcher,
-        legacy.unitPath,
-        locations.installRoot,
-        locations.stateRoot,
-        join(locations.binDir, "order"),
-        join(locations.userConfigHome, "systemd", "user", "pontivus-order.service"),
-      ]
-        .filter(footprintEntryExists)
-        .join(", "),
-  );
 
 // A successful stop command is not evidence of service quiescence.
 const observeServiceActivity = (unit: string, cwd: string, environment: NodeJS.ProcessEnv): "active" | "inactive" => {
@@ -984,10 +880,7 @@ type InstallerProcessOwner = Pick<
 >;
 type InstallerInvocationOwner = Pick<
   typeof import("./shell/runtime.ts"),
-  | "claimInstallerStateRootCustody"
-  | "requireInstallerStateRootCustody"
-  | "rebindInstallerStateRootCustody"
-  | "releaseInstallerStateRootCustody"
+  "claimInstallerStateRootCustody" | "requireInstallerStateRootCustody" | "releaseInstallerStateRootCustody"
 >;
 
 type InstallerCustody = Readonly<{
@@ -999,7 +892,6 @@ type InstallerCustody = Readonly<{
   ) => InstalledServiceContainment;
   claim: (stateRoot: string, predecessor?: InstalledServiceContainment) => void;
   require: (stateRoot: string) => void;
-  move: (from: string, to: string) => void;
   release: (rollback?: boolean) => void;
   held: () => string | null;
 }>;
@@ -1019,11 +911,9 @@ const requireServiceQuiescence = (
   // unit and launcher. Their current drift is a separate compensation
   // conflict; the manager's effective group must still be proved stopped.
   const launcherSource = candidateRollback ? null : captureInstallerFile(launcher);
-  const expectedRoots =
-    unit === "gateweft.service" ? ["GATEWEFT_STATE_ROOT", "PONTIVUS_ORDER_STATE_ROOT"] : ["PONTIVUS_ORDER_STATE_ROOT"];
   if (launcherSource !== null) {
     const lines = launcherSource.bytes.toString("utf8").split("\n");
-    if (!expectedRoots.some((name) => lines.includes(`export ${name}=${shellQuote(stateRoot)}`))) {
+    if (!lines.includes(`export PONTIVUS_ORDER_STATE_ROOT=${shellQuote(stateRoot)}`)) {
       throw new TypeError(`selected service launcher does not bind the exact state root: ${stateRoot}`);
     }
   }
@@ -1096,11 +986,6 @@ export const createInstallerCustody = (
       if (heldRoot !== stateRoot) throw new TypeError(`installer does not own the exact state root: ${stateRoot}`);
       invocationOwner.requireInstallerStateRootCustody(stateRoot);
     },
-    move: (from, to) => {
-      if (heldRoot !== from) throw new TypeError("installer state-root move lacks custody");
-      invocationOwner.rebindInstallerStateRootCustody(from, to);
-      heldRoot = to;
-    },
     release: (rollback = false) => {
       if (heldRoot === null) throw new TypeError("installer custody already released");
       invocationOwner.releaseInstallerStateRootCustody(heldRoot, rollback && restoreUnmarked);
@@ -1108,174 +993,6 @@ export const createInstallerCustody = (
     },
     held: () => heldRoot,
   };
-};
-
-const moveDatabaseNamespace = (
-  stateRoot: string,
-  fromName: "gateweft.sqlite3" | "order.sqlite3",
-  toName: "gateweft.sqlite3" | "order.sqlite3",
-  suffix: "" | "-wal" | "-shm",
-  rename: typeof renameSync,
-): void => {
-  const from = join(stateRoot, fromName + suffix);
-  const to = join(stateRoot, toName + suffix);
-  if (!lstatSync(from, { throwIfNoEntry: false })?.isFile() || lstatSync(to, { throwIfNoEntry: false }) !== undefined) {
-    fail(`cannot establish exclusive database namespace move: ${from} -> ${to}`);
-  }
-  rename(from, to);
-};
-
-export const migrateLegacyGateweftInstallation = (
-  locations: InstallerLocations,
-  environment: NodeJS.ProcessEnv,
-  custody: InstallerCustody,
-  rename: typeof renameSync = renameSync,
-): LegacyGateweftMigration => {
-  const legacy = legacyGateweftLocations(locations, environment);
-  const detected = legacyGateweftFootprintExists(legacy);
-  const databaseMoves: ("" | "-wal" | "-shm")[] = [];
-  const empty: LegacyGateweftMigration = {
-    locations: legacy,
-    detected,
-    installMoved: false,
-    stateMoved: false,
-    serviceWasActive: false,
-    databaseMoves,
-  };
-  if (!detected) return empty;
-  if (currentOrderFootprintExists(locations)) {
-    predecessorConflict(locations, legacy);
-  }
-  const serviceWasActive = observeServiceActivity("gateweft.service", locations.home, environment) === "active";
-  step("quiescing Gateweft predecessor service");
-  const predecessor = custody.quiesce("gateweft.service", legacy.unitPath, legacy.launcher, legacy.stateRoot);
-  custody.claim(legacy.stateRoot, predecessor);
-
-  let installMoved = false;
-  let stateMoved = false;
-  const currentMigration = (): LegacyGateweftMigration => ({
-    ...empty,
-    installMoved,
-    stateMoved,
-    serviceWasActive,
-    databaseMoves: [...databaseMoves],
-  });
-  try {
-    if (existsSync(legacy.installRoot)) {
-      mkdirSync(dirname(locations.installRoot), { recursive: true });
-      rename(legacy.installRoot, locations.installRoot);
-      installMoved = true;
-    }
-    if (existsSync(legacy.stateRoot)) {
-      mkdirSync(dirname(locations.stateRoot), { recursive: true });
-      custody.require(legacy.stateRoot);
-      rename(legacy.stateRoot, locations.stateRoot);
-      stateMoved = true;
-      custody.move(legacy.stateRoot, locations.stateRoot);
-      for (const suffix of ["", "-wal", "-shm"] as const) {
-        if (
-          lstatSync(join(locations.stateRoot, `gateweft.sqlite3${suffix}`), {
-            throwIfNoEntry: false,
-          }) === undefined
-        )
-          continue;
-        moveDatabaseNamespace(locations.stateRoot, "gateweft.sqlite3", "order.sqlite3", suffix, rename);
-        databaseMoves.push(suffix);
-      }
-    }
-    return currentMigration();
-  } catch (error) {
-    try {
-      rollbackLegacyGateweftMigration(currentMigration(), locations, custody, environment, rename);
-    } catch (failure) {
-      throw new AggregateError(
-        [error, failure],
-        "predecessor migration failed: " +
-          String(error) +
-          "; rollback incomplete; retain " +
-          [locations.installRoot, locations.stateRoot, legacy.installRoot, legacy.stateRoot].join(", "),
-      );
-    }
-    throw error;
-  }
-};
-
-export const rollbackLegacyGateweftMigration = (
-  migration: LegacyGateweftMigration,
-  locations: InstallerLocations,
-  custody: InstallerCustody,
-  environment: NodeJS.ProcessEnv = process.env,
-  rename: typeof renameSync = renameSync,
-): void => {
-  if (!migration.detected) return;
-  if (observeServiceActivity("gateweft.service", locations.home, environment) !== "inactive") {
-    fail("predecessor must remain stopped before rollback");
-  }
-  custody.require(migration.stateMoved ? locations.stateRoot : migration.locations.stateRoot);
-  const failures: unknown[] = [];
-  const compensate = (operation: () => void): void => {
-    try {
-      operation();
-    } catch (failure) {
-      failures.push(failure);
-    }
-  };
-  if (migration.stateMoved) {
-    for (const suffix of [...migration.databaseMoves].reverse()) {
-      compensate(() => moveDatabaseNamespace(locations.stateRoot, "order.sqlite3", "gateweft.sqlite3", suffix, rename));
-    }
-    if (failures.length === 0)
-      compensate(() => {
-        if (
-          lstatSync(migration.locations.stateRoot, {
-            throwIfNoEntry: false,
-          }) !== undefined
-        ) {
-          fail(`predecessor state destination occupied: ${migration.locations.stateRoot}`);
-        }
-        rename(locations.stateRoot, migration.locations.stateRoot);
-        custody.move(locations.stateRoot, migration.locations.stateRoot);
-      });
-  }
-  if (migration.installMoved)
-    compensate(() => {
-      if (
-        lstatSync(migration.locations.installRoot, {
-          throwIfNoEntry: false,
-        }) !== undefined
-      ) {
-        fail(`predecessor install destination occupied: ${migration.locations.installRoot}`);
-      }
-      rename(locations.installRoot, migration.locations.installRoot);
-    });
-  if (failures.length === 0) compensate(() => custody.release(true));
-  if (failures.length === 0 && migration.serviceWasActive)
-    compensate(() => runCommand(["systemctl", "--user", "restart", "gateweft.service"], locations.home, environment));
-  if (failures.length > 0)
-    throw new AggregateError(
-      failures,
-      "predecessor restoration incomplete; retained roots: " +
-        [
-          locations.installRoot,
-          locations.stateRoot,
-          migration.locations.installRoot,
-          migration.locations.stateRoot,
-        ].join(", "),
-    );
-};
-
-export const retireLegacyGateweftArtifacts = (
-  migration: LegacyGateweftMigration,
-  locations: InstallerLocations,
-  environment: NodeJS.ProcessEnv = process.env,
-): void => {
-  if (!migration.detected) return;
-  if (existsSync(migration.locations.unitPath)) {
-    runCommand(["systemctl", "--user", "disable", "gateweft.service"], locations.home, environment);
-    rmSync(migration.locations.unitPath, { force: true });
-    runCommand(["systemctl", "--user", "daemon-reload"], locations.home);
-  }
-  rmSync(migration.locations.launcher, { force: true });
 };
 
 export const runInstaller = async (
@@ -1294,28 +1011,29 @@ export const runInstaller = async (
   if (process.platform !== "linux") fail("Order v1 productive installation requires Linux");
   if (Bun.version !== bunVersion) fail(`installer must run on exact Bun ${bunVersion}`);
   const locations = resolveLocations(environment);
-  const legacy = legacyGateweftLocations(locations, environment);
   const launcher = join(locations.binDir, "order");
   const unitPath = join(locations.userConfigHome, "systemd", "user", "pontivus-order.service");
   step("verifying host and source");
+  // Replacing the application must never move the database or another managed target with it.
+  const targets = [locations.installRoot, locations.stateRoot, launcher, unitPath];
+  for (const path of targets) {
+    if (path === "/" || resolve(path) !== path) fail(`Unsafe installation target: ${path}`);
+    let existing = path;
+    while (!footprintEntryExists(existing)) existing = dirname(existing);
+    if (realpathSync(existing) !== existing) fail(`Installation target aliases another path: ${path}`);
+    if (targets.some((other) => other.startsWith(path + "/")) || targets.indexOf(path) !== targets.lastIndexOf(path))
+      fail(`Overlapping installation targets: ${path}`);
+  }
   for (const command of ["git", "tar", "xz", "systemctl", "sh", "flock"]) requireHostCommand(command, args.sourceRoot);
   const sourceKind = verifySource(args.sourceRoot, args.sourceCommit);
   if (!commandSucceeds(["systemctl", "--user", "show-environment"], locations.home, environment)) {
     fail("a usable systemd user manager is required for productive Order installation");
   }
-  const predecessor = legacyGateweftFootprintExists(legacy);
-  if (predecessor && currentOrderFootprintExists(locations)) {
-    predecessorConflict(locations, legacy);
-  }
-  if (footprintEntryExists(join(predecessor ? legacy.stateRoot : locations.stateRoot, "work-item-conversion.pending")))
+  if (footprintEntryExists(join(locations.stateRoot, "work-item-conversion.pending")))
     fail("Unresolved predecessor state: preserve the original installation and use a clean v8 state root.");
-  const historyRoot = predecessor ? legacy.installRoot : locations.installRoot;
   const established =
-    completeDeploymentFootprint(
-      historyRoot,
-      predecessor ? legacy.launcher : launcher,
-      predecessor ? legacy.unitPath : unitPath,
-    ) && (await confirmInstallationHistory(historyRoot, question));
+    completeDeploymentFootprint(locations.installRoot, launcher, unitPath) &&
+    (await confirmInstallationHistory(locations.installRoot, question));
   const currentDeployment = [locations.installRoot, launcher, unitPath].filter(footprintEntryExists);
   const retainedBackups = [locations.installRoot, launcher, unitPath].flatMap(retainedDeploymentBackups);
   if (!established && (currentDeployment.length > 0 || retainedBackups.length > 0)) {
@@ -1335,7 +1053,6 @@ export const runInstaller = async (
     "Order installation maintenance: stop other Order instances and external database clients; do not concurrently edit installer-created integration files until installation finishes.\n",
   );
   const prior = captureServiceState(locations, environment);
-  let legacyMigration: LegacyGateweftMigration | null = null;
   let cleanupBuild: (() => void) | null = null;
   let staging: string | null = null;
   let stagingIdentity: InstallerDirectoryIdentity | null = null;
@@ -1370,7 +1087,7 @@ export const runInstaller = async (
   let configuredSetup: Awaited<ReturnType<typeof configureOrder>> | null = null;
   const createdProjectManifests = new Map<string, InstallerManifestCustody>();
   const writtenGitIdentities: Parameters<
-    NonNullable<Parameters<typeof import("./shell/setup.ts").runInstallerGuidedSetup>[8]>
+    NonNullable<Parameters<typeof import("./shell/setup.ts").runInstallerGuidedSetup>[7]>
   >[] = [];
   const marker = join(locations.installRoot, "SOURCE_COMMIT");
   let temporaryMarker: string | null = null;
@@ -1379,7 +1096,7 @@ export const runInstaller = async (
 
   try {
     // Private candidate materialization does not require productive state custody.
-    // Load its pinned shell owners before any predecessor or database mutation.
+    // Load its pinned shell owners before service or database mutation.
     mkdirSync(dirname(locations.installRoot), { recursive: true });
     mkdirSync(locations.binDir, { recursive: true });
     staging = mkdtempSync(join(dirname(locations.installRoot), ".pontivus-order-install."));
@@ -1408,17 +1125,13 @@ export const runInstaller = async (
     processOwner = tools.processOwner;
     const { invocationOwner } = tools;
     custody = createInstallerCustody(locations.home, environment, processOwner, invocationOwner, serviceEffects);
-    if (predecessor) {
-      legacyMigration = migrateLegacyGateweftInstallation(locations, environment, custody, rename);
-    } else {
-      requireInstallerFile(prior.unitPath, prior.previousUnit);
-      const stopped =
-        prior.previousUnit === null
-          ? undefined
-          : custody.quiesce("pontivus-order.service", prior.unitPath, launcher, locations.stateRoot);
-      custody.claim(locations.stateRoot, stopped);
-      priorStopped = prior.activity === "active";
-    }
+    requireInstallerFile(prior.unitPath, prior.previousUnit);
+    const stopped =
+      prior.previousUnit === null
+        ? undefined
+        : custody.quiesce("pontivus-order.service", prior.unitPath, launcher, locations.stateRoot);
+    custody.claim(locations.stateRoot, stopped);
+    priorStopped = prior.activity === "active";
     custody.require(locations.stateRoot);
     sqliteUpgradeModule = tools.databaseModule;
     databaseCustody = sqliteUpgradeModule.prepareOrderDatabaseForInstall(
@@ -1478,7 +1191,6 @@ export const runInstaller = async (
     step("configuring Project-scoped provider, model and reference access");
     configuredSetup = await configureOrder(
       tools,
-      media,
       locations,
       established,
       {
@@ -1498,9 +1210,6 @@ export const runInstaller = async (
         createdProjectManifests.set(custody.path, custody);
       },
       question,
-      () => {
-        databaseRestoreIncomplete = true;
-      },
       manifestEffects,
       (...identity) => {
         writtenGitIdentities.push(identity);
@@ -1818,13 +1527,6 @@ export const runInstaller = async (
         rmSync(path);
       });
     }
-    if (failures.length === 0 && legacyMigration !== null) {
-      const migration = legacyMigration;
-      compensate("predecessor restoration incomplete", () => {
-        if (custody === null) throw new TypeError("installer custody owner unavailable");
-        rollbackLegacyGateweftMigration(migration, locations, custody, environment, rename);
-      });
-    }
     if (failures.length === 0 && custody !== null && custody.held() !== null) {
       compensate("installer custody rollback release failed", () => custody?.release(true));
     }
@@ -1847,14 +1549,11 @@ export const runInstaller = async (
   // Never roll back a committed installation because finalization failed.
   try {
     cleanupBuild?.();
-    // Predecessor selections are evidence, not implicitly adopted Settings.
-    // Retain the exact private preimages for deliberate Project recovery.
-    if (configSnapshot !== null && setupModule !== null && !configuredSetup?.conversion.configConverted)
+    if (configSnapshot !== null && setupModule !== null)
       setupModule.releaseInstallerConfigSnapshot(configSnapshot, configEffects);
-    if (instructionsSnapshot !== null && setupModule !== null && configuredSetup?.conversion.instructions == null)
+    if (instructionsSnapshot !== null && setupModule !== null)
       setupModule.releaseInstallerConfigSnapshot(instructionsSnapshot);
     if (unitRecovery !== null) releaseServiceRecovery(unitRecovery, remove);
-    if (legacyMigration !== null) retireLegacyGateweftArtifacts(legacyMigration, locations, environment);
     writeProfilePath(locations.home, locations.binDir);
     if (installBackup !== null) {
       if (installBackupIdentity === null)
@@ -1878,8 +1577,7 @@ export const runInstaller = async (
           launcherBackup,
           configSnapshot?.recoveryPath,
           (unitRecovery as ServiceRecovery | null)?.path,
-          legacy.launcher,
-          legacy.unitPath,
+          instructionsSnapshot?.recoveryPath,
         ]
           .filter((path): path is string => typeof path === "string" && footprintEntryExists(path))
           .join(", "),

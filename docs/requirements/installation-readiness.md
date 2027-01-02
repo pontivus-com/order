@@ -52,9 +52,9 @@ Order follows **preserve first, prompt second**.
 On install/update:
 
 1. valid current configuration is retained;
-2. the existing installer retains or safely converts supported **configuration/account** predecessors only, under exclusive custody; unattributed global model/workflow/reference choices require exact Project adoption.
-3. predecessor WorkItem Markdown, approvals and history remain untouched outside the successor's productive runtime; no WorkItem import, conversion or dual-state initialization occurs;
-4. existing OpenCode saved-account state is retained when it already resides in the installation-owned private OpenCode namespace being preserved/migrated;
+2. the installer updates only a current Order installation under exclusive custody. It never takes over another installation or rewrites unsupported settings;
+3. predecessor WorkItem Markdown, approvals and history remain untouched. Only the separate offline tool in §6 may interpret them;
+4. existing OpenCode saved-account state is retained within the installation-owned private OpenCode namespace;
 5. configuration that cannot be proven or mapped safely is not guessed.
 
 Order must not silently reset productive repository/model/account choices during an update.
@@ -95,17 +95,19 @@ Configured target repositories are productive installation state.
 On an update from a supported prior configuration:
 
 - exact repository roots that still satisfy the current repository contract are retained;
-- supported predecessor roots are converted to current exact repository roots where that conversion is deterministic;
+- unsupported configurations fail unchanged without inferring replacement roots;
 - repository-local project manifests remain authoritative for governance; WorkItem identity, selected SOURCE and lifecycle revisions remain installation-local SQLite state;
 - existing current repository selection/default context is retained where it is still valid.
 
-If a predecessor repository root is ambiguous under the current exact-repository contract, Order must ask the operator to resolve it rather than choosing by filesystem search or path proximity.
+If a repository root is ambiguous, Order requires the operator to resolve it without filesystem search or path proximity guesses.
 
 A fresh installation configured for a valid repository **does not** reconstruct WorkItems from a clone or predecessor Markdown. Only an explicitly restored, verified installation-local state bundle restores its queue and approval/evidence history.
 
 ## 6. Installation-local lifecycle continuity and verified recovery
 
-A clean successor activation uses a newly selected private SQLite state root after the legacy writer is fully stopped and its pending effects are settled or explicitly blocked. Legacy Git-native WorkItem documents/Approvals remain unchanged as read-only predecessor evidence, not imported, overwritten, relocated or interpreted as a second productive history. The original repository can still be used for code/governance, but a clone alone cannot recover WorkItems.
+A clean successor activation uses a newly selected private SQLite state root after the prior writer has stopped and its pending effects have settled. A clone alone cannot recover WorkItems. Installation, update and normal operation never interpret predecessor WorkItems.
+
+An operator may explicitly migrate WorkItems offline from the immediately preceding Git-native format defined by `GW-DOC-CANONICAL-CONTRACTS` §32. Preview must identify each item, its source and intended result or a precise blocker without writing. Apply must verify unchanged inputs and exclusive custody, preserve the originals including historical signatures and evidence, and produce an inactive, independently verifiable current backup. The operator restores it separately. No settings conversion, partial queue, manufactured decision, inherited execution permission or automatic activation is permitted. Unsupported or ambiguous material blocks migration without changing the source.
 
 The existing offline CLI/installer effect owners must support operator-controlled **complete backup and isolated restore** of the current SQLite database including WAL, evidence, configuration/account material, retained Order authority and all actual required Git commits/objects. Backup requires verified stopped-writer custody and produces an exact read-back/hash inventory; restore requires a new empty private state root, verified inventory, schema/foreign-key/integrity checks and material/Approval/RunEvent/evidence/Git-object proof **before activation**. Reject missing, foreign, corrupt or incomplete material without enabling an empty replacement or replaying consent. Preserve the original root and independently required project Git, account and setup safety. The P6/P4 owners define exact CLI/transaction/path contracts; no backup daemon, migration framework, sync or implicit service switch.
 
@@ -200,7 +202,7 @@ An update must be non-destructive by default.
 For every governed configuration concern, the update outcome is exactly one of:
 
 - **retained** — current valid state remains current;
-- **migrated** — supported prior configuration/account state is converted under its existing owner; WorkItem predecessor state is **not** migrated into the new lifecycle;
+- **refreshed** — verified shipped instruction content is updated within the current format, preserving Project choices;
 - **requires operator action** — the state cannot be safely inferred and is surfaced explicitly;
 - **blocked** — continuing would risk loss/corruption or create ambiguous authority.
 
@@ -222,7 +224,7 @@ A successful update reports any configuration that still requires operator actio
 ### GW-FR-080-CONFIGURATION-CONTINUITY
 <!-- order-requirement:GW-FR-080-CONFIGURATION-CONTINUITY -->
 
-**Required behavior:** install/update retains valid current configuration and deterministically migrates supported predecessor configuration before asking for replacement input.
+**Required behavior.** Install and update retain valid current configuration. Refuse unsupported settings unchanged. Refresh only proven shipped instructions under `GW-DOC-CANONICAL-CONTRACTS` §35.12.
 
 **Acceptance criterion:** upgrading retains proven current Project-scoped model, repository and other productive choices without unnecessary re-entry. Unscoped historical choices remain protected adoption evidence until explicitly attributed to a registered Project. With shipped defaults, fresh installation and upgrade select identical current R3 instructions for new Runs. Preserve Project customizations and previously bound methods under GW-DOC-CANONICAL-CONTRACTS §35.12.
 
@@ -231,7 +233,7 @@ A successful update reports any configuration that still requires operator actio
 ### GW-FR-081-OPENCODE-ACCOUNT-CONTINUITY
 <!-- order-requirement:GW-FR-081-OPENCODE-ACCOUNT-CONTINUITY -->
 
-**Required behavior:** saved OpenCode accounts are preserved when they already belong to the retained/migrated Order private OpenCode namespace; otherwise Order requires explicit account setup without copying secrets from unrelated namespaces.
+**Required behavior.** Preserve saved accounts in Order's private OpenCode namespace. Require explicit account setup otherwise. Never copy secrets from another namespace.
 
 **Acceptance criterion:** a retainable saved account survives upgrade and remains selectable; an installation with no retainable account enters an explicit Add-account-required condition before productive OpenCode work.
 
@@ -242,7 +244,7 @@ A successful update reports any configuration that still requires operator actio
 
 **Required behavior:** Configured target repositories, valid configuration/account state and original predecessor evidence survive the clean SQLite cutover; new productive lifecycle history comes only from the selected installation-local root.
 
-**Acceptance criterion:** A stopped-writer backup restores exact current SQLite/revision/evidence/required Git objects to an isolated root and preserves earlier predecessor history untouched.
+**Acceptance criterion.** A stopped-writer backup restores exact current SQLite revisions, evidence and required Git objects to an isolated root. The optional offline migration in §6 accounts for every WorkItem and preserves the original history unchanged. Refusal, interruption and retry never expose a partial queue or duplicate a decision.
 
 **Failure/negative behavior:** No automatic WorkItem importer, clone-derived queue, ambiguous external object or dual productive authority.
 
@@ -280,7 +282,7 @@ A successful update reports any configuration that still requires operator actio
 
 **Acceptance criterion:** A newly activated installation has no lifecycle document-root option or converter; verified restore and existing repository setup remain available.
 
-**Failure/negative behavior:** No new legacy compatibility reader, root migration, hidden data deletion or simultaneous state writer.
+**Failure/negative behavior.** No installed compatibility reader, root migration, hidden data deletion or simultaneous state writer.
 
 ## 11. Explicit non-goals
 
@@ -299,14 +301,14 @@ This functional design does not authorize:
 P4/P6 and implementation work must resolve, without changing the functional behavior above:
 
 1. the exact readiness projection exposed by daemon/API/UI;
-2. the exact supported account-state retention/migration boundaries;
+2. the supported account-state retention boundary;
 3. the exact supported repository/config versions and deterministic upgrade mapping;
 4. existing installer rollback for configuration and the separately verified offline SQLite/evidence/Git backup/restore;
 5. the single Configuration surface and its repository/account mutation commands;
 6. the exact connected-repository add/remove safety rules and active-work blockers;
 7. removal of WorkItem document-root controls, retaining independent repository configuration and Git identity recovery;
 8. the repository-context selector/presentation behavior owned by `GW-DOC-WORKBENCH-UX-V3`;
-9. proof of fresh install, predecessor preservation without importer, exact repository/account continuity, complete offline backup and isolated restore, missing-evidence refusal and post-install productive blocking, under `GW-DOC-AGENT-OPERATING-RULES` permissions.
+9. proof of fresh install, separate offline WorkItem migration, exact repository/account continuity, complete offline backup and isolated restore, missing-evidence refusal and post-install productive blocking under `GW-DOC-AGENT-OPERATING-RULES` permissions.
 
 ## OpenCode account management requirements
 

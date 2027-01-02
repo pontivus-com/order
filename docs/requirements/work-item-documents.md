@@ -59,7 +59,7 @@ Order provides one canonical resolved authoring catalog. The UI, Markdown creato
 
 The canonical catalog selects one typed SOURCE and role schema per kind for creation and continuation. Retired repository formats remain historical predecessor evidence outside successor runtime; no discovery, converter or fallback is productive after cutover.
 
-The predecessor's v1/v2/v3 templates retain their recorded historical meaning; successor typed schemas do not interpret them or promote their content. Investigation/Audit terminate at R1 without delivery tasks.
+The predecessor's v1/v2/v3 templates retain their recorded historical meaning. Only the separate offline tool under `GW-DOC-INSTALLATION-READINESS` §6 may map proved source facts to current typed revisions. It distinguishes proposals from selected material and preserves original bytes and provenance. Missing decisions, dispositions, dependencies or bindings cannot be inferred. Investigation/Audit terminate at R1 without delivery tasks.
 
 A WorkItem pins its schema when created or first adopted. A later Order release may offer a newer default schema, but it must not silently reinterpret an existing WorkItem under the newer schema.
 
@@ -80,7 +80,7 @@ Published schema pins preserve exact original meaning; the successor rejects uns
 
 ### 6.1 Historical predecessor delivery schema v2 authority hygiene
 
-Conversion interprets `change-v1` and `defect-v1` with their original templates and validation semantics.
+The former conversion interpreted `change-v1` and `defect-v1` with their original templates and validation semantics.
 
 The v2 Change and Defect templates preserve the existing intake and R1 evidence semantics and replace the shared generic downstream delivery templates with kind-specific R2/DESIGN/PLAN templates and one strengthened delivery R3 template. Their R1 templates preserve the v1 evidence-section structure while binding lifecycle-context V2. The same intake through PLAN templates apply to v3.
 
@@ -98,7 +98,7 @@ These dispositions are requirement-authoring semantics, not new runtime state, p
 
 ### 6.2 Historical predecessor Investigation/Audit v2 authority hygiene
 
-Conversion interprets `investigation-v1` and `audit-v1` with their original intake/R1 templates and lifecycle-context V1 authority references.
+The former conversion interpreted `investigation-v1` and `audit-v1` with their original intake/R1 templates and lifecycle-context V1 authority references.
 
 New Investigation and Audit authoring uses `investigation-v2` and `audit-v2`. These schemas do **not** add downstream delivery stages or change their allowed successful R1 outcomes. They preserve the existing intake/R1 content structure while binding the current `GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM` and `GW-DOC-LIFECYCLE-CONTEXT` semantic owners. This prevents newly authored terminal-analysis work from inheriting historical lifecycle authority solely because its R1 document shape is unchanged.
 

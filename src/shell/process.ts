@@ -228,7 +228,7 @@ export const acquireDescriptorLock = (descriptor: number): void => {
   }
 };
 
-type OrderServiceUnit = "pontivus-order.service" | "gateweft.service";
+type OrderServiceUnit = "pontivus-order.service";
 
 export type InstalledServiceContainment = Readonly<{
   unit: OrderServiceUnit;

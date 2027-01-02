@@ -35,8 +35,8 @@ R01–R24 remain the original requested outcomes. R25–R37 account for **13 mat
 | R20 Replace documentation commits with guarded saves | DELTA | GW-FR-062-EXPLICIT-DOCUMENTATION-GIT-SAVE |
 | R21 Replace lifecycle Git status with revision comparisons | DELTA | GW-FR-063-DOCUMENTATION-GIT-STATUS |
 | R22 Guard writes by selected revision and custody | DELTA | GW-FR-071-DOCUMENTATION-GIT-ELIGIBILITY |
-| R23 Recover from consistent backups and preserve predecessor evidence separately | DELTA | GW-FR-082-REPOSITORY-AND-DOCUMENT-CONTINUITY |
-| R24 Retire lifecycle root configuration and migration | DELTA | GW-FR-093-DOCUMENT-ROOT-MIGRATION-SAFETY |
+| R23 Recover from consistent backups and explicitly migrate proved WorkItems offline while preserving originals | DELTA | GW-FR-082-REPOSITORY-AND-DOCUMENT-CONTINUITY |
+| R24 Retire lifecycle root configuration, installer conversion and runtime migration | DELTA | GW-FR-093-DOCUMENT-ROOT-MIGRATION-SAFETY |
 | R25 Preserve exact reproducible authority | REFERENCE | GW-FR-002-REPRODUCIBLE-AUTHORITY |
 | R26 Preserve controlled intake selections | REFERENCE | GW-FR-012-CATALOG-DRIVEN-AUTHORING |
 | R27 Preserve originating-intent freshness | DELTA | GW-FR-014-SOURCE-FRESHNESS |
@@ -91,8 +91,8 @@ Acceptance is assessed at the relevant public workflow boundary against the exac
 | R20 | A guarded lifecycle save persists content without document Git commits. | No automatic staging, code commit, project authority write or unrelated Git effect. |
 | R21 | Show dirty, persisted, proposed and signed status distinctly. | A saved draft must not be presented as accepted, committed or backed up. |
 | R22 | Concurrent/stale saves yield one guarded winner and explicit recoverable conflict. | No hidden merge or unauthorized alternate writer. |
-| R23 | Verified recovery restores state, exact revisions and referenced evidence. | Missing material blocks affected work; predecessor evidence is retained untouched. |
-| R24 | Clean productive activation needs no lifecycle-document root or runtime legacy converter. | Preserve independent repository, candidate, account/configuration and installer safety. |
+| R23 | Verified restore recovers exact current revisions and evidence. The standalone offline tool accounts for each predecessor WorkItem and publishes only a verified inactive backup for separate restore. | Unsupported, missing or ambiguous material blocks publication. Originals stay intact. No transferred signature, duplicate effect or implied completion. |
+| R24 | Current-only installation retains valid settings and Project grants. No installed lifecycle root option, converter or predecessor takeover exists. | Refuse unsupported formats unchanged. Preserve independent repository, candidate, account/configuration and installer safeguards. |
 | R25 | Reconstruct each signed task from exact selected governing and verification authority. | No guessed editions, parallel registry or uncommitted material authority. |
 | R26 | Creation selects kind, project and concerns, deriving system metadata. | No user-entered process keys, paths or invented work kinds. |
 | R27 | An intent change invalidates affected downstream stage and sign-off currentness. | Source revision identity cannot be ignored after outputs exist. |
@@ -109,7 +109,7 @@ Acceptance is assessed at the relevant public workflow boundary against the exac
 
 ## Scope/exclusions
 
-This R2 pass changes requirements analysis only. It does not adopt P2–P6 authority, choose schemas/tables/algorithms, authorize implementation or tests, add workflow controllers, permit conversion, import or dual-write, or approve deployment. R25–R37 add no new functionality and require no new manifest registration: their permanent P3 keys already resolve. Retain the existing twelve-step meta-plan. Design and PLAN derive only from a subsequently reviewed requirements package.
+This requirements analysis defines observable outcomes. The sole offline transfer exception follows `GW-DOC-INSTALLATION-READINESS` §6. It confers no runtime import, dual-write, deployment or test-edit authorization. R25–R37 retain their permanent P3 keys.
 
 ## Failure/negative behavior
 

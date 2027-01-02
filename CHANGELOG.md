@@ -10,7 +10,9 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 - Order 0.6.0 renders chat and Readiness findings as Markdown. **Accept findings** applies the displayed revision across affected documents and starts a fresh assessment in the same conversation. Advancement remains explicit.
 
-- Order 0.6.0 stores WorkItems and immutable lifecycle revisions in SQLite. Use `order backup --destination` and `order restore --bundle … --state-root` offline to preserve the database, evidence and historical Git objects. Keep predecessor roots separate. Automatic import and the standalone converter are retired.
+- Order 0.6.0 stores WorkItems and immutable lifecycle revisions in SQLite. Use `order backup --destination` and `order restore --bundle … --state-root` offline to preserve the database, evidence and historical Git objects. Keep predecessor roots separate. Installation and updates no longer take over Gateweft or convert old settings.
+
+- The [checkout-only WorkItem migrator](README.md#migrate-git-native-workitems-offline) previews and converts the v7 layout from `a6b14b31` with its matching Project files into an inactive v8 backup. It refuses other editions and unprovable history without changing the originals. No staged upgrade, automatic import or transfer of execution authority is available.
 
 - Distinguish selected revisions from proposed drafts. Reuse exact recorded file identities during read-only approval checks so unchanged verification scripts remain in the sign-off package.
 

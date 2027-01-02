@@ -17,7 +17,7 @@ import {
 } from "../core/contracts.ts";
 
 import {
-  type ProjectAgentInstructionsState,
+  prepareInstructionRefresh,
   readAgentInstructionsState,
   writeAgentInstructionsExpected,
 } from "./agent-instructions-config.ts";
@@ -68,20 +68,6 @@ export { repositoryLocalIdentity, restoreRepositoryLocalIdentity } from "./repos
 
 export type SetupQuestion = (prompt: string) => Promise<string>;
 
-/** Converter-produced current admission for the installer-only guided path. */
-export type InstallerSetupInput = Readonly<{
-  roots: readonly string[] | null;
-  instructions: Readonly<{ configuration: AgentInstructionsConfigV3; expectedSha256: Sha256 }> | null;
-}> | null;
-
-const asErrorCode = (error: unknown): string | null =>
-  typeof error === "object" &&
-  error !== null &&
-  "code" in error &&
-  typeof (error as { code?: unknown }).code === "string"
-    ? (error as { code: string }).code
-    : null;
-
 const requireSetupHome = (environment: NodeJS.ProcessEnv): string => {
   const home = environment.HOME;
   if (home === undefined || home.length === 0 || !home.startsWith("/")) {
@@ -109,21 +95,6 @@ const pathIsWithin = (parent: string, candidate: string): boolean => {
   const child = relative(parent, candidate);
   return child === "" || (!isAbsolute(child) && child !== ".." && !child.startsWith(`..${sep}`));
 };
-
-/** Current strict v5 readback, or proven absence. Historical versions are not admitted here. */
-const readConfiguredForSetup = (stateRoot: string, publication?: InstallerConfigPublication): OrderConfigV5 | null => {
-  if (publication === undefined) return readOrderConfigIfPresent(stateRoot);
-  try {
-    return readOrderConfig(stateRoot);
-  } catch (error) {
-    if (asErrorCode(error) === "ENOENT") return null;
-    throw error;
-  }
-};
-
-/** Current strict v3 saved-instruction state; the shipped catalog is the only baseline. */
-const observeSavedInstructionsForSetup = (stateRoot: string): ProjectAgentInstructionsState =>
-  readAgentInstructionsState(stateRoot);
 
 /** One exact Project's model row; every other Project row is carried unchanged. */
 const withProjectModel = (
@@ -195,19 +166,17 @@ const runGuidedSetupInternal = async (
   projectManifestCreated: (custody: InstallerManifestCustody) => void,
   publication?: InstallerConfigPublication,
   established = false,
-  _onIncompleteDatabaseInspection: () => void = () => {},
   manifestEffects?: InstallerManifestEffects,
   identityWritten: (root: string, before: RepositoryGitIdentity, written: RepositoryGitIdentity) => void = () => {},
-  installerInput: InstallerSetupInput = null,
   selectedProject?: (project: ConfiguredProject) => void,
 ): Promise<number> => {
   const stateRoot = resolveStateRoot(environment);
   requireSetupHome(environment);
-  const currentConfig = installerInput?.roots == null ? readConfiguredForSetup(stateRoot, publication) : null;
+  const currentConfig = readOrderConfigIfPresent(stateRoot);
+  const preparedInstructions = publication === undefined ? null : prepareInstructionRefresh(stateRoot);
 
   // Established recovery never selects a provider or assigns a Project.
   if (publication !== undefined && established) {
-    const preparedInstructions = installerInput?.instructions;
     if (preparedInstructions != null) {
       const written = writeAgentInstructionsExpected(
         stateRoot,
@@ -215,13 +184,13 @@ const runGuidedSetupInternal = async (
         preparedInstructions.configuration,
         publication.instructions,
       );
-      if (written === null) throw new TypeError("saved agent instructions changed during conversion");
+      if (written === null) throw new TypeError("saved agent instructions changed during refresh");
     }
     const retained =
       currentConfig ??
       OrderConfigV5Schema.parse({
         version: 5,
-        repositoryRoots: installerInput?.roots ?? [],
+        repositoryRoots: [],
         projectReferences: [],
       });
     writeOrderConfig(stateRoot, retained, publication);
@@ -380,7 +349,7 @@ const runGuidedSetupInternal = async (
     return [...repositoryRoots].sort();
   };
 
-  const initialRoots: readonly string[] = installerInput?.roots ?? currentConfig?.repositoryRoots ?? [];
+  const initialRoots: readonly string[] = currentConfig?.repositoryRoots ?? [];
   if (publication !== undefined || reconfigure || currentConfig === null)
     installerRoots = { repositoryRoots: await repairInstallerRoots(initialRoots), projectReferences: [] };
 
@@ -471,7 +440,7 @@ const runGuidedSetupInternal = async (
       const available = await observeModels();
       const configured = await loadConfiguredProjects(retained.repositoryRoots);
       const byId = new Map(configured.map((project) => [project.manifest.projectId, project] as const));
-      const instructions = observeSavedInstructionsForSetup(stateRoot);
+      const instructions = readAgentInstructionsState(stateRoot);
       let incomplete =
         configured.length === 0 ||
         configured.some(
@@ -537,9 +506,6 @@ const runGuidedSetupInternal = async (
   const project = await chooseProject(configuredProjects, writeStdout, question);
   const projectId = ProjectIdSchema.parse(project.manifest.projectId);
 
-  // Historical model and unscoped reference roots are evidence only. The
-  // operator may explicitly adopt reference roots for this one Project; a model
-  // is always chosen from the observed usable models below.
   let referenceRoots: readonly string[] = [];
   const firstReference = (
     await question(`STAGE reference roots for Project ${projectId} (first path, blank for none): `)
@@ -567,14 +533,9 @@ const runGuidedSetupInternal = async (
   if (installerRoots !== null) installerRoots = { repositoryRoots, projectReferences };
   const config = buildOrderConfig(repositoryRoots, projectReferences);
 
-  const admittedInstructions = installerInput?.instructions;
-  const saved = admittedInstructions == null ? observeSavedInstructionsForSetup(stateRoot) : null;
-  const instructionBase: AgentInstructionsConfigV3 | undefined =
-    admittedInstructions?.configuration ?? saved?.configuration;
-  const expected: Sha256 | undefined = admittedInstructions?.expectedSha256 ?? saved?.sha256;
-  if (instructionBase === undefined || expected === undefined) {
-    throw new TypeError("current agent instructions could not be observed for setup");
-  }
+  const saved = preparedInstructions ?? readAgentInstructionsState(stateRoot);
+  const instructionBase = saved.configuration;
+  const expected = "expectedSha256" in saved ? saved.expectedSha256 : saved.sha256;
 
   writeStdout("Available OpenCode models:\n");
   models.forEach((model, index) => {
@@ -650,10 +611,8 @@ export const runInstallerGuidedSetup = async (
   established: boolean,
   publication: InstallerConfigPublication,
   projectManifestCreated: (custody: InstallerManifestCustody) => void,
-  onIncompleteDatabaseInspection: () => void = () => {},
   manifestEffects?: InstallerManifestEffects,
   identityWritten: (root: string, before: RepositoryGitIdentity, written: RepositoryGitIdentity) => void = () => {},
-  installerInput: InstallerSetupInput = null,
   selectedProject?: (project: ConfiguredProject) => void,
 ): Promise<number> =>
   runGuidedSetupInternal(
@@ -664,19 +623,13 @@ export const runInstallerGuidedSetup = async (
     projectManifestCreated,
     publication,
     established,
-    onIncompleteDatabaseInspection,
     manifestEffects,
     identityWritten,
-    installerInput,
     selectedProject,
   );
 
 /** Strict current-version readback used by the installer's joined custody check. */
 export const readInstalledOrderConfigForInstall = (stateRoot: string): OrderConfigV5 => readOrderConfig(stateRoot);
-
-/** Strict current-version saved-instruction readback used by installer custody. */
-export const readInstalledInstructionsForInstall = (stateRoot: string): ProjectAgentInstructionsState =>
-  readAgentInstructionsState(stateRoot);
 
 const observeInstalledReadiness = async (environment: NodeJS.ProcessEnv): Promise<InstallationReadiness> => {
   // Credential transport is restricted to the exact installed loopback bind.
