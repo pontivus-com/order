@@ -16,11 +16,10 @@ import { mockExternalOpenCodeApi } from "./external-opencode-api.ts";
 import { selectedLifecycleRevision } from "../src/shell/lifecycle-revisions.ts";
 const fixtures: { root: string; runtime: CoordinatorRuntime; server: DaemonServer; browser: Browser; restore: () => void }[] = [];
 afterEach(async () => { for (const f of fixtures.splice(0)) { try { await f.browser.close(); await f.server.stop(); await stopCoordinatorScheduler(f.runtime); } finally { f.restore(); f.runtime.database.close(); rmSync(f.root, { recursive: true, force: true }); } } });
-export const fixture = async (sibling = false, outcome = sibling ? "Deliver ready output in uat-output.txt and blocked.txt." : "Create uat-output.txt containing ready", schemaId:"change-v3"|"defect-v3"="change-v3") => {
-  const root = mkdtempSync(join(tmpdir(), "order-browser-journey-")), project = join(root, "project"), state = join(root, "state"), sdkTmp = join(root, "sdk-tmp");
+export const journeyRuntime = (root:string, sibling=false) => {
+  const project = join(root, "project"), state = join(root, "state"), sdkTmp = join(root, "sdk-tmp");
   for (const dir of [state,sdkTmp,join(project,"docs"),join(project,"scripts")]) mkdirSync(dir,{mode:0o700,recursive:true});
-  for (const args of [["init","-q"],["config","user.name","Fixture"],["config","user.email","fixture@example.invalid"]])
-    if (Bun.spawnSync(["git","-C",project,...args]).exitCode !== 0) throw Error("fixture Git setup failed: "+args[0]);
+  for (const args of [["init","-q"],["config","user.name","Fixture"],["config","user.email","fixture@example.invalid"]]) if (Bun.spawnSync(["git","-C",project,...args]).exitCode !== 0) throw Error("fixture Git setup failed: "+args[0]);
   writeFileSync(join(project, "docs/criterion.md"), "# UAT criterion\nThe signed output uat-output.txt contains ready.\n");
   writeFileSync(join(project, "docs/functional.md"), "# FR-01\n<!-- order-requirement:FR-01 -->\nThe functional outcome requires a verified ready output.\n");
   writeFileSync(join(project, "scripts/check-output.sh"), '#!/bin/sh\ntest "$(cat uat-output.txt)" = ready\n');
@@ -30,16 +29,17 @@ export const fixture = async (sibling = false, outcome = sibling ? "Deliver read
   const database = new Database(":memory:"); initializeSchema(database);
   const runtime = createCoordinatorRuntime(database, state, { PATH: process.env.PATH, PONTIVUS_ORDER_OPENCODE_BIN: process.env.PONTIVUS_ORDER_OPENCODE_BIN ?? "/home/vagrant/.opencode/bin/opencode" }, writeOrderConfig(state, { version: 5, repositoryRoots: [project], projectReferences: [] })), config = readAgentInstructionsState(state);
   if (writeAgentInstructionsExpected(state, config.sha256, { ...config.configuration, projectSettings: [{ projectId: "fixture", repositoryRoot: project, defaultModel: { providerID: "fixture", id: "old-model" }, assignmentOverrides: [], assignmentModels: [], promptOverrides: [], skillOverrides: [] }] }) === null) throw new Error("Project settings CAS failed");
+  return {runtime,sdkTmp}; };
+export const fixture = async (sibling = false, outcome = sibling ? "Deliver ready output in uat-output.txt and blocked.txt." : "Create uat-output.txt containing ready", schemaId:"change-v3"|"defect-v3"="change-v3") => {
+  const root = mkdtempSync(join(tmpdir(), "order-browser-journey-")), {runtime,sdkTmp}=journeyRuntime(root,sibling), database=runtime.database;
   const port = 40000 + Math.floor(Math.random() * 20000), origin = `http://127.0.0.1:${port}`, daemonToken = randomBytes(32).toString("hex");
   const server = startDaemonServer(createCoordinatorRuntimeOwner(runtime), daemonToken, { hostname: "127.0.0.1", port, origin }), browser = await chromium.launch({ headless: true, executablePath: process.env.ORDER_TEST_CHROMIUM ?? chromium.executablePath() });
   fixtures.push({ root, runtime, server, browser, restore: () => {} }); await startCoordinatorScheduler(runtime);
   const context = await browser.newContext(), auth = await context.request.post(`${origin}/api/auth/connect-token`, { headers: { Authorization: `Bearer ${daemonToken}` }, data: {} }); if (!auth.ok()) throw new Error(`browser connect refused ${auth.status()}`);
   const page = await context.newPage(); await page.goto(`${origin}/connect?token=${(await auth.json()).token}`);
   const created = await page.request.post(`${origin}/api/work-items`, { headers: { Origin: origin }, data: { projectId: "fixture", schemaId, title: "Journey", body:{outcome}, concernIds: sibling ? ["uat-concern", "blocked-concern"] : ["uat-concern"] } }); if (!created.ok()) throw new Error(`WorkItem create refused ${created.status()}: ${await created.text()}`);
-  const draft = await created.json() as WorkItem;
-  const item = loadWorkItem(database,draft.id); await page.goto(`${origin}/?workItem=${item.id}`);
-  return { runtime, item, page, origin, sdkTmp, stop: async () => { await server.stop(); await stopCoordinatorScheduler(runtime); },
-    installReply: (reply: Parameters<typeof mockExternalOpenCodeApi>[2]) => { fixtures.at(-1)!.restore = mockExternalOpenCodeApi(sdkTmp, () => "old-model", reply); } };
+  const item = loadWorkItem(database,(await created.json() as WorkItem).id); await page.goto(`${origin}/?workItem=${item.id}`);
+  return { runtime, item, page, origin, sdkTmp, stop: async () => { await server.stop(); await stopCoordinatorScheduler(runtime); }, installReply: (reply: Parameters<typeof mockExternalOpenCodeApi>[2]) => { fixtures.at(-1)!.restore = mockExternalOpenCodeApi(sdkTmp, () => "old-model", reply); } };
 };
 export const journeyReply = (runtime: CoordinatorRuntime, item: WorkItem, turn: number, context: { workspace: string; prompt: string }, tasks?: object[]): unknown => {
   if (context.prompt.includes("For role BUILDER, only these event tags")) {

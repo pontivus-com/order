@@ -100,16 +100,6 @@ export const nextStageRunStatus = (run: Pick<Run, "role" | "status">, cause: Sta
   }
 };
 
-export const stageEntryPredecessorOwner = (
-  workItem: Pick<WorkItem, "id" | "stage">,
-): Pick<WorkItem, "id" | "stage"> => ({
-  id: workItem.id,
-  stage:
-    workItem.stage === "AWAITING_SIGNOFF" || workItem.stage === "EXECUTION" || workItem.stage === "AWAITING_ACCEPTANCE"
-      ? "R3"
-      : workItem.stage,
-});
-
 export const unresolvedInputRequests = (run: Run, events: readonly RunEvent[]): readonly RunEvent[] => {
   let pending: RunEvent | null = null;
   for (const event of events) {

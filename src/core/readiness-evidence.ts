@@ -198,13 +198,15 @@ export function requireReviewEvidence(
             unmatched.delete(deviation);
         if (replacement) {
           const values = correctedValues(base.content, replacement, location, review);
+          // A detached quotation does not identify the cited span. Wrapping
+          // the original field or swapping two intact blocks leaves it unchanged.
           if (
             !values.length ||
             values.some(
               (after) =>
                 after.slice(start, end) === passage ||
-                after.endsWith(value.slice(start)) ||
-                after.split(passage).length >= value.split(passage).length,
+                after.includes(value) ||
+                (after.length === value.length && after.includes(passage) && (value + value).includes(after)),
             )
           )
             throw new TypeError("Missing member or unchanged cited text in " + owner);

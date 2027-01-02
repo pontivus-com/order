@@ -54,6 +54,7 @@ import {
   materializeExecutionTasks,
   parseSignedPlan,
   type parseSignedTaskBlockFromPlan,
+  protectedProjectPaths,
   requireRequirementCoverage,
   signedOperationCarrierIsAdmitted,
   type TaskValidationPurpose,
@@ -566,10 +567,6 @@ export const verifyApprovalClosureBytes = async (
   }
   return closure;
 };
-export const protectedProjectPaths = (artifacts: readonly ArtifactRef[]) =>
-  artifacts.flatMap((artifact) =>
-    "repositoryPath" in artifact && !artifact.orderSource ? [artifact.repositoryPath] : [],
-  );
 
 const validateSignedTaskDefinition = (
   task: Pick<

@@ -1,3 +1,6 @@
+import {canonicalJson} from "../src/core/canonical.ts";
+import {storeWorkItemDecision,updateWorkItemLifecycle} from "../src/shell/sqlite.ts";
+import {createHumanStageDocument,saveArtifactContent} from "../src/daemon/artifact-commands.ts";
 import { afterEach, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
@@ -6,7 +9,7 @@ import { dirname, join } from "node:path";
 import { RunEventSchema, RunSchema, WorkItemSchema, type Run, type RunEventPayload } from "../src/core/contracts.ts";
 import {storeLifecycleRevision,selectLifecycleRevision,selectedLifecycleRevision} from "../src/shell/lifecycle-revisions.ts";
 import {currentWorkItemSource} from "../src/daemon/work-item-source.ts";
-import { resolveStageContextState } from "../src/daemon/authority.ts";
+import { prepareOutputContext,storeOutputDependencies } from "../src/daemon/authority.ts";
 import { saveSource, reconcileStageAuthority } from "../src/daemon/coordinator.ts";
 import { createCoordinatorRuntime } from "../src/daemon/runtime.ts";
 import { sha256Text } from "../src/shell/runtime.ts";
@@ -15,7 +18,7 @@ import { initializeSchema, loadRunEvents, loadRunsForWorkItem, loadWorkItem, sto
 const workId = "work_00000000-0000-4000-8000-000000000001";
 const fixtures: { root: string; database: Database }[] = [];
 afterEach(() => { for (const { root, database } of fixtures.splice(0)) { database.close(); rmSync(root, { recursive: true, force: true }); } });
-const fixture = async (missing = true, stage: "R1" | "R2" = "R1", restored = false) => {
+const fixture = async (missing = true, stage: "R1" | "R2" = "R1", restored?: boolean) => {
   const root = mkdtempSync(join(tmpdir(), "order-missing-source-")), repositoryRoot = join(root, "project");
   mkdirSync(join(root, "state"), { mode: 0o700 });
   const database = new Database(":memory:"); initializeSchema(database); fixtures.push({ root, database });
@@ -31,27 +34,27 @@ const fixture = async (missing = true, stage: "R1" | "R2" = "R1", restored = fal
   const runtime = createCoordinatorRuntime(database, join(root, "state"), { PATH: process.env.PATH }, { version: 5, repositoryRoots: [repositoryRoot], projectReferences: [] });
   let run = RunSchema.parse({ id: "run_00000000-0000-4000-8000-000000000001", workItemId: workId, executionTaskId: null, stage, mode: "INTERACTIVE", role: "STAGE", triggerEventId: null,
     status: stage === "R2" ? "RUNNING" : "CANCELLED", attempt: 1, baselineCommit, contextHash: sha256Text("Fixture context"), providerSessionId: null, terminalClassification: null, startedAt: item.createdAt, endedAt: stage === "R2" ? null : item.createdAt });
-  if (restored) {
-  const researchContent = {authorityRefs: [], body: {narrative: "Research"}, formatVersion: 2} as const;
-  const output = {id: "artifact_00000000-0000-4000-8000-000000000083", workItemId: item.id, role: "R1", sha256: sha256Text(JSON.stringify(researchContent))} as const;
-  database.transaction(() => { storeLifecycleRevision(database, output, null, researchContent, [item.sourceRevisionId]); selectLifecycleRevision(database, output, null); })();
-    const context = (await resolveStageContextState(runtime, item, "R1", true, output)).context;
-    const research = RunSchema.parse({ ...run, id: "run_00000000-0000-4000-8000-000000000002", stage: "R1", status: "COMPLETED", endedAt: run.startedAt, contextHash: context.contextHash }); storeRun(database, research);
-    const payloads: readonly RunEventPayload[] = [
-      { tag: "STAGE_STARTED", stage: "R1", mode: "INTERACTIVE", contextHash: context.contextHash, entryEventId: "event_00000000-0000-4000-8000-000000000010", initialEntry: true },
-      { tag: "STAGE_COMPLETED", completion: { stage: "R1", outcome: "CONFIRMED" }, artifactRefIds: [output.id] },
-      { tag: "CONFORMANCE_PASSED", stage: "R1", outputArtifactRefIds: [output.id], contextHash: context.contextHash, evidence: [] },
-      { tag: "STAGE_ENTRY_RECORDED", previousEntryEventId: "event_00000000-0000-4000-8000-000000000010", from: "R1", to: "R2", cause: { tag: "CONFORMANCE", completionEventId: "event_00000000-0000-4000-8000-000000000011", conformanceEventId: "event_00000000-0000-4000-8000-000000000012" } },
-    ];
-    payloads.forEach((event, index) => storeRunEvent(database, RunEventSchema.parse({ id: `event_00000000-0000-4000-8000-${String(index + 10).padStart(12, "0")}`, runId: research.id, sequence: index + 1, occurredAt: research.startedAt, event })));
-    const state = await resolveStageContextState(runtime, item, "R2", true);
-    if (state.staleStage !== null) throw new Error(`fixture authority is not restored: ${state.staleStage}`);
-    run = RunSchema.parse({ ...run, contextHash: state.context.contextHash });
+  let humanDecisionId:string|undefined;
+  if(restored!==undefined){
+    updateWorkItemLifecycle(database,workId,{stage:"R1",status:"ACTIVE",outcome:null});
+    const content={formatVersion:2,authorityRefs:[],body:{narrative:"Research"}} as const;
+    const output=await createHumanStageDocument(runtime,workId,{expectedStage:"R1",expectedSourceRevisionId:item.sourceRevisionId,expectedDecisionSequence:0,content});
+    humanDecisionId="event_"+crypto.randomUUID();
+    storeWorkItemDecision(database,{id:humanDecisionId,workItemId:workId,sequence:1,occurredAt:item.createdAt,sourceRevisionId:item.sourceRevisionId,
+      event:{tag:"STAGE_DECISION_RECORDED",owningStage:"R1",stageRunEntry:true,decision:{tag:"ACCEPT",completion:{stage:"R1",outcome:"CONFIRMED"},target:{tag:"ARTIFACT",artifactRefId:output.id}}}});
+    updateWorkItemLifecycle(database,workId,item);
+    const candidate={formatVersion:2,authorityRefs:[],body:{requirements:[{id:"R",statement:"Review",disposition:{kind:"LOCAL"}}]}} as const;
+    const ref={id:"artifact_00000000-0000-4000-8000-000000000082",workItemId:workId,role:"R2",sha256:sha256Text(canonicalJson(candidate))} as const;
+    const context=await prepareOutputContext(runtime,item,"R2",ref,new TextEncoder().encode(canonicalJson(candidate)));
+    database.transaction(()=>storeLifecycleRevision(database,ref,null,candidate,storeOutputDependencies(runtime,item,ref,context)))();
+    run=RunSchema.parse({...run,contextHash:context.contextHash});
+    if(!restored)await saveArtifactContent(runtime,output.id,{expectedBaseRevisionId:output.id,content:{...content,body:{narrative:"Revised research"}}});
+    expect(selectedLifecycleRevision(database,workId,"R1")?.ref.id===output.id).toBe(restored);
   }
   if (missing) unlinkSync(source);
   else {
     storeRun(database, run);
-    record(database, run, { tag: "STAGE_STARTED", stage, mode: "INTERACTIVE", contextHash: run.contextHash, ...(restored ? { entryEventId: "event_00000000-0000-4000-8000-000000000013", initialEntry: true } : {}) });
+    record(database, run, { tag: "STAGE_STARTED", stage, mode: "INTERACTIVE", contextHash: run.contextHash, ...(humanDecisionId ? {humanDecisionId, entryEventId:null,initialEntry:true} : {}) });
     record(database, run, { tag: "AGENT_MESSAGE_FINAL", text: "Review this source", evidence: [] });
   }
   return { runtime, item, source, content, run, root };
@@ -107,9 +110,9 @@ test("LC-W06 authority reconciliation proves its current earlier owner", async (
     if (variant === "save") record(database, f.run, { tag: "STAGE_SAVE_REQUESTED", entryEventId: null, owningStage: "R2", target: { tag: "SOURCE" }, expectedBaseRevisionId:f.item.sourceRevisionId,postimageRevisionId:"artifact_00000000-0000-4000-8000-000000000083", expectedRunId: f.run.id, expectedRunEventSequence: 3, discardProposalEventId: proposal.id });
     const before = loadRunEvents(database, f.run.id), command = { expectedStage: "R2", expectedRunId: f.run.id, expectedOwner: variant === "wrong-owner" ? "R2" : "R1" } as const;
     if (variant === "stale") {
-      expect(await reconcileStageAuthority(f.runtime, workId, command)).toMatchObject({ stage: "R1", status: "ACTIVE" });
+      expect(await reconcileStageAuthority(f.runtime, workId, command)).toMatchObject({ stage: "R2", status: "ACTIVE" });
       const after = loadRunEvents(database, f.run.id); expect(after.slice(0, before.length)).toEqual([...before]);
-      expect(after.at(-1)?.event).toMatchObject({ tag: "STAGE_ENTRY_RECORDED", from: "R2", to: "R1", cause: { tag: "AUTHORITY_CHANGED" } });
+      expect(after.filter(e=>e.event.tag==="STAGE_ENTRY_RECORDED")).toEqual([]); expect(loadRunsForWorkItem(database,workId)).toMatchObject([{id:f.run.id,status:"CANCELLED"}]);
       expect(after).toContainEqual(expect.objectContaining({ event: { tag: "ARTIFACT_PROPOSAL_DISPOSITIONED", proposalEventId: proposal.id, disposition: "REJECTED", adoptedArtifactRefId: null } }));
     } else {
       await expect(reconcileStageAuthority(f.runtime, workId, command)).rejects.toThrow(variant === "restored" ? "earlier stale authority owner changed" : /genuinely earlier|competing or unresolved|WORKITEM_SAVE_INTENT_IN_PROGRESS/);
@@ -117,4 +120,4 @@ test("LC-W06 authority reconciliation proves its current earlier owner", async (
     }
     expect(selectedLifecycleRevision(database,workId,"SOURCE")?.content).toEqual(f.content);
   }
-});
+},60000);

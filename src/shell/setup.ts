@@ -30,11 +30,6 @@ import {
   readOrderConfigIfPresent,
   writeOrderConfig,
 } from "./config.ts";
-import {
-  repairRepositoryLocalIdentity,
-  repositoryLocalIdentity,
-  restoreRepositoryLocalIdentity,
-} from "./documentation-git";
 import { usableActiveOpenCodeAccount } from "./opencode.ts";
 import {
   listAvailableOpenCodeModels,
@@ -46,10 +41,15 @@ import {
   type ConfiguredProject,
   type InstallerManifestCustody,
   type InstallerManifestEffects,
-  loadConfiguredProjects,
   inspectProjectManifestBootstrap,
+  loadConfiguredProjects,
   prepareProjectRootForInstall,
 } from "./project.ts";
+import {
+  repairRepositoryLocalIdentity,
+  repositoryLocalIdentity,
+  restoreRepositoryLocalIdentity,
+} from "./repository-identity";
 import { loadDaemonToken, resolveStateRoot } from "./runtime.ts";
 
 export { captureInstallerInstructionsSnapshot } from "./agent-instructions-config.ts";
@@ -58,13 +58,13 @@ export type { InstallerConfigPublication, InstallerConfigSnapshot } from "./conf
 export {
   captureInstallerConfigSnapshot,
   releaseInstallerConfigSnapshot,
-  requireInstallerSnapshotCustody,
   requireInstallerConfigPublication,
+  requireInstallerSnapshotCustody,
   restoreInstallerConfig,
 } from "./config.ts";
-export { repositoryLocalIdentity, restoreRepositoryLocalIdentity } from "./documentation-git.ts";
 export type { InstallerManifestCustody, InstallerManifestEffects } from "./project.ts";
 export { requireInstallerManifest, restoreInstallerManifest } from "./project.ts";
+export { repositoryLocalIdentity, restoreRepositoryLocalIdentity } from "./repository-identity.ts";
 
 export type SetupQuestion = (prompt: string) => Promise<string>;
 

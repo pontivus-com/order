@@ -35,7 +35,7 @@ const item = (state: State): WorkItem => {
   const [stage, status] = state.split("/");
   return WorkItemSchema.parse({
     id: "work_00000000-0000-4000-8000-000000000001", projectId: "lifecycle", repositoryRoot: "/tmp/lifecycle", title: "Lifecycle", origin: "CREATED", schemaId: "change-v3",
-    sourcePath: "docs/order/work-items/work_00000000-0000-4000-8000-000000000001/work-request.md", sourceSha256: "sha256:" + "0".repeat(64),
+    sourceRevisionId: "artifact_00000000-0000-4000-8000-000000000001",
     derivedFromWorkItemId: null, stage, status, outcome: status === "COMPLETE" ? "CANDIDATE_DONE" : null, concernIds: [], archived: false, createdAt: "2026-12-16T00:00:00.000Z",
   });
 };
@@ -87,7 +87,7 @@ const cases = {
     "R1/BLOCKED": r1, "R2/BLOCKED": r2, "DESIGN/BLOCKED": design, "PLAN/BLOCKED": plan, "R3/BLOCKED": r3, "AWAITING_SIGNOFF/BLOCKED": ["AWAITING_SIGNOFF", "ACTIVE", null], "EXECUTION/BLOCKED": execution,
   }]]],
   SIGN_OFF: ["LC-D09 signoff changes only the ready owner", [[{ tag: "SIGN_OFF" }, { "AWAITING_SIGNOFF/ACTIVE": execution }]]],
-  RECONCILE_AUTHORITY: ["LC-D10 stale reconciliation returns the admitted owner", [
+  RECONCILE_AUTHORITY: ["LC-D10 stale reconciliation retains the selected phase", [
     [{ tag: "RECONCILE_AUTHORITY", owner: "R1" }, { ...retained(["R2/ACTIVE", "R2/BLOCKED", "DESIGN/ACTIVE", "DESIGN/BLOCKED", "PLAN/ACTIVE", "PLAN/BLOCKED", "R3/ACTIVE", "R3/BLOCKED", "AWAITING_SIGNOFF/ACTIVE"], "ACTIVE"), ...retained(["AWAITING_ACCEPTANCE/ACTIVE", "AWAITING_ACCEPTANCE/BLOCKED"], "BLOCKED") }],
     [{ tag: "RECONCILE_AUTHORITY", owner: "R2" }, { ...retained(["DESIGN/ACTIVE", "DESIGN/BLOCKED", "PLAN/ACTIVE", "PLAN/BLOCKED", "R3/ACTIVE", "R3/BLOCKED", "AWAITING_SIGNOFF/ACTIVE"], "ACTIVE"), ...retained(["AWAITING_ACCEPTANCE/ACTIVE", "AWAITING_ACCEPTANCE/BLOCKED"], "BLOCKED") }],
     [{ tag: "RECONCILE_AUTHORITY", owner: "DESIGN" }, { ...retained(["PLAN/ACTIVE", "PLAN/BLOCKED", "R3/ACTIVE", "R3/BLOCKED", "AWAITING_SIGNOFF/ACTIVE"], "ACTIVE"), ...retained(["AWAITING_ACCEPTANCE/ACTIVE", "AWAITING_ACCEPTANCE/BLOCKED"], "BLOCKED") }],

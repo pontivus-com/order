@@ -88,25 +88,25 @@ test("R3 exact citation correction", () => {
     taskBlock:{version:1,tasks:[{id:"publish",objective:"Publish",dependsOn:[],scope,exclusions:[],acceptanceRefs:["AC-01"],
       authorityRefs:["FR-01"],changeSurface:scope,gateIds:["report"],concernIds:[]}]},
     coverage:[{requirementId:"RQ-01",kind:"DELEGATED",bindings:[{taskId:"publish",acceptanceRef:"AC-01"}]}]}});
-  const content=plan("First stale and second stale.",["old.ts","keep.ts"]);
+  for(const original of ["First stale and second stale.","First stale. First stale."]){
+  const content=plan(original,["old.ts","keep.ts"]);
   const ref={id:"artifact_00000000-0000-4000-8000-000000000001",role:"PLAN",workItemId:"work_00000000-0000-4000-8000-000000000002",
     sha256:sha256Text(canonicalJson(content))} as const;
-  const base={owner:ref.role,artifactRefId:ref.id,baseSha256:ref.sha256};
-  const location={...base,path:[{field:"body"},{field:"narrative"}],start:6,end:11};
+  const base={owner:ref.role,artifactRefId:ref.id,baseSha256:ref.sha256}, location={...base,path:[{field:"body"},{field:"narrative"}],start:6,end:11};
   const scope={...base,path:[{field:"body"},{field:"taskBlock"},{field:"tasks"},{taskId:"publish"},{field:"scope"},{member:"old.ts"}],start:0,end:6};
   const review=lifecycleSchemas.R3.parse({formatVersion:2,authorityRefs:[],body:{
     checks:[{subjects:[{kind:"AUTHORITY"},{kind:"SCOPE"},{kind:"PACKAGE"}],evidence:"The first assertion is obsolete.",findingIds:["F1"]}],
     findings:[{id:"F1",owner:"PLAN",explanation:"Update the first assertion and scope.",evidence:{kind:"TEXT",locations:[location,scope]}}]}}).body;
-  const citation=reviewPassage(review,base,content,"stale");
-  expect(citation).toEqual({owner:"PLAN",start:6,end:11});
-  const validate=(narrative:string,paths=["keep.ts","new.ts"])=>requireReviewEvidence(review,new Map([["PLAN",{ref,content}]]),
-    new Map([["PLAN",plan(narrative,paths)]]),undefined,[citation]);
+  const citation=reviewPassage(review,base,content,"stale"); expect(citation).toEqual({owner:"PLAN",start:6,end:11});
+  const validate=(narrative:string,paths=["keep.ts","new.ts"])=>requireReviewEvidence(review,new Map([["PLAN",{ref,content}]]),new Map([["PLAN",plan(narrative,paths)]]),undefined,[citation]);
   expect(()=>validate("First stale and second new.")).toThrow("unchanged cited text");
   expect(()=>validate("Other stale and second new.")).toThrow("unchanged cited text");
-  expect(()=>validate("First stale and second stale. Extra.")).toThrow("unchanged cited text");
+  for(const text of [original+" Extra.","Earlier: "+original+" Extra."]) expect(()=>validate(text)).toThrow("unchanged cited text");
   expect(()=>validate("First current and second stale.",["keep.ts"])).toThrow("Missing member");
   expect(()=>validate("First current and second stale.",["keep.ts","old.ts"])).toThrow("unchanged cited text");
-  validate("First current and second stale.");
+  validate(original.replace("stale","current"));
+  validate("First current and second stale. History: First stale.");
+  }
 });
 
 test("R3-RP-CONSENT", async () => {

@@ -8,7 +8,30 @@ import { initializeSchema, configureDatabase, loadWorkItem, storeWorkItem, updat
 import {readLifecycleRevision, selectLifecycleRevision, selectedLifecycleRevision, storeLifecycleRevision} from "../src/shell/lifecycle-revisions.ts";
 import {decodeLifecycleContent, parseLifecycleContent} from "../src/core/lifecycle-content.ts";
 import {createCoordinatorRuntime} from "../src/daemon/runtime.ts";
+import {listWorkItems,updateTitle,setArchived} from "../src/daemon/coordinator.ts";
 import {createWorkItemFromSource,currentWorkItemSource,saveWorkItemSource} from "../src/daemon/work-item-source.ts";
+
+test("SQLite lifecycle preserves title and archive across restart and refuses stale overwrites", async()=>{
+  const root=mkdtempSync(join(tmpdir(),"order-title-")), path=join(root,"state.sqlite");
+  const config={version:5,repositoryRoots:[process.cwd()],projectReferences:[]} as const;
+  let db=new Database(path,{strict:true,create:true});
+  try {
+    configureDatabase(db); initializeSchema(db);
+    const runtime=createCoordinatorRuntime(db,root,{},config);
+    const created=await createWorkItemFromSource(runtime,{projectId:"order",schemaId:"change-v3",title:"Original",concernIds:[],body:{outcome:"Preserve me"}});
+    const revision=await updateTitle(runtime,created.id,{expectedSourceRevisionId:created.sourceRevisionId,title:"Revised"});
+    await setArchived(runtime,created.id,{expectedArchived:false,archived:true});
+    db.close(); db=new Database(path,{strict:true}); configureDatabase(db); initializeSchema(db);
+    const reopened=createCoordinatorRuntime(db,root,{},config);
+    expect(listWorkItems(reopened)).toEqual([]);
+    expect(listWorkItems(reopened,true)).toEqual([{...created,title:"Revised",sourceRevisionId:revision.id,archived:true}]);
+    await expect(setArchived(reopened,created.id,{expectedArchived:false,archived:true})).rejects.toThrow("archive state changed");
+    await setArchived(reopened,created.id,{expectedArchived:true,archived:false});
+    await expect(updateTitle(reopened,created.id,{expectedSourceRevisionId:created.sourceRevisionId,title:"Stale"})).rejects.toThrow("Stale or closed SOURCE");
+    expect(listWorkItems(reopened)).toEqual([{...created,title:"Revised",sourceRevisionId:revision.id}]);
+    expect(readLifecycleRevision(db,created.sourceRevisionId).content).toMatchObject({title:"Original",body:{outcome:"Preserve me"}});
+  } finally { db.close(); rmSync(root,{recursive:true,force:true}); }
+});
 
 test("SQLite lifecycle accepts exact SOURCE and R1 for four kinds and refuses foreign role content", () => {
   const prose = {narrative: "# Keep  this\n\n  exact.\n"};

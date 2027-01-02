@@ -23,11 +23,11 @@ import { workItemKindForSchema } from "../core/work-item-source.ts";
 import { readAgentInstructionsState } from "../shell/agent-instructions-config.ts";
 import { readCurrentOrderAuthorityCatalog } from "../shell/authority-catalog.ts";
 import { proveConfiguredDirectoryRoots } from "../shell/config.ts";
-import { repositoryLocalIdentity } from "../shell/documentation-git";
 import { usableActiveOpenCodeAccount } from "../shell/opencode.ts";
 import { listAvailableOpenCodeModels } from "../shell/opencode-account";
 import { inspectProjectManifestBootstrap, readProjectManifestSnapshot } from "../shell/project.ts";
 import { isRepositoryUnavailableFailure, proveRepositoryRoot } from "../shell/repository.ts";
+import { repositoryLocalIdentity } from "../shell/repository-identity";
 import { loadWorkItems } from "../shell/sqlite.ts";
 
 import { openCodeAccountState } from "./opencode-account.ts";

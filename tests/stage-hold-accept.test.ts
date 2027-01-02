@@ -1,4 +1,5 @@
 import {storeLifecycleRevision, selectedLifecycleRevision} from "../src/shell/lifecycle-revisions.ts";
+import {prepareOutputContext,storeOutputDependencies} from "../src/daemon/authority.ts";
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
@@ -48,7 +49,7 @@ const record = (runtime: CoordinatorRuntime, event: RunEventPayload) => {
   const value = RunEventSchema.parse({ id: `event_${randomUUID()}`, runId, sequence: loadRunEvents(runtime.database, runId).length + 1, occurredAt: time, event });
   storeRunEvent(runtime.database, value); return value;
 };
-const fixture = () => {
+const fixture = async () => {
   const root = mkdtempSync(join(tmpdir(), "order-accepted-hold-")), repositoryRoot = join(root, "project"), state = join(root, "state");
   mkdirSync(state, { mode: 0o700 });
   if (Bun.spawnSync(["git", "init", "-q", repositoryRoot]).exitCode !== 0) throw new Error("fixture Git initialization failed");
@@ -69,7 +70,8 @@ const fixture = () => {
   const targetPath = `docs/order/work-items/${workId}/research.md`;
   const researchContent = {authorityRefs: [], body: {narrative: "Research"}, formatVersion: 2} as const;
   const candidate = {id: "artifact_00000000-0000-4000-8000-000000000083", workItemId: item.id, role: "R1", sha256: sha256Text(JSON.stringify(researchContent))} as const;
-  database.transaction(() => { storeLifecycleRevision(database, candidate, null, researchContent, [item.sourceRevisionId]); })();
+  const context = await prepareOutputContext(runtime,item,"R1",candidate,new TextEncoder().encode(JSON.stringify(researchContent)));
+  database.transaction(() => storeLifecycleRevision(database,candidate,null,researchContent,storeOutputDependencies(runtime,item,candidate,context)))();
   const proposal = record(runtime, { tag: "ARTIFACT_PROPOSAL_CREATED", role: "R1", authorityLayer: null, target:{kind:"LIFECYCLE",expectedBaseRevisionId:null,candidateRevisionId:candidate.id}, rationale: "Review Research", supersedesProposalEventId: null });
   const outcome = record(runtime, { tag: "STAGE_OUTCOME_PROPOSED", completion: { stage: "R1", outcome: "CONFIRMED" } }); record(runtime, { tag: "AGENT_MESSAGE_FINAL", text: "Review the proposed Research document.", evidence: [] });
   unlinkSync(source);
@@ -78,7 +80,7 @@ const fixture = () => {
 };
 
 test("LC-H03 accepted preparation hold retains original consent", async () => {
-  const f = fixture(), database = f.runtime.database, before = loadRunEvents(database, runId);
+  const f = await fixture(), database = f.runtime.database, before = loadRunEvents(database, runId);
   const target = join(f.item.repositoryRoot, f.targetPath); writeFileSync(f.source, f.markdown);
   await expect(submitStageDecision(f.runtime, workId, { expectedStage: "R1", expectedDecisionSequence: 0,
     expectedSourceRevisionId: f.item.sourceRevisionId, expectedApprovalId: null, expectedRunId: runId, expectedRunEventSequence: before.length,
@@ -103,15 +105,20 @@ test("LC-H03 accepted preparation hold retains original consent", async () => {
 });
 
 test("LC-H04 accepted hold rejects competing mutation", async () => {
-  const f = fixture(), database = f.runtime.database;
+  const f = await fixture(), database = f.runtime.database;
   writeFileSync(f.source, f.markdown);
+  let competing: Promise<unknown> | undefined;
   await submitStageDecision(f.runtime, workId, { expectedStage: "R1", expectedApprovalId: null, expectedDecisionSequence: 0,
     expectedSourceRevisionId: f.item.sourceRevisionId, expectedRunId: runId, expectedRunEventSequence: loadRunEvents(database, runId).length,
-    decision: { tag: "ACCEPT", completion: { stage: "R1", outcome: "CONFIRMED" }, target: { tag: "PROPOSAL", proposalEventId: f.proposal.id } } });
+    decision: { tag: "ACCEPT", completion: { stage: "R1", outcome: "CONFIRMED" }, target: { tag: "PROPOSAL", proposalEventId: f.proposal.id } } }, () => {
+      const content={formatVersion:2,schemaId:"change-v3",projectId:"fixture",title:"Accepted research",concernIds:[],body:{outcome:"Competing source"}} as const;
+      competing=saveWorkItemSource(f.runtime,workId,{expectedBaseRevisionId:f.item.sourceRevisionId,content}).catch(error=>error);
+    });
+  expect(await competing).toEqual(new TypeError("WORKITEM_MUTATION_IN_PROGRESS"));
   const before = { item: loadWorkItem(database, workId), runs: loadRunsForWorkItem(database, workId), events: loadRunEvents(database, runId) };
   await expect(submitRunInput(f.runtime, runId, "Competing input", null)).rejects.toThrow();
   await expect(cancelRun(f.runtime, runId)).rejects.toThrow();
   await expect(startStageRun(f.runtime, workId, { mode: "INTERACTIVE", expectedTerminalRunId: runId })).rejects.toThrow();
-  await expect(saveWorkItemSource(f.runtime, workId, { expectedBaseRevisionId:f.item.sourceRevisionId, content:{formatVersion:2,schemaId:"change-v3",projectId:"fixture",title:"Accepted research",concernIds:[],body:{outcome:"Competing source"}} })).rejects.toThrow();
+  expect(loadWorkItem(database,workId).sourceRevisionId).toBe(f.item.sourceRevisionId);
   expect({ item: loadWorkItem(database, workId), runs: loadRunsForWorkItem(database, workId), events: loadRunEvents(database, runId) }).toEqual(before);
 });

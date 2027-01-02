@@ -39,6 +39,11 @@ import { isDeliverySchema } from "./work-item-source.ts";
 
 export const successfulTaskStates: ReadonlySet<ExecutionTaskState> = new Set(["CANDIDATE_DONE", "ALREADY_SATISFIED"]);
 
+export const protectedProjectPaths = (artifacts: readonly ArtifactRef[]) =>
+  artifacts.flatMap((artifact) =>
+    "repositoryPath" in artifact && !artifact.orderSource ? [artifact.repositoryPath] : [],
+  );
+
 // A signed post-signoff Approval may execute several independent tasks, but
 // admission is bounded. Persisted RUNNING tasks and transient unsettled drives
 // share one capacity pool; a task is counted once even when it is in both.

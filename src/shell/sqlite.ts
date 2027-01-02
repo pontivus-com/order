@@ -937,6 +937,9 @@ export const updateWorkItemSourceProjection = (
     previous.schemaId !== value.schemaId ||
     previous.repositoryRoot !== value.repositoryRoot
   ) {
+    // classifyExistingWorkItemSource owns reclassification eligibility. Repeat
+    // its unprogressed IDEA predicate on the write so a changed owner or
+    // intervening STAGE Run cannot invalidate the admission proof.
     const updated = database
       .query(`UPDATE workItems SET projectId=?2, repositoryRoot=?3
       WHERE id=?1 AND stage='IDEA' AND NOT EXISTS (SELECT 1 FROM runs WHERE workItemId=?1 AND role='STAGE')`)

@@ -33,6 +33,7 @@ import {
   criterionProofEligibility,
   nextSignedRunSettlement,
   nextSignedTaskState,
+  protectedProjectPaths,
   reviewerProviderTurnIsAdmitted,
   semanticRepairIsAllowed,
 } from "../core/execution.ts";
@@ -68,7 +69,6 @@ import {
   approvalClosure,
   approvalContextForRun,
   currentMaterialFresh,
-  protectedProjectPaths,
   signedManifestForClosure,
   signedPlanBytes,
 } from "./approval-authority.ts";

@@ -1,5 +1,3 @@
-import { existsSync } from "node:fs";
-import { resolve } from "node:path";
 import {
   admittedGitIdentityValue,
   GitIdentityValueSchema,
@@ -8,7 +6,7 @@ import {
   RepositoryGitIdentitySchema,
 } from "../core/contracts.ts";
 import { runProcess } from "./process.ts";
-import { gitEnvironment, gitText, gitTimeoutSeconds, proveRepositoryRoot, runGit } from "./repository.ts";
+import { gitEnvironment, gitTimeoutSeconds, proveRepositoryRoot, runGit } from "./repository.ts";
 
 const gitProcess = async (
   cwd: string,
@@ -145,21 +143,4 @@ export const repairRepositoryLocalIdentity = async (
     }
     throw error;
   }
-};
-export const gitOperationActive = async (repositoryRoot: string): Promise<boolean> => {
-  for (const marker of [
-    "MERGE_HEAD",
-    "CHERRY_PICK_HEAD",
-    "REVERT_HEAD",
-    "REBASE_HEAD",
-    "rebase-merge",
-    "rebase-apply",
-    "sequencer",
-    "BISECT_LOG",
-  ]) {
-    const path = await gitText(repositoryRoot, ["rev-parse", "--git-path", marker]);
-    const absolute = resolve(repositoryRoot, path);
-    if (existsSync(absolute)) return true;
-  }
-  return false;
 };

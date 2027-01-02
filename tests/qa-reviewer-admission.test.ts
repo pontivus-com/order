@@ -24,9 +24,6 @@ const signedCandidate = async (f: Fixture): Promise<Approval> => {
     const events = await (await page.request.get(`${origin}/api/runs/${r3.id}/events`)).json() as RunEvent[];
     return events.some(event => event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" && event.event.disposition === "ADOPTED");
   }, { timeout: 15_000 }).toBe(true);
-  const status = await (await page.request.get(`${origin}/api/work-items/${item.id}/documentation-git-status`)).json() as { headCommit: string; paths: { repositoryPath: string; workingTreeSha256: string | null }[] };
-  const committed = await page.request.post(`${origin}/api/work-items/${item.id}/documentation-commit`, { headers: { Origin: origin }, data: { expectedHeadCommit: status.headCommit, expectedPaths: status.paths.map(path => ({ repositoryPath: path.repositoryPath, sha256: path.workingTreeSha256 })) } });
-  if (!committed.ok()) throw new Error(`documentation commit refused ${committed.status()}: ${await committed.text()}`);
   const packageResponse = await page.request.get(`${origin}/api/work-items/${item.id}/signoff-package`);
   if (!packageResponse.ok()) throw new Error(`signoff package refused ${packageResponse.status()}: ${await packageResponse.text()}`);
   const { packageHash } = await packageResponse.json() as { packageHash: string };

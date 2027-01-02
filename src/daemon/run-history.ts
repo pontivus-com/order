@@ -1,27 +1,10 @@
-import {
-  canonicalJson,
-  classifyStageInput,
-  isProviderTurnTrigger,
-  latestCurrentStageRun,
-  orderedEvents,
-} from "../core/canonical.ts";
-import type {
-  ArtifactRefId,
-  Run,
-  RunEvent,
-  RunEventId,
-  RunEventPayload,
-  RunId,
-  WorkItem,
-  WorkItemId,
-  WorkStage,
-} from "../core/contracts.ts";
+import { canonicalJson, classifyStageInput, isProviderTurnTrigger, orderedEvents } from "../core/canonical.ts";
+import type { ArtifactRefId, Run, RunEvent, RunEventId, RunId, WorkItem, WorkItemId } from "../core/contracts.ts";
 import {
   admittedStageCompletion,
   currentStageContinuationHold,
   stageEntryHead,
   stageEntryIsConsumed,
-  stageEntryPredecessorOwner,
   unfinishedAcceptedDecisionForWorkItem,
   unresolvedInputRequests,
   type AdmittedDraftStage,
@@ -34,7 +17,7 @@ import {
 } from "../shell/sqlite.ts";
 import { newRunEventId } from "../shell/runtime.ts";
 import { writeRunEvidence } from "./run-evidence.ts";
-import { appendRunEvent, getRun, getRunEvent, listRunEvents, listRuns } from "./run.ts";
+import { getRun, getRunEvent, listRunEvents, listRuns } from "./run.ts";
 import type { CoordinatorRuntime } from "./runtime.ts";
 
 export const stageEntryHistory = (runtime: CoordinatorRuntime, workItemId: WorkItemId) => {
@@ -67,16 +50,6 @@ export const pendingStageEntry = (runtime: CoordinatorRuntime, workItem: WorkIte
     : null;
 };
 
-/** Select an actual lifecycle predecessor, never synthesize a historical Run. */
-export const stageEntryAnchor = (runtime: CoordinatorRuntime, workItem: WorkItem): Run => {
-  const { runs, head, events } = stageEntryHistory(runtime, workItem.id);
-  if (head !== null && !stageEntryIsConsumed(events, head.id)) return getRun(runtime, head.runId);
-  const predecessor = latestCurrentStageRun(stageEntryPredecessorOwner(workItem), runs);
-  if (predecessor !== null) return predecessor;
-  if (head !== null) return getRun(runtime, head.runId);
-  throw new TypeError("no actual stage entry anchor; atomic successor preparation required");
-};
-
 export const writeStageEntryEvidence = (runtime: CoordinatorRuntime, anchor: Run, observation: unknown) =>
   writeRunEvidence(
     runtime,
@@ -85,24 +58,6 @@ export const writeStageEntryEvidence = (runtime: CoordinatorRuntime, anchor: Run
     new TextEncoder().encode(canonicalJson(observation)),
     "application/json",
   );
-
-/** Transaction-owned annotation for an already admitted lifecycle transition. */
-export const recordStageEntry = (
-  runtime: CoordinatorRuntime,
-  anchor: Run,
-  from: WorkStage,
-  to: Extract<RunEventPayload, { tag: "STAGE_ENTRY_RECORDED" }>["to"],
-  cause: Extract<RunEventPayload, { tag: "STAGE_ENTRY_RECORDED" }>["cause"],
-): RunEvent => {
-  const { head } = stageEntryHistory(runtime, anchor.workItemId);
-  return appendRunEvent(runtime, anchor.id, {
-    tag: "STAGE_ENTRY_RECORDED",
-    previousEntryEventId: head?.id ?? null,
-    from,
-    to,
-    cause,
-  });
-};
 
 export { isProviderTurnTrigger } from "../core/canonical.ts";
 

@@ -29,7 +29,6 @@ import {
   writeAgentInstructionsExpected,
 } from "../shell/agent-instructions-config.ts";
 import { proveConfiguredDirectoryRoots, readOrderConfigState, writeOrderConfigExpected } from "../shell/config.ts";
-import { repairRepositoryLocalIdentity, restoreRepositoryLocalIdentity } from "../shell/documentation-git";
 import { usableActiveOpenCodeAccount } from "../shell/opencode.ts";
 import {
   type InstallerManifestCustody,
@@ -39,6 +38,7 @@ import {
   restoreInstallerManifest,
 } from "../shell/project.ts";
 import { proveRepositoryRoot } from "../shell/repository.ts";
+import { repairRepositoryLocalIdentity, restoreRepositoryLocalIdentity } from "../shell/repository-identity";
 import { loadRunsForWorkItem, loadWorkItems } from "../shell/sqlite.ts";
 import {
   requestCoalescedRefill,
