@@ -12,6 +12,7 @@ import type {
   WorkStage,
 } from "../../src/core/contracts.ts";
 import { decodeLifecycleContent } from "../../src/core/lifecycle-content.ts";
+import { findingsMarkdown } from "../../src/core/lifecycle-document.ts";
 import {
   admittedReadinessReturnTarget,
   admittedStageCompletion,
@@ -198,7 +199,7 @@ export const ReadinessWorkspace = ({
     reviewRevisionId,
     error: baseError,
     pending: loadingBases,
-  } = useReadinessRevision(workItem.id, revision, currentLifecycleArtifacts);
+  } = useReadinessRevision(workItem, revision, currentLifecycleArtifacts);
   const assessment = proposal?.assessment;
   const inspectionDraft =
     latestReviewSelected && !completion && !revision && workItem.stage === "AWAITING_SIGNOFF"
@@ -252,6 +253,7 @@ export const ReadinessWorkspace = ({
     !activityDraft &&
     assessment?.result === "FINDINGS" &&
     reviewRevisionId !== null &&
+    readinessContentQuery.isSuccess &&
     review !== null &&
     manifestCurrent;
   const sequence = runEvents.findLast((event) => event.runId === selectedRun?.id)?.sequence ?? 0;
@@ -427,26 +429,17 @@ export const ReadinessWorkspace = ({
   const reviewMaterial =
     review !== null ? (
       <div data-testid="readiness-findings">
-        {review.body.findings.length === 0 ? (
+        {review.body.findings.length > 0 ? (
+          <WorkbenchProse>{findingsMarkdown(review.body)}</WorkbenchProse>
+        ) : assessment?.result === "CLEAR" || outcome === "READY_FOR_SIGNOFF" ? (
           <p>No current findings. You can continue the conversation.</p>
         ) : (
-          review.body.findings.map((finding) => (
-            <section key={finding.id}>
-              <h3>
-                {finding.id} · {finding.owner}
-              </h3>
-              <WorkbenchProse>{finding.explanation}</WorkbenchProse>
-              <details>
-                <summary>Finding evidence</summary>
-                <pre>{JSON.stringify(finding.evidence, null, 2)}</pre>
-              </details>
-            </section>
-          ))
+          <WorkbenchState kind="empty" title="No confirmed assessment yet" />
         )}
       </div>
     ) : selectedReviewId && readinessContentQuery.isPending ? (
       <WorkbenchState kind="loading" title="Loading readiness findings…" />
-    ) : review !== null || readinessContentQuery.isError ? (
+    ) : readinessContentQuery.isError ? (
       <WorkbenchState
         kind="error"
         title="Readiness findings unavailable"
@@ -787,41 +780,19 @@ export const ReadinessWorkspace = ({
                               : `Inspect proposed ${lifecycleArtifactLabel(edit.owner)}`
                           }
                           content={
-                            <>
-                              <code>{edit.postimageArtifactRefId}</code>
-                              {edit.revalidate ? (
-                                <p>
-                                  Order will check the same document against updated inputs and record new evidence as a
-                                  new revision.
-                                </p>
-                              ) : null}
-                              {postimages[index]?.data ? (
-                                <RevisionProse
-                                  content={decodeLifecycleContent(
-                                    edit.owner,
-                                    workItem.schemaId,
-                                    postimages[index]!.data!,
-                                  )}
-                                />
-                              ) : null}
-                              <WorkbenchDisclosure
-                                label={edit.revalidate ? "View unchanged source" : "View exact proposed source"}
-                                content={
-                                  <div className="order-document-change-text">{postimages[index]?.data ?? ""}</div>
-                                }
+                            postimages[index]?.data === undefined || bases[index]?.data === undefined ? (
+                              <WorkbenchState
+                                kind={baseError ? "error" : "loading"}
+                                title={baseError ? "Document unavailable" : "Loading document…"}
                               />
-                              {!edit.revalidate && bases[index]?.data !== undefined ? (
-                                <WorkbenchDisclosure
-                                  label="Inspect changes"
-                                  content={
-                                    <DocumentChangeView
-                                      content={postimages[index]?.data ?? ""}
-                                      base={bases[index]?.data}
-                                    />
-                                  }
-                                />
-                              ) : null}
-                            </>
+                            ) : edit.revalidate ? (
+                              <>
+                                <p>Order will check this unchanged document against the updated inputs.</p>
+                                <WorkbenchProse>{postimages[index].data}</WorkbenchProse>
+                              </>
+                            ) : (
+                              <DocumentChangeView content={postimages[index].data} base={bases[index].data} />
+                            )
                           }
                         />
                       ))}

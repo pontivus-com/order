@@ -143,7 +143,7 @@ test("WORKBENCH-STRUCTURED saves a typed disposition without changing its statem
   await page.getByRole("button",{name:"Start Research"}).click();
   for(const stage of ["R2","DESIGN"]){await page.getByTestId("stage-decision-accept").click({timeout:15000}); await pwExpect.poll(()=>loadWorkItem(runtime.database,item.id).stage,{timeout:15000}).toBe(stage);}
   await pwExpect(page.getByText("Review design",{exact:true}).first()).toBeVisible({timeout:15000}); const before=current()!.ref; await page.getByRole("button",{name:"Inspect Requirements"}).click({timeout:10000});
-  await page.getByText("Structured fields",{exact:true}).click({timeout:10000}); await page.getByLabel("RQ-01 disposition").selectOption("DELTA");
+  await pwExpect(page.getByTestId("markdown-preview")).toContainText("Produce ready"); await page.getByRole("button",{name:"Change requirement",exact:true}).click(); await page.getByText("Change the project requirement",{exact:true}).click(); await page.getByRole("button",{name:"Apply",exact:true}).click();
   const [saved]=await Promise.all([page.waitForResponse(r=>r.request().method()==="PUT"&&r.url().endsWith("/content"),{timeout:15000}),page.getByRole("button",{name:"Save",exact:true}).click({timeout:10000})]); expect(saved.ok(),await saved.text()).toBe(true); expect(current()!.ref.id).not.toBe(before.id);
   const read=async(id:string)=>(await (await page.request.get(f.origin+"/api/artifacts/"+id+"/content")).json()).body.requirements;
   for(const [id,kind] of [[before.id,"REFERENCE"],[current()!.ref.id,"DELTA"]] as const) expect(await read(id)).toEqual([{id:"RQ-01",statement:"Produce ready",disposition:{kind,authorityRef:"FR-01"}}]);

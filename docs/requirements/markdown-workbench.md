@@ -41,13 +41,13 @@ Choose one configured Project, governed kind/schema, optional concerns and a hum
 
 ## 5. Lifecycle revision workspace
 
-The same lifecycle navigation presents SOURCE/R1/R2/DESIGN/PLAN/R3 in order when the kind permits. Each role distinguishes current selected revision, proposed draft, historical/signed inspection, material freshness and permitted edits. The primary editor displays **the exact human Markdown fields inside the canonical JSON** alongside controlled structured fields. No rendered heading, document path, format string or browser selection is policy authority. Raw revision/hash details remain available through secondary inspection. No arbitrary repository explorer is introduced.
+The same lifecycle navigation presents SOURCE/R1/R2/DESIGN/PLAN/R3 in order when the kind permits. Each role distinguishes current selected revision, proposed draft, historical/signed inspection, material freshness and permitted edits. Present **one complete document** for each revision. Show the exact authored Markdown together with readable requirements, decisions, tasks and relationships, including when optional narrative is absent. Compare the complete documents so a change to a relationship alone is visible. Keep field selectors, schema keys and serialized revisions out of the document. Technical identity belongs in Context and exact evidence in Evidence under `GW-DOC-WORKBENCH-UX` §11.4A.
 
 ## 6. Governed SOURCE and lifecycle editing
 
 Normal authoring permits eligible controlled SOURCE and R1/R2/DESIGN/PLAN fields, with the exact Markdown narrative preserved as authored. The current stage, active Run, selected revision and Save custody govern editability. R3 remains independent and read-only in the editor; a lawful `GW-DOC-CANONICAL-CONTRACTS` §11.2 whole-set repair uses the existing Review consent boundary, not direct R3 editing. Project P2–P6 files retain their separate governance proposal/adoption and Git authority; the Workbench is not a general project-file editor.
 
-A Save is a guarded, optimistic expected-revision mutation. It creates/selects one new immutable revision without implicit human acceptance, Git document stage/commit, source normalization or loss of dirty buffer on conflict. Currentness and Return behavior follow existing lifecycle and stage-admission owners. Edit/Preview/Split work over the same local Markdown field buffer and maintain exact authored text.
+A Save is a guarded, optimistic expected-revision mutation. It creates/selects one new immutable revision without implicit human acceptance, Git document stage/commit, source normalization or loss of dirty buffer on conflict. Currentness and Return behavior follow existing lifecycle and stage-admission owners. Edit/Preview/Split share one local document buffer. Keep the submitted draft and identity while a Save outcome is uncertain.
 
 ## 7. Markdown editor behavior
 
@@ -62,7 +62,7 @@ It provides at minimum:
 - validation feedback when the edited WorkItem source no longer satisfies its canonical source/schema contract;
 - read-only presentation for documents that are not editable under §6.
 
-The editor must not transform the operator's Markdown into an alternate rich-text authority. For successor lifecycle revisions, the operator edits the exact declared human Markdown **field** in the selected typed SOURCE/R1/R2/DESIGN/PLAN content; controlled metadata and revision identity are shown separately without exposing a repository front-matter/H1 file as writable authority. `GW-FR-087-WORKITEM-AUTHORING-OWNERSHIP` and `GW-FR-088-WORKITEM-METADATA-PRESERVATION` keep metadata system-controlled, preserve unchanged fields on Save and permit read-only technical inspection of the exact full typed content.
+The operator edits the wording in place. Generated labels and relationship summaries explain the selected facts. Changing their text cannot authorize a decision. A deliberate change to how an existing linked requirement applies uses the requirement action and explicit Save. Other relationship changes use the existing proposal and decision flow. Preserve metadata and read-only inspection under `GW-FR-087-WORKITEM-AUTHORING-OWNERSHIP` and `GW-FR-088-WORKITEM-METADATA-PRESERVATION`.
 
 Rendered Markdown preview and syntax-aware source editing are now part of the editor extension in §17. Code completion, repository-aware navigation and IDE-style editing remain outside the required behavior.
 
@@ -130,7 +130,7 @@ The successor's guarded lifecycle Save selects an immutable installation-local r
 
 **Required behavior:** The Workbench navigates current/proposed/historical SOURCE/R1/R2/DESIGN/PLAN/R3 typed revisions in lifecycle order.
 
-**Acceptance criterion:** The operator can inspect exact human Markdown and structured fields without interpreting paths.
+**Acceptance criterion:** The operator can read the full document and its decisions without selecting individual fields or interpreting paths.
 
 **Failure/negative behavior:** No arbitrary file browser or inferred approval.
 
@@ -273,7 +273,7 @@ A governed Markdown document must feel like a proper document-authoring surface 
 
 For every editable WorkItem/R1/R2/DESIGN/PLAN document:
 
-- the operator edits the exact human-authored Markdown field of the selected typed role;
+- the operator edits the exact human-authored Markdown in one document for the selected role;
 - Markdown structure is visually distinguishable while editing;
 - ordinary Markdown authoring actions such as list continuation, undo/redo, search and selection behave as expected;
 - the rendered document can be inspected without leaving the selected lifecycle document;
@@ -283,7 +283,7 @@ Signed material and historical assessments remain read-only under the existing l
 
 ### 17.2 Canonical Markdown-field invariant
 
-The one P6 typed SOURCE/role revision—not a repository Markdown file—is the persisted authority. The editor buffer is exact operator-authored Markdown inside its declared field. The system-controlled SOURCE metadata and other machine facts remain canonical typed content, not a duplicate browser reconstruction. Save submits only admitted edits against the expected immutable revision/upstream identity and persists a new revision after daemon admission. Exact complete revision content stays technically inspectable, never a second editable file. Cursor, undo, syntax tree and viewport are UI-local and cannot be persisted or hashed as content, normalize untouched Markdown or change identity. Mode changes never change the selected revision or buffer.
+The selected typed revision under `GW-DOC-CANONICAL-CONTRACTS` §31 supplies the document. Map edits back to the original authored values using the exact base revision. Preserve untouched Markdown, member identity, references and decisions. Never infer authority from headings, formatting, examples or position. If a change cannot be mapped unambiguously, explain the conflict, retain the draft and leave the selection unchanged. The daemon admits the expected revision and upstream identity before persistence. Keep the document projection, cursor, undo, syntax tree and viewport local to the editor. Mode changes preserve the selected revision and buffer.
 
 ### 17.3 Document presentation modes
 
@@ -384,7 +384,7 @@ While an editable document has unsaved browser-local changes:
 - server/query refresh must not overwrite the source buffer;
 - a changed selected revision or upstream dependency is surfaced through the existing conflict state;
 - switching Edit/Preview/Split does not clear dirty state;
-- Cancel restores the exact loaded Markdown field from the selected revision;
+- Cancel restores the complete document from the loaded revision;
 - Reload current replaces the buffer only through the explicit existing conflict-recovery action.
 
 A successful save updates the loaded source baseline and keeps the editor synchronized with the canonical refetched bytes without producing a false external-conflict state.
@@ -419,9 +419,9 @@ This extension does not authorize:
 ### GW-FR-065-EXACT-SOURCE-MARKDOWN-EDITOR
 <!-- order-requirement:GW-FR-065-EXACT-SOURCE-MARKDOWN-EDITOR -->
 
-**Required behavior:** existing syntax-aware editing operates on the exact human Markdown field of selected typed SOURCE/role revision, separately from controlled metadata under `GW-FR-087-WORKITEM-AUTHORING-OWNERSHIP`.
+**Required behavior:** existing syntax-aware editing operates on the whole document under §§5–7 and preserves the exact authored Markdown within each declared field. Controlled metadata remains subject to `GW-FR-087-WORKITEM-AUTHORING-OWNERSHIP`.
 
-**Acceptance criterion:** Save persists the exact Markdown field in a new immutable typed revision after expected-base admission, preserving independent metadata.
+**Acceptance criterion:** Save persists the intended edits in a new immutable typed revision after expected-base admission. Reopening shows the complete document with unchanged facts intact.
 
 **Failure/negative behavior:** the editor must not persist, sign or substitute an AST/rich-text/editor-state representation for Markdown, normalize untouched author content, or silently mutate WorkItem metadata while saving a body edit.
 
@@ -465,12 +465,12 @@ This extension does not authorize:
 
 ## 19. SOURCE authoring presentation
 
-Normal Edit/Preview/Split presents exact operator SOURCE title/narrative and separately controlled metadata fields. Technical source is read-only full canonical revision inspection, not a duplicate authoring file. Dirty edits bind one exact expected SOURCE revision; refresh/external change exposes conflict without losing local text. Metadata remains unchanged unless explicitly admitted. No front-matter/H1 file recomposition or hidden merge.
+Keep the existing title action and show the entire request in Edit/Preview/Split. When a saved outcome is already present as one unambiguous passage in the request, show it once and keep the outcome and that passage consistent on Save. Preserve distinct supporting text. Apply §17.2 to ambiguous edits. Metadata remains unchanged unless explicitly admitted. No front-matter/H1 file recomposition or hidden merge.
 
 ### GW-FR-089-HUMAN-FIRST-WORKITEM-SOURCE-EDITOR
 <!-- order-requirement:GW-FR-089-HUMAN-FIRST-WORKITEM-SOURCE-EDITOR -->
 
-**Required behavior:** the SOURCE editor presents human title/narrative with separately controlled metadata.
+**Required behavior:** the SOURCE editor presents the title and complete request under §19 without exposing storage fields.
 **Acceptance criterion:** exact Markdown and identity/metadata survive refresh and admitted Save.
 **Failure/negative behavior:** no free-text process identifiers or title/H1 machine inference.
 
@@ -483,5 +483,5 @@ Normal Edit/Preview/Split presents exact operator SOURCE title/narrative and sep
 
 ## 20. Workbench composition
 
-GW-DOC-WORKBENCH-UX-V3 owns placement. This concern owns exact Markdown **field** editing inside current/selected SOURCE/R1/R2/DESIGN/PLAN, independent read-only R3/Approval and terminal inspection. One role/revision owns the local Edit/Preview/Split buffer, guarded Save and typed freshness/refusal. No WorkItem documentation Git status/commit, global Documents/IDE destination, content AST authority or additional editor workflow exists; project authority and candidate Git remain independent.
+GW-DOC-WORKBENCH-UX-V3 owns placement. This concern owns complete-document editing for SOURCE/R1/R2/DESIGN/PLAN, independent read-only R3/Approval and terminal inspection. One role/revision owns the local Edit/Preview/Split buffer, guarded Save and typed freshness/refusal. Project authority and candidate Git remain independent. Keep WorkItem documentation Git controls, a global Documents/IDE destination, AST authority and additional editor workflows out of this surface.
 

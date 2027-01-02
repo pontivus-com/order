@@ -9,6 +9,8 @@ import {
   type WorkItem,
 } from "../../src/core/contracts.ts";
 import { isPreSignoffStage } from "../../src/core/governance.ts";
+import { decodeLifecycleContent } from "../../src/core/lifecycle-content.ts";
+import { lifecycleMarkdown } from "../../src/core/lifecycle-document.ts";
 import { currentLifecycleOutput, proposalEligibilityMatchesCreated } from "../../src/core/stage-admission.ts";
 import * as api from "./http.ts";
 import { workbenchQueryKeys } from "./query-keys.ts";
@@ -165,7 +167,7 @@ export const reviewedDigest = async (bytes: Uint8Array) => {
 // Scope each read to the immutable proposal. Never substitute the R3 document
 // for a member base, or previous-query data for a replacement assessment.
 export const useReadinessRevision = (
-  workItemId: WorkItem["id"],
+  workItem: WorkItem,
   revision: RunEvent | undefined,
   currentArtifacts: readonly ArtifactRef[],
 ) => {
@@ -173,20 +175,27 @@ export const useReadinessRevision = (
     revision?.event.tag === "ARTIFACT_PROPOSAL_CREATED" && revision.event.role === "R3" ? revision.event : null;
   const edits = proposal?.assessment?.edits ?? [];
   const revisions = useQueries({
-    queries: edits
-      .flatMap((edit) => [edit.baseArtifactRefId, edit.postimageArtifactRefId])
-      .map((id) => ({
+    queries: edits.flatMap((edit) =>
+      [edit.baseArtifactRefId, edit.postimageArtifactRefId].map((id) => ({
         queryKey: workbenchQueryKeys.artifactContent(id),
         queryFn: () => api.readArtifactContent(id),
-        select: (bytes: Uint8Array) => new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+        select: (bytes: Uint8Array) =>
+          lifecycleMarkdown(
+            decodeLifecycleContent(
+              edit.owner,
+              workItem.schemaId,
+              new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+            ),
+          ),
         retry: false,
       })),
+    ),
   });
   const current =
     (edits.length > 0 || proposal?.registration !== undefined) &&
     edits.every(
       (edit, index) =>
-        currentLifecycleOutput(workItemId, edit.owner, currentArtifacts)?.id === edit.baseArtifactRefId &&
+        currentLifecycleOutput(workItem.id, edit.owner, currentArtifacts)?.id === edit.baseArtifactRefId &&
         revisions[2 * index]?.isSuccess &&
         revisions[2 * index + 1]?.isSuccess,
     );

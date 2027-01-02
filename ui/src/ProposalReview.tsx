@@ -108,14 +108,6 @@ export const ProposalReview = ({
   const events = eventsQuery.data ?? [];
   const proposalEvent = events.find((event) => event.id === selection.eventId);
   const proposal = proposalEvent?.event.tag === "ARTIFACT_PROPOSAL_CREATED" ? proposalEvent.event : null;
-  const targetQuery = useQuery({
-    queryKey: workbenchQueryKeys.proposalTarget(selection.eventId),
-    queryFn: () => api.readProposalTarget(selection.eventId),
-    enabled: proposal !== null,
-    retry: false,
-    refetchOnMount: "always",
-    refetchOnWindowFocus: "always",
-  });
   const disposition = proposal === null ? null : proposalDispositionFor(events, selection.eventId);
   const expectedSequence = (draftInput?.events ?? [])
     .filter((event) => event.runId === currentRunId)
@@ -145,6 +137,21 @@ export const ProposalReview = ({
   const directAdoptionOpen = decisionOpen && proposal?.role === "GOVERNANCE";
   const adoptionRetryOpen =
     ownsDecision && proposalDecisionMatchesPhase(currentDecision, selection.eventId, "ADOPTION_IN_PROGRESS");
+  // The live target checks the selected head. History compares the two
+  // original revisions even after adoption or a later change of head.
+  const historicalTarget =
+    proposal?.target.kind === "LIFECYCLE" && !decisionOpen && !adoptionRetryOpen ? proposal.target : null;
+  const baseId = historicalTarget?.expectedBaseRevisionId;
+  const targetQuery = useQuery({
+    queryKey: baseId
+      ? workbenchQueryKeys.artifactContent(baseId)
+      : workbenchQueryKeys.proposalTarget(selection.eventId),
+    queryFn: () => (baseId ? api.readArtifactContent(baseId) : api.readProposalTarget(selection.eventId)),
+    enabled: proposal !== null && baseId !== null,
+    retry: false,
+    refetchOnMount: "always",
+    refetchOnWindowFocus: "always",
+  });
   const {
     proof: eligibilityQuery,
     matches: eligible,
@@ -249,10 +256,10 @@ export const ProposalReview = ({
             title: "Document change",
             content: (
               <>
-                {targetQuery.isPending ? (
+                {baseId !== null && targetQuery.isPending ? (
                   <WorkbenchState kind="loading" title="Loading exact proposal target…" />
                 ) : null}
-                {targetQuery.isError ? (
+                {baseId !== null && targetQuery.isError ? (
                   <WorkbenchNotice
                     tone="warning"
                     title="Exact proposal base unavailable"

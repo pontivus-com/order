@@ -30,7 +30,7 @@ R01–R24 remain the original requested outcomes. R25–R37 account for **13 mat
 | R15 Preserve bounded execution and recovery | REFERENCE | GW-FR-003-DURABLE-BOUNDED-EXECUTION |
 | R16 Preserve independent validation and QA | REFERENCE | GW-FR-004-INDEPENDENT-VALIDATION |
 | R17 Preserve human transitions and non-delivery outcomes | REFERENCE | GW-FR-001-GOVERNED-LIFECYCLE |
-| R18 Edit structured fields and exact Markdown narrative | DELTA | GW-FR-065-EXACT-SOURCE-MARKDOWN-EDITOR |
+| R18 Edit one complete document with exact Markdown and retained decisions | DELTA | GW-FR-065-EXACT-SOURCE-MARKDOWN-EDITOR |
 | R19 Keep refusal feedback visible during refresh | REFERENCE | GW-FR-226-WORKFLOW-CRITICAL-FEEDBACK |
 | R20 Replace documentation commits with guarded saves | DELTA | GW-FR-062-EXPLICIT-DOCUMENTATION-GIT-SAVE |
 | R21 Replace lifecycle Git status with revision comparisons | DELTA | GW-FR-063-DOCUMENTATION-GIT-STATUS |
@@ -86,7 +86,7 @@ Acceptance is assessed at the relevant public workflow boundary against the exac
 | R15 | Approved task/Run progress recovers after interruption within bounded retry rules. | Provider session or abandoned checkout never becomes task authority. |
 | R16 | Candidate completion requires actual current deterministic and independent proof. | No skipped gates, builder self-approval or QA compensation. |
 | R17 | Only human commands advance/Return/sign; Investigation/Audit can end without PLAN. | Preserve no-op, mixed, failed, blocked and successful outcomes distinctly. |
-| R18 | The editor preserves structured fields and exact Markdown narrative. | No alternate rich-text authority, arbitrary code editor or implicit submission. |
+| R18 | One complete document exposes the authored text and decisions even when narrative is absent. A prose edit preserves unrelated text, identities and relationships. | No field picker, raw schema controls, alternate rich-text authority, arbitrary code editor or implicit submission. An ambiguous edit preserves the draft and leaves the selected revision unchanged. |
 | R19 | Last settled refusal remains visible until a newer authoritative observation supersedes it. | Polling, placeholders and historical navigation cannot clear errors or grant permission. |
 | R20 | A guarded lifecycle save persists content without document Git commits. | No automatic staging, code commit, project authority write or unrelated Git effect. |
 | R21 | Show dirty, persisted, proposed and signed status distinctly. | A saved draft must not be presented as accepted, committed or backed up. |

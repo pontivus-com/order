@@ -1,6 +1,7 @@
 import { MultiSelector } from "@astryxdesign/core/MultiSelector";
 import { RadioList, RadioListItem } from "@astryxdesign/core/RadioList";
 import { Selector } from "@astryxdesign/core/Selector";
+import { TextArea } from "@astryxdesign/core/TextArea";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import {
   type ProjectManifest,
@@ -103,16 +104,7 @@ export const CreateWorkItem = ({
       </RadioList>
 
       <TextInput label="Title" value={title} onChange={onTitleChange} isRequired width="100%" />
-      <label>
-        {schemaId === "change-v3" || schemaId === "defect-v3" ? "Requested outcome" : "Work request"}
-        <textarea
-          rows={5}
-          style={{ width: "100%" }}
-          required
-          value={requestText}
-          onChange={(event) => onRequestChange(event.currentTarget.value)}
-        />
-      </label>
+      <TextArea label="Work request" rows={5} width="100%" isRequired value={requestText} onChange={onRequestChange} />
 
       <MultiSelector
         label="Concerns"

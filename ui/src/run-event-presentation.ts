@@ -1,5 +1,6 @@
 import {
   type AgentActivityCategory,
+  type ArtifactProposalCreatedContent,
   canonicalEvidenceRefsAreRenderable,
   type EvidenceRef,
   evidenceRefsInPayload,
@@ -192,6 +193,10 @@ export type RunEventPresentation = Readonly<{
 }>;
 
 const activityBasename = (path: string): string => path.split("/").at(-1) ?? path;
+const proposalDocument = ({ role, target }: ArtifactProposalCreatedContent): string => {
+  const label = lifecycleArtifactLabel(role);
+  return target.kind === "PROJECT" ? `${label} · ${activityBasename(target.targetPath)}` : label;
+};
 const activityClassification = (value: string): string => value.toLowerCase().replaceAll("_", " ");
 
 // Bounded, read-only evidence identity for an operation result. Unique by path;
@@ -215,9 +220,7 @@ export const runEventPresentation = (
     selectedRun?.id === event.runId ? `${runRoleLabel(selectedRun.role)} · Attempt ${selectedRun.attempt}` : undefined;
   const proposalSubject = (id: RunEvent["id"]): string | undefined => {
     const original = events.find((candidate) => candidate.runId === event.runId && candidate.id === id);
-    return original?.event.tag === "ARTIFACT_PROPOSAL_CREATED"
-      ? `${lifecycleArtifactLabel(original.event.role)} · ${activityBasename(original.event.target.kind === "PROJECT" ? original.event.target.targetPath : original.event.target.candidateRevisionId)}`
-      : undefined;
+    return original?.event.tag === "ARTIFACT_PROPOSAL_CREATED" ? proposalDocument(original.event) : undefined;
   };
   switch (payload.tag) {
     case "STAGE_ENTRY_RECORDED":
@@ -286,14 +289,11 @@ export const runEventPresentation = (
       if (payload.assessment) return { label: "Readiness assessment", detail: payload.rationale, tone: "neutral" };
       return {
         label: "Document change proposed",
-        subject: `${lifecycleArtifactLabel(payload.role)} · ${activityBasename(payload.target.kind === "PROJECT" ? payload.target.targetPath : payload.target.candidateRevisionId)}`,
+        subject: proposalDocument(payload),
         detail: [
-          payload.rationale.replaceAll(
-            payload.target.kind === "PROJECT" ? payload.target.targetPath : payload.target.candidateRevisionId,
-            activityBasename(
-              payload.target.kind === "PROJECT" ? payload.target.targetPath : payload.target.candidateRevisionId,
-            ),
-          ),
+          payload.target.kind === "PROJECT"
+            ? payload.rationale.replaceAll(payload.target.targetPath, activityBasename(payload.target.targetPath))
+            : payload.rationale.replaceAll(payload.target.candidateRevisionId, lifecycleArtifactLabel(payload.role)),
           (() => {
             const disposition = proposalDispositionFor(
               events.filter((candidate) => candidate.runId === event.runId),
