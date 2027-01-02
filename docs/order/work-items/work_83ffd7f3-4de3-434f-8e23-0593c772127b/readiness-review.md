@@ -36,8 +36,8 @@ The reviewed WorkItem is `work_83ffd7f3-4de3-434f-8e23-0593c772127b`. These Git 
 | [SOURCE](work-request.md) | `549c3959de693cfe3496c0b3273a6184d87c5b9b` |
 | [R1](research.md) | `121d630bdefc08be763101d20f89cfcae451ae36` |
 | [R2](requirements.md) | `4838d52c35a38dcb4e52df6a07853cc82d0e2cce` |
-| [DESIGN](solution-design.md) | `a386db408eaade6fcf8ef844b6e8d1ee47e6f953` |
-| [PLAN](implementation-plan.md) | `981ffa422af3787c8df728bf9b597755e3a78f7f` |
+| [DESIGN](solution-design.md) | `09d60e39dab107569a0ff3307f7db89ce8b3c4b2` |
+| [PLAN](implementation-plan.md) | `a8b4a1d82d879f0c8b61a6b78f4df55912308e8a` |
 
 ## Open decision/conflict ledger
 
