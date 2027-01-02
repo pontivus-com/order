@@ -2,7 +2,7 @@
 
 **Status:** Canonical product identity and positioning baseline for this repository.  
 **Canonical concern ID:** `GW-DOC-PRODUCT-IDENTITY`  
-**Versioned concern ID:** `GW-DOC-PRODUCT-IDENTITY-V1`  
+**Versioned concern ID:** `GW-DOC-PRODUCT-IDENTITY-V2`  
 **Pyramid layer:** P2 user/product intent  
 **Scope:** Naming, descriptors, value proposition, brand message hierarchy, family relationship, and approved product-language hierarchy.  
 **Non-scope:** Runtime architecture, lifecycle contracts, persistence, transport, execution semantics, or implementation planning.
@@ -180,7 +180,7 @@ The following are supported product facts:
 - bounded remediation exists where permitted by validation policy;
 - investigations and audits may terminate without implementation;
 - Order autonomously implements and independently verifies signed work through completion or genuine recovery; valid no-code work terminates with its verified non-candidate result. Completion does not perform delivery;
-- Order does not automatically commit implementation/candidate changes, push, merge, deploy, or mutate production as part of v1; explicit operator-triggered WorkItem documentation Git commits remain a governed documentation capability, not delivery automation.
+- Order does not automatically commit implementation/candidate changes, push, merge, deploy or mutate production. Under the adopted SQLite lifecycle target, lifecycle saving changes the selected installation-local revision without a repository documentation commit. The predecessor's operator-triggered WorkItem documentation Git save remains valid only for the installed Git-native runtime before exclusive cutover.
 
 Do not present the following as measured facts without external evidence:
 

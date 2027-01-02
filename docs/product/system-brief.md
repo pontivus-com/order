@@ -1,8 +1,8 @@
 # System brief
 
-**Status:** Design baseline
+**Status:** Adopted target product boundary; productive cutover remains separately gated
 **Canonical concern ID:** `GW-DOC-SYSTEM-BRIEF`  
-**Versioned concern ID:** `GW-DOC-SYSTEM-BRIEF-V1`  
+**Versioned concern ID:** `GW-DOC-SYSTEM-BRIEF-V2`  
 
 ## 1. Problem
 
@@ -26,7 +26,7 @@ It must ensure that:
 
 ## 2. Product identity
 
-Current public naming, endorsed identity, category, proposition, family wording and approved product-language hierarchy are owned by `GW-DOC-PRODUCT-IDENTITY-V1`.
+Current public naming, endorsed identity, category, proposition, family wording and approved product-language hierarchy are owned by `GW-DOC-PRODUCT-IDENTITY-V2`.
 
 The former name **Gateweft** is retained only as migration/provenance terminology. Stable `GW-*` machine identifiers are intentionally unchanged and are not current public product naming.
 
@@ -35,6 +35,7 @@ The former name **Gateweft** is retained only as migration/provenance terminolog
 Order owns:
 
 - a local interactive workbench for investigation, requirements, design, planning, authority/evidence inspection, sign-off and candidate review;
+- installation-local WorkItem identity, originating intent and immutable lifecycle JSON revisions selected under explicit human lifecycle decisions;
 - work-item lifecycle state;
 - references to authoritative project artifacts;
 - explicit approval records;
@@ -63,7 +64,7 @@ Those remain owned by the project being changed.
 
 ## 4. Relationship to project repositories
 
-A project repository is the engineering authority.
+A project repository retains authority over project governance, code, manifest, protected candidate/evidence Git objects and the signed execution baseline. For the SQLite lifecycle target, **the repository is not the owner or a recovery source of WorkItem identity, originating intent or saved lifecycle revisions**. A clone alone cannot reconstruct the queue or Approval history. Order owns these installation-locally; recovery requires a verified, operator-controlled backup of the relevant SQLite state and external evidence. This changes no project authority or release/merge permission.
 
 Order references project artifacts rather than replacing them. A work item may reference, for example:
 
@@ -82,7 +83,7 @@ Order is project-neutral. Its domain model must contain no consumer-project-spec
 
 ## 5. Relationship to Span
 
-The canonical Pontivus-family relationship and approved public wording are owned by `GW-DOC-PRODUCT-IDENTITY-V1`.
+The canonical Pontivus-family relationship and approved public wording are owned by `GW-DOC-PRODUCT-IDENTITY-V2`.
 
 At the product-boundary level, Span may be consumed as semantic context or agent tooling, but Span owns none of Order's lifecycle, approval, execution or verification state, and Order must remain usable without project-specific semantic tooling.
 
@@ -109,7 +110,9 @@ Order carries untrusted software-work intent through human-led conversational de
 
 The exact WorkItem stages, transitions and pre-sign-off decision boundaries are owned by `GW-DOC-WORK-LIFECYCLE`. The exact post-sign-off implementation, mechanical-verification, independent-review and bounded-remediation semantics are owned by `GW-DOC-VALIDATION-STANDARD-V1` and the downstream execution architecture.
 
-This P2 owner therefore fixes the product outcome and authorization boundary, not another lifecycle state machine.
+**One-time activation boundary:** Existing installed Git-native WorkItems and their Approval/signing remain the sole productive lifecycle authority **before** a separately verified exclusive cutover. The adopted SQLite target is prospective until the successor runtime is independently proved, the legacy writer is stopped, required pending effects are settled and the operator selects the new installation-local state root. Historical predecessor records/Approvals remain intact and read-only outside the new productive runtime. No dual productive authority, on-read legacy conversion, clone-import, automatic migration, or inferred human consent is allowed. The transition edition permits the existing installed runtime to sign and execute the separate delivery WorkItem against its exact committed Git-native PLAN and authority baseline; the successor does not authorize its own implementation. Productive adoption of the replacement requires compatible P3–P6 and the existing human readiness/sign-off process.
+
+This P2 owner fixes the desired product outcome and authorization boundary, not another lifecycle state machine.
 
 ## 7. Non-goals for v1
 
