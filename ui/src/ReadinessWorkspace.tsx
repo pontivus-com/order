@@ -1,18 +1,17 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
-import {
-  type ArtifactRef,
-  MarkdownTextSchema,
-  type ReadinessRepairCommand,
-  type ReadinessReturnTarget,
-  type Run,
-  type RunEvent,
-  type Sha256,
-  type WorkItem,
-  type WorkItemDecision,
-  type WorkStage,
+import type {
+  ArtifactRef,
+  ReadinessRepairCommand,
+  ReadinessReturnTarget,
+  Run,
+  RunEvent,
+  Sha256,
+  WorkItem,
+  WorkItemDecision,
+  WorkStage,
 } from "../../src/core/contracts.ts";
-import { findingsSection } from "../../src/core/markdown-blocks.ts";
+import { decodeLifecycleContent } from "../../src/core/lifecycle-content.ts";
 import {
   admittedReadinessReturnTarget,
   admittedStageCompletion,
@@ -23,7 +22,7 @@ import {
 import type { CurrentAttentionTag, MaterialPresentationState } from "../../src/core/workflow-observation";
 import { StageRunMaterial } from "./ActivityWorkspace.tsx";
 import { DocumentChangeView, RegistrationChange } from "./DocumentChangeView.tsx";
-import { ReadOnlyLifecycleDocumentMaterial } from "./DocumentWorkspace.tsx";
+import { ReadOnlyLifecycleDocumentMaterial, RevisionProse } from "./DocumentWorkspace.tsx";
 import { EvidenceViewer } from "./EvidenceViewer.tsx";
 import * as api from "./http.ts";
 import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
@@ -38,7 +37,7 @@ import { WorkbenchState } from "./primitives/WorkbenchState.tsx";
 import { workbenchQueryKeys } from "./query-keys.ts";
 import { type ActivityTimelineViewState, eventEvidence, runEventPresentation } from "./run-event-presentation.ts";
 import { installedProjects } from "./settings-queries.ts";
-import type { SubmittedSaveIdentity } from "./useWorkItemCommands.ts";
+
 import { useProposalEligibility, useReadinessRevision } from "./useWorkItemObservation.ts";
 import {
   type ActivityDraft,
@@ -58,15 +57,6 @@ import {
   runStatusLabel,
   type WorkflowMaterial,
 } from "./workbench-presentation.ts";
-
-const decodeCanonicalMarkdown = (bytes: Uint8Array): string | null => {
-  try {
-    const parsed = MarkdownTextSchema.safeParse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
-    return parsed.success ? parsed.data : null;
-  } catch {
-    return null;
-  }
-};
 
 const ReadinessReturnTargetNotice = ({ target }: { target: ReadinessReturnTarget }) => (
   <WorkbenchNotice
@@ -163,7 +153,7 @@ export const ReadinessWorkspace = ({
   onReturnFromTransient: () => void;
   onContextDocumentChange: (path: string | null, sha256: Sha256 | null) => void;
   onMutationRefresh: (acceptedEvent?: RunEvent) => Promise<void>;
-  onMutationError?: (error: unknown, settled?: boolean, submission?: SubmittedSaveIdentity) => void;
+  onMutationError?: (error: unknown, settled?: boolean) => void;
 }>) => {
   const stageRuns = [...runs]
     .filter((run) => run.role === "STAGE" && run.stage === "R3")
@@ -204,24 +194,18 @@ export const ReadinessWorkspace = ({
   const {
     proposal,
     bases,
-    revisionSha256,
+    postimages,
+    reviewRevisionId,
     error: baseError,
     pending: loadingBases,
   } = useReadinessRevision(workItem.id, revision, currentLifecycleArtifacts);
   const assessment = proposal?.assessment;
-  // Discovery can supply a current review draft without a completed assessment.
-  // It is readable, but never a verdict, a proposal or a sign-off package.
   const inspectionDraft =
     latestReviewSelected && !completion && !revision && workItem.stage === "AWAITING_SIGNOFF"
-      ? currentLifecycleArtifacts.find(
-          (artifact) =>
-            artifact.workItemId === workItem.id &&
-            artifact.role === "R3" &&
-            artifact.authorityLayer === "P7" &&
-            !artifact.orderSource,
-        )
+      ? currentLifecycleArtifacts.find((ref) => ref.workItemId === workItem.id && ref.role === "R3")
       : undefined;
   const displayArtifact = readinessArtifact ?? inspectionDraft;
+  const selectedReviewId = assessment?.reviewRevisionId ?? displayArtifact?.id ?? null;
   const publishing = assessment?.result === "FINDINGS" && proposalDecision.tag === "ADOPTION_IN_PROGRESS";
   const reviewOpen =
     workItem.stage === "R3" &&
@@ -232,19 +216,13 @@ export const ReadinessWorkspace = ({
     assessmentCurrent &&
     proposalDecision.tag === "PENDING";
   const readinessContentQuery = useQuery({
-    queryKey: workbenchQueryKeys.artifactContent(displayArtifact?.id ?? null),
-    queryFn: () => {
-      if (!displayArtifact) {
-        throw new TypeError("readiness artifact selection required");
-      }
-      return api.readArtifactContent(displayArtifact.id);
-    },
-    enabled: !!displayArtifact,
+    queryKey: workbenchQueryKeys.artifactContent(selectedReviewId),
+    enabled: selectedReviewId !== null,
+    queryFn: () => api.readArtifactContent(selectedReviewId!),
+    select: (bytes: Uint8Array) =>
+      decodeLifecycleContent("R3", workItem.schemaId, new TextDecoder("utf-8", { fatal: true }).decode(bytes)),
   });
-  const readinessMarkdown =
-    readinessContentQuery.data === undefined ? null : decodeCanonicalMarkdown(readinessContentQuery.data);
-  const reviewedText = proposal?.content ?? readinessMarkdown;
-  const findingsMarkdown = reviewedText === null ? null : findingsSection(reviewedText);
+  const review = readinessContentQuery.data ?? null;
   // S-05/c: Project-specific recovery destinations are derived only from the
   // sole S-05/a readiness mapping. The WorkItem's Project is admitted only as
   // one exact registered READY root; a reused id, ATTENTION or disconnected
@@ -273,8 +251,8 @@ export const ReadinessWorkspace = ({
     !repairPending &&
     !activityDraft &&
     assessment?.result === "FINDINGS" &&
-    revisionSha256 !== null &&
-    findingsMarkdown !== null &&
+    reviewRevisionId !== null &&
+    review !== null &&
     manifestCurrent;
   const sequence = runEvents.findLast((event) => event.runId === selectedRun?.id)?.sequence ?? 0;
   const repairProof = useProposalEligibility(revision, selectedRun?.id ?? null, sequence, canRequestProof);
@@ -306,7 +284,7 @@ export const ReadinessWorkspace = ({
     completion?.completion.stage === "R3" &&
     readinessArtifact !== null &&
     readinessContentQuery.isSuccess &&
-    readinessMarkdown !== null
+    review !== null
       ? completion.completion.outcome
       : null;
 
@@ -447,13 +425,28 @@ export const ReadinessWorkspace = ({
     selectedSupportingArtifact === null ? null : materialStateForArtifact(selectedSupportingArtifact);
 
   const reviewMaterial =
-    findingsMarkdown !== null ? (
+    review !== null ? (
       <div data-testid="readiness-findings">
-        <WorkbenchProse>{findingsMarkdown}</WorkbenchProse>
+        {review.body.findings.length === 0 ? (
+          <p>No current findings. You can continue the conversation.</p>
+        ) : (
+          review.body.findings.map((finding) => (
+            <section key={finding.id}>
+              <h3>
+                {finding.id} · {finding.owner}
+              </h3>
+              <WorkbenchProse>{finding.explanation}</WorkbenchProse>
+              <details>
+                <summary>Finding evidence</summary>
+                <pre>{JSON.stringify(finding.evidence, null, 2)}</pre>
+              </details>
+            </section>
+          ))
+        )}
       </div>
-    ) : displayArtifact && readinessContentQuery.isPending ? (
+    ) : selectedReviewId && readinessContentQuery.isPending ? (
       <WorkbenchState kind="loading" title="Loading readiness findings…" />
-    ) : reviewedText !== null || readinessContentQuery.isError ? (
+    ) : review !== null || readinessContentQuery.isError ? (
       <WorkbenchState
         kind="error"
         title="Readiness findings unavailable"
@@ -518,7 +511,7 @@ export const ReadinessWorkspace = ({
               requiredInputOwnsAttention && proposal !== null ? (
                 <WorkbenchDisclosure
                   label="Current assessment"
-                  content={<WorkbenchProse>{proposal.content}</WorkbenchProse>}
+                  content={review ? <RevisionProse content={review} /> : null}
                 />
               ) : currentDraft === null ? undefined : (
                 <WorkbenchSectionHeader
@@ -609,7 +602,7 @@ export const ReadinessWorkspace = ({
   const currentness = materialCurrentness === verdict ? undefined : materialCurrentness;
 
   const packageItems = [...(packageArtifacts ?? [])]
-    .sort((left, right) => left.repositoryPath.localeCompare(right.repositoryPath))
+    .sort((left, right) => left.id.localeCompare(right.id))
     .map((artifact) => ({
       id: `package-${artifact.id}`,
       label: lifecycleArtifactLabel(artifact.role),
@@ -700,15 +693,15 @@ export const ReadinessWorkspace = ({
   }));
 
   const submitCorrection = async (): Promise<void> => {
-    if (!canAccept || !selectedRun || !revision || revisionSha256 === null) return;
+    if (!canAccept || !selectedRun || !revision || reviewRevisionId === null) return;
     const command: ReadinessRepairCommand = {
       expectedStage: "R3",
       expectedDecisionSequence: decisions.at(-1)?.sequence ?? 0,
-      expectedSourceSha256: workItem.sourceSha256,
+      expectedSourceRevisionId: workItem.sourceRevisionId,
       expectedRunId: selectedRun.id,
       expectedRunEventSequence: sequence,
       proposalEventId: revision.id,
-      revisionSha256,
+      reviewRevisionId,
     };
     setRepairPending(true);
     setRepairFailure(null);
@@ -783,11 +776,11 @@ export const ReadinessWorkspace = ({
                   {assessment?.result === "FINDINGS" ? (
                     <>
                       {revision && proposal?.registration ? (
-                        <RegistrationChange key={revision.id} eventId={revision.id} proposal={proposal} />
+                        <RegistrationChange key={revision.id} proposal={proposal} />
                       ) : null}
                       {assessment.edits.map((edit, index) => (
                         <WorkbenchDisclosure
-                          key={revision?.id + edit.artifactRefId}
+                          key={revision?.id + edit.baseArtifactRefId}
                           label={
                             edit.revalidate
                               ? `Revalidate unchanged ${lifecycleArtifactLabel(edit.owner)}`
@@ -795,29 +788,46 @@ export const ReadinessWorkspace = ({
                           }
                           content={
                             <>
-                              <code>{edit.targetPath}</code>
+                              <code>{edit.postimageArtifactRefId}</code>
                               {edit.revalidate ? (
                                 <p>
-                                  Order will check the same document against updated inputs and record new evidence
-                                  without rewriting the file.
+                                  Order will check the same document against updated inputs and record new evidence as a
+                                  new revision.
                                 </p>
                               ) : null}
-                              <WorkbenchProse>{edit.content}</WorkbenchProse>
+                              {postimages[index]?.data ? (
+                                <RevisionProse
+                                  content={decodeLifecycleContent(
+                                    edit.owner,
+                                    workItem.schemaId,
+                                    postimages[index]!.data!,
+                                  )}
+                                />
+                              ) : null}
                               <WorkbenchDisclosure
                                 label={edit.revalidate ? "View unchanged source" : "View exact proposed source"}
-                                content={<div className="order-document-change-text">{edit.content}</div>}
+                                content={
+                                  <div className="order-document-change-text">{postimages[index]?.data ?? ""}</div>
+                                }
                               />
                               {!edit.revalidate && bases[index]?.data !== undefined ? (
                                 <WorkbenchDisclosure
                                   label="Inspect changes"
-                                  content={<DocumentChangeView content={edit.content} base={bases[index]?.data} />}
+                                  content={
+                                    <DocumentChangeView
+                                      content={postimages[index]?.data ?? ""}
+                                      base={bases[index]?.data}
+                                    />
+                                  }
                                 />
                               ) : null}
                             </>
                           }
                         />
                       ))}
-                      {!publishing ? (
+                      {assessment.edits.length === 0 && !proposal?.registration ? (
+                        <p>These findings require a separate decision or correction.</p>
+                      ) : !publishing ? (
                         <>
                           {!manifestCurrent && !repositoriesQuery.isPending ? (
                             <WorkbenchNotice
@@ -825,7 +835,7 @@ export const ReadinessWorkspace = ({
                               title="Cannot verify pontivus-order.toml"
                               description="The project manifest is unavailable or has changed. Ask for a fresh assessment in chat."
                             />
-                          ) : baseError || (!loadingBases && revisionSha256 === null) ? (
+                          ) : baseError || (!loadingBases && reviewRevisionId === null) ? (
                             <WorkbenchNotice
                               tone="warning"
                               title="Cannot verify the reviewed documents"
@@ -870,11 +880,11 @@ export const ReadinessWorkspace = ({
             id: "governed-review",
             title: "Governed review",
             content:
-              reviewedText !== null && (proposal !== null || inspectionDraft) ? (
+              review !== null && (proposal !== null || inspectionDraft) ? (
                 <WorkbenchDisclosure
                   key={revision?.id ?? inspectionDraft?.id}
                   label={inspectionDraft ? "Read full review document" : "Read full assessment and supporting evidence"}
-                  content={<WorkbenchProse>{reviewedText}</WorkbenchProse>}
+                  content={<RevisionProse content={review} />}
                 />
               ) : readinessArtifact === null ? (
                 <WorkbenchState

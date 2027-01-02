@@ -21,7 +21,7 @@ import {
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { pathToFileURL } from "node:url";
-import type { InstallerDatabaseCustody, LegacyDatabaseArchive } from "./shell/installer-database.ts";
+import type { InstallerDatabaseCustody } from "./shell/installer-database.ts";
 import { isSupportedOpenCodeVersion, openCodeVersionPolicy } from "./shell/opencode-version.ts";
 import type { InstalledServiceContainment, ServiceContainmentEffects } from "./shell/process.ts";
 import type {
@@ -31,7 +31,7 @@ import type {
   InstallerManifestEffects,
 } from "./shell/setup.ts";
 
-import { applicationEntry, installerToolsEntry, conversionEntry, offlineEntry } from "./installer/layout.ts";
+import { applicationEntry, installerToolsEntry, conversionEntry } from "./installer/layout.ts";
 type InstallerTools = typeof import("../scripts/installer-tools.ts");
 
 const bunVersion = "1.4.4";
@@ -468,7 +468,7 @@ const configureOrder = async (
   manifestEffects?: InstallerManifestEffects,
   identityWritten?: Parameters<typeof import("./shell/setup.ts").runInstallerGuidedSetup>[8],
 ) => {
-  const { setupModule, databaseModule } = tools;
+  const { setupModule } = tools;
   const converterUrl = pathToFileURL(join(media, conversionEntry)).href;
   const converter = async () => (await import(converterUrl)) as typeof import("./installer/legacy-conversion.ts");
   // A current schema can still contain earlier shipped skill definitions.
@@ -501,26 +501,6 @@ const configureOrder = async (
     process.stdout.write(
       `Review original workflows and models at ${publication.instructions?.snapshot.recoveryPath} SHA-256 ${conversion.instructions.expectedSha256}\n`,
     );
-  let databaseVersion: number | null;
-  try {
-    databaseVersion = databaseModule.inspectDatabaseForInstall(locations.stateRoot, onIncompleteDatabaseInspection);
-    if (databaseVersion === 2 && conversion.legacyV2Config === null)
-      throw new TypeError("SQLite v2 requires its original WorkItem source configuration");
-    if (conversion.legacyV2Config !== null && databaseVersion !== 2 && databaseVersion !== null)
-      throw new TypeError("WorkItem source configuration does not match the database version");
-    if (databaseVersion === 5) {
-      const roots = conversion.configConverted
-        ? conversion.roots
-        : publication.snapshot.original === null
-          ? []
-          : setupModule.readInstalledOrderConfigForInstall(locations.stateRoot).repositoryRoots;
-      await (await converter()).preflightDatabaseV5(locations.stateRoot, roots, onIncompleteDatabaseInspection);
-    }
-  } catch (error) {
-    throw new TypeError("BLOCK_UNPROVABLE: preserve original database and Run evidence. " + String(error), {
-      cause: error,
-    });
-  }
   let selectedProject: import("./shell/project.ts").ConfiguredProject | undefined;
   const code = await setupModule.runInstallerGuidedSetup(
     runtimeEnvironment(locations),
@@ -547,12 +527,9 @@ const configureOrder = async (
   if (currentConfig.version !== 5) fail("installer requires the current v5 OrderConfig");
   return {
     setupModule,
-    converter,
     conversion,
     currentConfig,
     selectedProject,
-    databaseModule,
-    databaseVersion,
   } as const;
 };
 
@@ -1330,12 +1307,8 @@ export const runInstaller = async (
   if (predecessor && currentOrderFootprintExists(locations)) {
     predecessorConflict(locations, legacy);
   }
-  const offlineTool = sourceKind === "GIT_CHECKOUT" ? "scripts/convert-work-items.ts" : offlineEntry;
-  const conversionRoot = predecessor ? legacy.stateRoot : locations.stateRoot;
-  if (footprintEntryExists(join(conversionRoot, "work-item-conversion.pending")))
-    fail(
-      `Finish the offline WorkItem conversion with ${offlineTool} --state-root ${conversionRoot} --apply before installation`,
-    );
+  if (footprintEntryExists(join(predecessor ? legacy.stateRoot : locations.stateRoot, "work-item-conversion.pending")))
+    fail("Unresolved predecessor state: preserve the original installation and use a clean v8 state root.");
   const historyRoot = predecessor ? legacy.installRoot : locations.installRoot;
   const established =
     completeDeploymentFootprint(
@@ -1386,18 +1359,7 @@ export const runInstaller = async (
   let instructionsPublished: Parameters<InstallerConfigPublication["onPublished"]>[0] | null = null;
   let configCaptureIncomplete: string | null = null;
   let published: Parameters<InstallerConfigPublication["onPublished"]>[0] | null = null;
-  let databaseArchive: LegacyDatabaseArchive | null = null;
-  const migrationFiles = new Map<string, { identity: InstallerFileIdentity; created: boolean }>();
-  const observeMigrationFile = (path: string, created: boolean, expected: Uint8Array): void => {
-    const identity = captureInstallerFile(path);
-    if (!identity.bytes.equals(expected) || migrationFiles.has(path))
-      throw new TypeError("BLOCK_UNPROVABLE: ambiguous migration publication at " + path);
-    migrationFiles.set(path, { identity, created });
-  };
   let databaseCustody: InstallerDatabaseCustody | null = null;
-  const unarchivedDatabase: { custody: InstallerDatabaseCustody | null } = {
-    custody: null,
-  };
   let databaseCandidateEffectsStarted = false;
   let databaseCandidates:
     | ReturnType<typeof import("./shell/installer-database.ts").observeInstallerDatabaseCandidates>
@@ -1458,6 +1420,15 @@ export const runInstaller = async (
       priorStopped = prior.activity === "active";
     }
     custody.require(locations.stateRoot);
+    sqliteUpgradeModule = tools.databaseModule;
+    databaseCustody = sqliteUpgradeModule.prepareOrderDatabaseForInstall(
+      locations.stateRoot,
+      () => {
+        databaseRestoreIncomplete = true;
+      },
+      databaseEffects,
+    );
+    databaseCandidates = sqliteUpgradeModule.observeInstallerDatabaseCandidates(databaseCustody, false);
     const temporary = join(locations.binDir, `.pontivus-order.${crypto.randomUUID()}`);
     launcherTemporary = temporary;
     launcherIdentity = writeExclusiveInstallerFile(temporary, Buffer.from(buildLauncherScript(locations)), 0o755);
@@ -1537,182 +1508,7 @@ export const runInstaller = async (
     );
 
     custody.require(locations.stateRoot);
-    sqliteUpgradeModule = configuredSetup.databaseModule;
-    databaseArchive = sqliteUpgradeModule.prepareOrderDatabaseForInstall(
-      locations.stateRoot,
-      () => {
-        databaseRestoreIncomplete = true;
-      },
-      databaseEffects,
-      (custody) => {
-        unarchivedDatabase.custody = custody;
-      },
-    );
-    databaseCustody = databaseArchive ?? unarchivedDatabase.custody;
-    if (databaseCustody === null) {
-      databaseRestoreIncomplete = true;
-      throw new TypeError(`installer database state root custody unavailable: ${locations.stateRoot}`);
-    }
-    databaseCandidates = sqliteUpgradeModule.observeInstallerDatabaseCandidates(databaseCustody, false);
     sqliteUpgradeModule.requireInstallerDatabaseCandidates(databaseCustody, databaseCandidates, true);
-    const version = configuredSetup.databaseVersion;
-    if (
-      version === null || version === 7
-        ? databaseArchive !== null
-        : !databaseArchive?.suffix.startsWith(`.legacy-v${version}.`)
-    )
-      throw new TypeError("BLOCK_UNPROVABLE: database version changed after installer preflight");
-    if (databaseArchive !== null) {
-      process.stdout.write(
-        `Order installer — retained rollback database archive at ${databaseArchive.archiveDatabase}\n`,
-      );
-    }
-    if (configuredSetup.conversion.legacyV2Config !== null) {
-      if (databaseCandidates === undefined)
-        throw new TypeError("database candidate custody unavailable before migration");
-      sqliteUpgradeModule.requireInstallerDatabaseCandidates(databaseCustody, databaseCandidates, true);
-      databaseWriterBaseline = databaseCandidates;
-      databaseCandidates = undefined;
-      databaseCandidateEffectsStarted = true;
-      await (await configuredSetup.converter()).migrateRepositoryNativeV2StateForInstall(
-        locations.stateRoot,
-        configuredSetup.conversion.legacyV2Config,
-        observeMigrationFile,
-      );
-      databaseCandidates = sqliteUpgradeModule.observeInstallerDatabaseCandidates(
-        databaseCustody,
-        true,
-        databaseWriterBaseline,
-        true,
-      );
-      sqliteUpgradeModule.requireInstallerDatabaseCandidates(databaseCustody, databaseCandidates, false);
-      process.stdout.write(
-        "Order installer — migrated WorkItem documentation into target repositories; retained legacy source root as backup: " +
-          configuredSetup.conversion.legacyV2Config.workItemRoot +
-          "\n",
-      );
-    }
-    // v2 transformation above produces v3; direct v3 and transformed v2
-    // candidates use the same existing archive and compensation ownership.
-    if (
-      databaseArchive !== null &&
-      databaseArchive.preparedCandidates.size > 0 &&
-      !databaseArchive.suffix.startsWith(".legacy-v4.") &&
-      !databaseArchive.suffix.startsWith(".legacy-v5.") &&
-      !databaseArchive.suffix.startsWith(".legacy-v6.")
-    ) {
-      if (databaseCandidates === undefined)
-        throw new TypeError("database candidate custody unavailable before v4 migration");
-      sqliteUpgradeModule.requireInstallerDatabaseCandidates(
-        databaseCustody,
-        databaseCandidates,
-        !databaseCandidateEffectsStarted,
-      );
-      databaseWriterBaseline = databaseCandidates;
-      databaseCandidates = undefined;
-      databaseCandidateEffectsStarted = true;
-      sqliteUpgradeModule.migrateOrderDatabaseV3ToV4(databaseArchive, databaseWriterBaseline);
-      databaseCandidates = sqliteUpgradeModule.observeInstallerDatabaseCandidates(
-        databaseCustody,
-        true,
-        databaseWriterBaseline,
-        true,
-      );
-      sqliteUpgradeModule.requireInstallerDatabaseCandidates(databaseCustody, databaseCandidates, false);
-      process.stdout.write("Order installer — verified additive SQLite v4 migration\n");
-    }
-    if (
-      databaseArchive !== null &&
-      databaseArchive.preparedCandidates.size > 0 &&
-      !databaseArchive.suffix.startsWith(".legacy-v5.") &&
-      !databaseArchive.suffix.startsWith(".legacy-v6.")
-    ) {
-      if (databaseCandidates === undefined)
-        throw new TypeError("database candidate custody unavailable before v5 migration");
-      sqliteUpgradeModule.requireInstallerDatabaseCandidates(
-        databaseCustody,
-        databaseCandidates,
-        !databaseCandidateEffectsStarted,
-      );
-      databaseWriterBaseline = databaseCandidates;
-      databaseCandidates = undefined;
-      databaseCandidateEffectsStarted = true;
-      sqliteUpgradeModule.migrateOrderDatabaseV4ToV5(databaseArchive, databaseWriterBaseline);
-      databaseCandidates = sqliteUpgradeModule.observeInstallerDatabaseCandidates(
-        databaseCustody,
-        true,
-        databaseWriterBaseline,
-        true,
-      );
-      sqliteUpgradeModule.requireInstallerDatabaseCandidates(databaseCustody, databaseCandidates, false);
-      process.stdout.write("Order installer — verified additive SQLite v5 migration\n");
-    }
-    if (
-      databaseArchive !== null &&
-      databaseArchive.preparedCandidates.size > 0 &&
-      !databaseArchive.suffix.startsWith(".legacy-v6.")
-    ) {
-      if (databaseCandidates === undefined)
-        throw new TypeError("database candidate custody unavailable before v6 migration");
-      sqliteUpgradeModule.requireInstallerDatabaseCandidates(
-        databaseCustody,
-        databaseCandidates,
-        !databaseCandidateEffectsStarted,
-      );
-      databaseWriterBaseline = databaseCandidates;
-      databaseCandidates = undefined;
-      databaseCandidateEffectsStarted = true;
-      // The converter owns the one-way historical SHA anchor materialization.
-      await (await configuredSetup.converter()).migrateDatabaseV5ToV6(
-        databaseArchive,
-        databaseWriterBaseline,
-        observeMigrationFile,
-      );
-      databaseCandidates = sqliteUpgradeModule.observeInstallerDatabaseCandidates(
-        databaseCustody,
-        true,
-        databaseWriterBaseline,
-        true,
-      );
-      sqliteUpgradeModule.requireInstallerDatabaseCandidates(databaseCustody, databaseCandidates, false);
-      process.stdout.write("Order installer — verified additive SQLite v6 migration\n");
-    }
-    if (databaseArchive !== null && databaseArchive.preparedCandidates.size > 0) {
-      if (databaseCandidates === undefined)
-        throw new TypeError("database candidate custody unavailable before v7 migration");
-      sqliteUpgradeModule.requireInstallerDatabaseCandidates(
-        databaseCustody,
-        databaseCandidates,
-        !databaseCandidateEffectsStarted,
-      );
-      databaseWriterBaseline = databaseCandidates;
-      databaseCandidates = undefined;
-      databaseCandidateEffectsStarted = true;
-      sqliteUpgradeModule.migrateOrderDatabaseV6ToV7(databaseArchive, databaseWriterBaseline);
-      databaseCandidates = sqliteUpgradeModule.observeInstallerDatabaseCandidates(
-        databaseCustody,
-        true,
-        databaseWriterBaseline,
-        true,
-      );
-      sqliteUpgradeModule.requireInstallerDatabaseCandidates(databaseCustody, databaseCandidates, false);
-      process.stdout.write("Order installer — verified additive SQLite v7 human-decision migration\n");
-    }
-    // Use the installed current readers after any layout relocation, before startup.
-    const { projects, documents } = tools;
-    const seen = new Set<string>();
-    for (const root of configuredSetup.currentConfig.repositoryRoots) {
-      if (!footprintEntryExists(join(root, "pontivus-order.toml"))) continue;
-      const { projectId, workItems } = projects.readProjectManifest(root);
-      const result = documents.scanWorkItemSources(root, projectId, workItems.root);
-      const failure = result.diagnostics[0];
-      if (failure)
-        fail(`${root}/${failure.path}: ${failure.detail}. Check standalone ${offlineTool} before installation.`);
-      for (const { metadata, path } of result.sources) {
-        if (metadata.projectId !== projectId || seen.has(metadata.id)) fail(`Ambiguous WorkItem: ${root}/${path}`);
-        seen.add(metadata.id);
-      }
-    }
     step("installing and starting user service");
     activateService(
       locations,
@@ -1751,9 +1547,7 @@ export const runInstaller = async (
       databaseWriterBaseline,
     );
     sqliteUpgradeModule.requireInstallerDatabaseCandidates(databaseCustody, databaseCandidates, false);
-    process.stdout.write(
-      databaseArchive === null ? "Order database: RETAIN_CURRENT\n" : "Order database: CONVERT_PROVED\n",
-    );
+    process.stdout.write("Order database: RETAIN_CURRENT\n");
     if (established) {
       await configuredSetup.setupModule.reportEstablishedInstallerReadiness(runtimeEnvironment(locations), (value) =>
         process.stdout.write(value),
@@ -1784,7 +1578,6 @@ export const runInstaller = async (
       requireInstallerDirectory(locations.installRoot, stagingIdentity);
       requireInstallerFile(launcher, launcherIdentity);
       requireInstallerFile(prior.unitPath, unitPublished);
-      for (const [path, file] of migrationFiles) requireInstallerFile(path, file.identity);
       setupModule.requireInstallerConfigPublication(configSnapshot, published);
       setupModule.requireInstallerSnapshotCustody(configSnapshot, published);
       if (instructionsSnapshot === null) throw new TypeError("installer instruction custody unavailable");
@@ -1893,19 +1686,7 @@ export const runInstaller = async (
       failures.push(new Error(`configuration snapshot incomplete; retained material: ${configCaptureIncomplete}`));
     if (databaseRestoreIncomplete)
       failures.push(new Error(`database inspection or preparation custody incomplete at ${locations.stateRoot}`));
-    if (databaseArchive !== null && sqliteUpgradeModule !== null) {
-      const archive = databaseArchive;
-      const module = sqliteUpgradeModule;
-      compensate(`database restoration incomplete: ${archive.archiveDatabase}`, () => {
-        try {
-          if (databaseCandidates === undefined) fail("database candidate custody is unavailable");
-          module.restoreOrderDatabaseAfterFailedInstall(archive, databaseEffects, databaseCandidates, restartAttempted);
-        } catch (failure) {
-          databaseRestoreIncomplete = true;
-          throw failure;
-        }
-      });
-    } else if (databaseCustody !== null && sqliteUpgradeModule !== null) {
+    if (databaseCustody !== null && sqliteUpgradeModule !== null) {
       const custody = databaseCustody;
       const module = sqliteUpgradeModule;
       compensate(`unarchived database custody incomplete: ${custody.stateRoot}`, () => {
@@ -1918,15 +1699,6 @@ export const runInstaller = async (
           throw failure;
         }
       });
-    }
-    if (!databaseRestoreIncomplete) {
-      for (const [path, file] of [...migrationFiles].reverse()) {
-        if (!file.created) continue;
-        compensate("migration file compensation incomplete: " + path, () => {
-          requireInstallerFile(path, file.identity);
-          rmSync(path);
-        });
-      }
     }
     if (instructionsSnapshot !== null && setupModule !== null) {
       const snapshot = instructionsSnapshot;

@@ -1,3 +1,4 @@
+import {storeLifecycleRevision, selectedLifecycleRevision} from "../src/shell/lifecycle-revisions.ts";
 import { afterEach, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
@@ -28,7 +29,7 @@ const fixture = () => {
   const workItemId = `work_${randomUUID()}`;
   const item = WorkItemSchema.parse({
     id: workItemId, projectId: "fixture", repositoryRoot: root, title: "Reject fixture", origin: "CREATED",
-    schemaId: "change-v3", sourcePath: `docs/order/work-items/${workItemId}/work-request.md`, sourceSha256: hash, derivedFromWorkItemId: null,
+    schemaId: "change-v3", sourceRevisionId: "artifact_00000000-0000-4000-8000-000000000081", derivedFromWorkItemId: null,
     stage: "R1", status: "ACTIVE", outcome: null, concernIds: [], archived: false, createdAt: time,
   });
   const run = RunSchema.parse({
@@ -36,12 +37,14 @@ const fixture = () => {
     triggerEventId: null, status: "RUNNING", attempt: 1, baselineCommit: "a".repeat(40), contextHash: hash,
     providerSessionId: null, terminalClassification: null, startedAt: time, endedAt: null,
   });
-  storeWorkItem(database, item);
+  database.transaction(() => storeWorkItem(database, item, { formatVersion: 2, projectId: "fixture", schemaId: "change-v3", title: "Reject fixture", concernIds: [], body: { outcome: "Reject fixture" } }))();
   storeRun(database, run);
+  const researchContent = {authorityRefs: [], body: {narrative: "Research"}, formatVersion: 2} as const;
+  const candidate = {id: "artifact_00000000-0000-4000-8000-000000000083", workItemId: item.id, role: "R1", sha256: sha256Text(JSON.stringify(researchContent))} as const;
+  database.transaction(() => { storeLifecycleRevision(database, candidate, null, researchContent, [item.sourceRevisionId]); })();
   const targetPath = `docs/order/work-items/${item.id}/research.md`;
   const draft: Extract<RunEventPayload, {tag:"ARTIFACT_PROPOSAL_CREATED"}> = {
-    tag: "ARTIFACT_PROPOSAL_CREATED", role: "R1", authorityLayer: null, targetPath, baseSha256: null,
-    content: "Research\n", rationale: "Proposed research", supersedesProposalEventId: null,
+    tag: "ARTIFACT_PROPOSAL_CREATED", role: "R1", authorityLayer: null, target:{kind:"LIFECYCLE",expectedBaseRevisionId:null,candidateRevisionId:"artifact_00000000-0000-4000-8000-000000000083"}, rationale: "Proposed research", supersedesProposalEventId: null,
   };
   return { root, runtime, item, run, draft, targetPath };
 };
@@ -67,7 +70,7 @@ test("LC-P10 Reject discards only the current unaccepted head", async () => {
       storeRun(runtime.database, current);
       event(runtime, current, started);
     }
-    if (variant === "intent") event(runtime, run, { tag: "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED", proposalEventId: proposal.id, baseGitMode: null, postimageSha256: sha256Text(draft.content), stageDecisionEventId: null });
+    if (variant === "intent") event(runtime, run, { tag: "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED", proposalEventId: proposal.id, baseArtifactRefId:null, adoptedArtifactRefId:"artifact_00000000-0000-4000-8000-000000000083", stageDecisionEventId: null });
     const before = { events: loadRunEvents(runtime.database, run.id), runs: loadRunsForWorkItem(runtime.database, item.id) };
     if (variant === "pending") expect(rejectArtifactProposal(runtime, proposal.id).event).toEqual({ tag: "ARTIFACT_PROPOSAL_DISPOSITIONED", proposalEventId: proposal.id, disposition: "REJECTED", adoptedArtifactRefId: null });
     else {
@@ -76,6 +79,7 @@ test("LC-P10 Reject discards only the current unaccepted head", async () => {
     }
     expect(loadWorkItem(runtime.database, item.id)).toEqual(item);
     expect(loadRunsForWorkItem(runtime.database, item.id)).toEqual(before.runs);
+    expect(selectedLifecycleRevision(runtime.database,item.id,"R1")).toBeNull();
     expect(existsSync(join(root, targetPath))).toBe(false);
   }
 });

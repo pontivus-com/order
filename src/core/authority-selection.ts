@@ -1,4 +1,4 @@
-import { artifactSemanticIdentityKey } from "./canonical.ts";
+import { artifactSemanticIdentityKey, compareArtifactSemanticIdentity } from "./canonical.ts";
 import {
   type ArtifactRef,
   type ArtifactRefId,
@@ -6,6 +6,7 @@ import {
   type CommittedTreeEntry,
   defaultRuleIds,
   type ExecutionTask,
+  type ExternalArtifactRef,
   type GitCommit,
   type OperationId,
   type OrderAuthorityCatalog,
@@ -115,8 +116,9 @@ const defaultRules = Object.fromEntries(
 );
 const workLifecycle = definition("GW-DOC-WORK-LIFECYCLE-V1", "P3", sections(1, 2, 3, 4, 5, 6));
 const workLifecycleV2 = definition("GW-DOC-WORK-LIFECYCLE-V2", "P3", [h("### GW-FR-002-REPRODUCIBLE-AUTHORITY")]);
-const workLifecycleCurrent = definition("GW-DOC-WORK-LIFECYCLE-V3", "P3", sections(1, 2, 3, 4, 5, 6, 7));
-const reproducibleAuthority = definition("GW-DOC-WORK-LIFECYCLE-V3", "P3", [h("### GW-FR-002-REPRODUCIBLE-AUTHORITY")]);
+const workLifecycleV3 = definition("GW-DOC-WORK-LIFECYCLE-V3", "P3", sections(1, 2, 3, 4, 5, 6, 7));
+const workLifecycleCurrent = definition("GW-DOC-WORK-LIFECYCLE-V4", "P3", sections(1, 2, 3, 4, 5, 6, 7));
+const reproducibleAuthority = definition("GW-DOC-WORK-LIFECYCLE-V4", "P3", [h("### GW-FR-002-REPRODUCIBLE-AUTHORITY")]);
 const validation = definition("GW-DOC-VALIDATION-STANDARD-V1", "P3", sections(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12));
 const lifecycleV1 = definition(`${lifecycle}-V1`, "P3", sections(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13), [
   oldLifecycle,
@@ -246,6 +248,20 @@ const specificationV1 = definition(`${specification}-V1`, "P3", sections(1, 2, 3
 const topology = h("### GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW");
 const specificationV2 = definition(`${specification}-V2`, "P3", sections(1, 2, 3, 4, 5));
 
+const lifecycleV6 = definition(`${lifecycle}-V6`, "P3", [
+  ...lifecycleV3.include,
+  h("### R3 — Readiness review"),
+  p("For current R3 instructions select"),
+  p("Execution context is selected from the verified signed Approval closure"),
+]);
+const technicalV5 = definition(`${technical}-V5`, "P4", technicalV4.include);
+const documentsV3 = definition(`${documents}-V3`, "P3", [...sections(3, 4, 5, 6, 9, 11), disposition]);
+const specificationV3 = definition(`${specification}-V3`, "P3", specificationV2.include);
+const currentBinding = definition(`${contracts}-V5`, "P6", [
+  ...sections(5),
+  ...sourceBinding.include.filter((s) => s !== lifecycleHeader).slice(1),
+]);
+const contractsV5 = definition(`${contracts}-V5`, "P6", [...sections(4, 5, 6, 7, 11, 13, 14, 31, 37, 40)]);
 export const orderAuthoritySelectors: Readonly<Record<string, Selection>> = {
   ...defaultRules,
   [defaultOwner]: kernel,
@@ -253,39 +269,49 @@ export const orderAuthoritySelectors: Readonly<Record<string, Selection>> = {
   "GW-DOC-WORK-LIFECYCLE": workLifecycleCurrent,
   "GW-DOC-WORK-LIFECYCLE-V1": workLifecycle,
   "GW-DOC-WORK-LIFECYCLE-V2": workLifecycleV2,
-  "GW-DOC-WORK-LIFECYCLE-V3": workLifecycleCurrent,
+  "GW-DOC-WORK-LIFECYCLE-V3": workLifecycleV3,
+  "GW-DOC-WORK-LIFECYCLE-V4": workLifecycleCurrent,
   "GW-FR-002-REPRODUCIBLE-AUTHORITY": reproducibleAuthority,
   "GW-DOC-VALIDATION-STANDARD": validation,
   "GW-DOC-VALIDATION-STANDARD-V1": validation,
-  [lifecycle]: lifecycleV5,
+  [lifecycle]: lifecycleV6,
+  [`${lifecycle}-V6`]: lifecycleV6,
   [`${lifecycle}-V1`]: lifecycleV1,
   [`${lifecycle}-V2`]: lifecycleV2,
   [`${lifecycle}-V3`]: lifecycleV3,
   [`${lifecycle}-V4`]: lifecycleV4,
   [`${lifecycle}-V5`]: lifecycleV5,
-  [technical]: technicalV4,
+  [technical]: technicalV5,
+  [`${technical}-V5`]: technicalV5,
   [`${technical}-V1`]: technicalV1,
   [`${technical}-V2`]: technicalV2,
   [`${technical}-V3`]: technicalV3,
   [`${technical}-V4`]: technicalV4,
-  [contracts]: contractsV4,
+  [contracts]: contractsV5,
+  [`${contracts}-V5`]: contractsV5,
   [`${contracts}-V1`]: contractsV1,
   [`${contracts}-V2`]: contractsV2,
   [`${contracts}-V3`]: contractsV3,
   [`${contracts}-V4`]: contractsV4,
-  [sourceBindingRef]: sourceBinding,
-  [authorityDecisionsRef]: authorityDecisions,
-  [productiveAdmissionRef]: productiveAdmission,
-  [signedExecutionRef]: signedExecution,
-  [candidateAcceptanceRef]: candidateAcceptance,
-  [documents]: documentsV2,
+  [sourceBindingRef]: currentBinding,
+  [authorityDecisionsRef]: { ...authorityDecisions, ownerVersion: `${contracts}-V5` },
+  [productiveAdmissionRef]: { ...productiveAdmission, ownerVersion: `${contracts}-V5` },
+  [signedExecutionRef]: {
+    ...signedExecution,
+    exclude: signedExecution.exclude.slice(2),
+    ownerVersion: `${contracts}-V5`,
+  },
+  [candidateAcceptanceRef]: { ...candidateAcceptance, ownerVersion: `${contracts}-V5` },
+  [documents]: documentsV3,
+  [`${documents}-V3`]: documentsV3,
   [`${documents}-V1`]: documentsV1,
   [`${documents}-V2`]: documentsV2,
-  "GW-FR-096-LIFECYCLE-AUTHORITY-DISPOSITION": definition(`${documents}-V2`, "P3", [disposition]),
-  [specification]: specificationV2,
+  "GW-FR-096-LIFECYCLE-AUTHORITY-DISPOSITION": definition(`${documents}-V3`, "P3", [disposition]),
+  [specification]: specificationV3,
+  [`${specification}-V3`]: specificationV3,
   [`${specification}-V1`]: specificationV1,
   [`${specification}-V2`]: specificationV2,
-  "GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW": definition(`${specification}-V2`, "P3", [topology]),
+  "GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW": definition(`${specification}-V3`, "P3", [topology]),
 };
 
 type AuthorityStage = Extract<WorkStage, "R1" | "R2" | "DESIGN" | "PLAN" | "R3">;
@@ -301,7 +327,7 @@ const runtimeRefsByStageV4: Readonly<Record<AuthorityStage, readonly AuthorityRe
   R3: [...planRuntimeRefs, candidateAcceptanceRef, "GW-DOC-VALIDATION-STANDARD-V1"],
 };
 export const signedV4RuntimeRefs = (): readonly AuthorityRef[] => runtimeRefsByStageV4.R3;
-const currentReviewOwners = [`${lifecycle}-V5`, "GW-DOC-WORK-LIFECYCLE-V3"] as const;
+const currentReviewOwners = [`${lifecycle}-V6`, "GW-DOC-WORK-LIFECYCLE-V4"] as const;
 const reviewRefs = [...signedV4RuntimeRefs(), ...currentReviewOwners];
 export const mandatoryOrderRuntimeRefs = (stage: AuthorityStage): readonly AuthorityRef[] =>
   stage === "R3" ? reviewRefs : runtimeRefsByStageV4[stage];
@@ -402,7 +428,7 @@ export const selectOrderAuthorityRanges = (
 export const applicableOrderSource = (
   entry: OrderAuthorityCatalog["entries"][number],
   inherited: readonly (typeof defaultRuleIds)[number][],
-): NonNullable<ArtifactRef["orderSource"]> => ({
+): NonNullable<ExternalArtifactRef["orderSource"]> => ({
   ...entry.orderSource,
   ranges: coalesceAuthorityRanges([
     ...entry.orderSource.ranges,
@@ -449,19 +475,15 @@ export const signedAuthorityMember = (
 
 export const assertSignedClosureMembers = (
   workItemId: WorkItemId,
-  baselineCommit: GitCommit,
+  _baselineCommit: GitCommit,
   closure: SignedClosure,
 ): readonly ArtifactRef[] => {
   const signed = [closure.plan, closure.r3, ...closure.material];
   if (
     closure.plan.role !== "PLAN" ||
     closure.r3.role !== "R3" ||
-    closure.plan.orderSource !== undefined ||
-    closure.r3.orderSource !== undefined ||
     closure.plan.workItemId !== workItemId ||
     closure.r3.workItemId !== workItemId ||
-    closure.plan.gitCommit !== baselineCommit ||
-    closure.r3.gitCommit !== baselineCommit ||
     closure.plan.id === closure.r3.id
   ) {
     throw new TypeError("signed Approval roots are foreign, partial, or outside the baseline");
@@ -474,15 +496,13 @@ export const assertSignedClosureMembers = (
     if (index >= 2 && (artifact.role === "PLAN" || artifact.role === "R3")) {
       throw new TypeError("signed closure contains an unbound PLAN or R3 member");
     }
-    if (artifact.orderSource === undefined) {
-      if (artifact.gitCommit !== baselineCommit) {
-        throw new TypeError("signed project artifact is outside the Approval baseline");
-      }
-    } else if (
-      artifact.role !== "GOVERNANCE" ||
-      artifact.gitCommit === null ||
-      artifact.authorityLayer === null ||
-      !["P1", "P3", "P4", "P6"].includes(artifact.authorityLayer)
+    if (
+      "repositoryPath" in artifact &&
+      artifact.orderSource &&
+      (artifact.role !== "GOVERNANCE" ||
+        artifact.gitCommit === null ||
+        artifact.authorityLayer === null ||
+        !["P1", "P3", "P4", "P6"].includes(artifact.authorityLayer))
     ) {
       throw new TypeError("signed Order authority member is partial or malformed");
     }
@@ -499,15 +519,16 @@ export const assertSignedClosureMembers = (
 // template references or a same-spelled project binding.
 export const signedContextUsesV4 = (material: readonly ArtifactRef[]): boolean => {
   const prefix = "GW-DOC-LIFECYCLE-CONTEXT";
-  const pins = material.filter(
-    (value) => value.orderSource?.ref === `${prefix}-V3` || value.orderSource?.ref === `${prefix}-V4`,
-  );
+  const pins = material
+    .filter((a): a is ExternalArtifactRef => "repositoryPath" in a)
+    .filter((value) => value.orderSource?.ref === `${prefix}-V3` || value.orderSource?.ref === `${prefix}-V4`);
   if (pins.length !== 1 || pins[0]?.orderSource?.ref !== pins[0]?.orderSource?.ownerVersion)
     throw new TypeError("signed execution lifecycle-context runtime pin is absent or ambiguous");
   return pins[0]?.orderSource?.ref === `${prefix}-V4`;
 };
 
 export type SignedPromptSelectionInput = Readonly<{
+  baselineCommit: GitCommit;
   workItemId: WorkItemId;
   closure: SignedClosure;
   manifest: ProjectManifest;
@@ -523,6 +544,7 @@ export type SignedPromptSelectionInput = Readonly<{
 }>;
 
 export const comparePromptArtifacts = (left: ArtifactRef, right: ArtifactRef): number => {
+  if (!("repositoryPath" in left) || !("repositoryPath" in right)) return compareArtifactSemanticIdentity(left, right);
   if (left.repositoryPath !== right.repositoryPath) return left.repositoryPath < right.repositoryPath ? -1 : 1;
   if (left.role !== right.role) return left.role < right.role ? -1 : 1;
   return left.id < right.id ? -1 : left.id > right.id ? 1 : 0;
@@ -550,6 +572,7 @@ const signedPatternMembers = (
       .map(authorityLayerForManifestLayer);
     const members = ordered.filter(
       (value) =>
+        "repositoryPath" in value &&
         value.orderSource === undefined &&
         value.repositoryPath === entry.repositoryPath &&
         (concern
@@ -595,10 +618,7 @@ export const signedOperationMaterialMembers = (
 // complete closure remains available for protection and verification.
 export const selectSignedExecutionPromptMaterial = (input: SignedPromptSelectionInput): readonly ArtifactRef[] => {
   const { workItemId, closure, manifest, task, matcher } = input;
-  if (closure.plan.gitCommit === null) {
-    throw new TypeError("signed PLAN has no immutable baseline binding");
-  }
-  const signed = assertSignedClosureMembers(workItemId, closure.plan.gitCommit, closure);
+  const signed = assertSignedClosureMembers(workItemId, input.baselineCommit, closure);
   const resolve = (ref: AuthorityRef): ArtifactRef => signedAuthorityMember(manifest, signed, ref, matcher);
   const ordered = [...signed].sort(comparePromptArtifacts);
   const selected: ArtifactRef[] = [];
@@ -608,7 +628,9 @@ export const selectSignedExecutionPromptMaterial = (input: SignedPromptSelection
 
   if (input.v4 !== undefined) {
     const { authority, declarations, baselineTree, tasks } = input.v4;
-    const orderMembers = ordered.filter((value) => value.orderSource !== undefined);
+    const orderMembers = ordered.filter(
+      (value): value is ExternalArtifactRef => "repositoryPath" in value && value.orderSource !== undefined,
+    );
     const replaced = new Set<AuthorityRef>(authority.overrides.map((rule) => rule.defaultRuleId));
     const catalogRefs = orderMembers
       .map((value) => value.orderSource?.ref)
@@ -705,7 +727,9 @@ export const selectSignedExecutionPromptMaterial = (input: SignedPromptSelection
 
   // Applicable concern authority: match immutable manifest patterns against
   // signed project governance paths only, never a current-tree expansion.
-  const projectGovernance = ordered.filter((value) => value.role === "GOVERNANCE" && value.orderSource === undefined);
+  const projectGovernance = ordered.filter(
+    (value): value is ExternalArtifactRef => value.role === "GOVERNANCE" && value.orderSource === undefined,
+  );
   for (const concernId of task.concernIds) {
     const concern = manifest.concerns[concernId];
     if (concern === undefined) throw new TypeError(`signed task references unresolved concern: ${concernId}`);
@@ -723,7 +747,8 @@ export const selectSignedExecutionPromptMaterial = (input: SignedPromptSelection
     if (gate === undefined) throw new TypeError(`signed task references unresolved gate: ${gateId}`);
     for (const pattern of gate.materialRefs) {
       const matches = ordered.filter(
-        (value) => value.orderSource === undefined && matcher(pattern, value.repositoryPath),
+        (value) =>
+          "repositoryPath" in value && value.orderSource === undefined && matcher(pattern, value.repositoryPath),
       );
       if (matches.length === 0) throw new TypeError(`signed gate material is absent from verified closure: ${gateId}`);
       for (const match of matches) add(match);

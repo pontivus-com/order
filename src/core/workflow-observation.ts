@@ -9,6 +9,7 @@ import { executionTaskRuns, latestCurrentStageRun, orderedEvents, validationOrde
 import type {
   Approval,
   ArtifactRef,
+  ArtifactRefId,
   CandidateReviewEvent,
   ExecutionTask,
   ExecutionTaskId,
@@ -19,7 +20,6 @@ import type {
   RunEventId,
   RunEventPayload,
   RunId,
-  Sha256,
   UpstreamReturnStage,
   ValidationStage,
   WorkItem,
@@ -35,18 +35,18 @@ import {
   stageRank,
 } from "./lifecycle.ts";
 import {
-  admittedStageCompletion,
-  humanAcceptedStageCompletion,
-  latestStageAuthorityDecision,
   admittedRepairCompletion,
+  admittedStageCompletion,
   currentProposedStageDecision,
-  humanStageCompletionOptions,
   currentUnacceptedDraftHead,
+  humanAcceptedStageCompletion,
+  humanStageCompletionOptions,
+  latestStageAuthorityDecision,
   type MaterialCurrentness,
   type ProposalDecision,
   type RecoveryDisposition,
-  type StageRunInteraction,
   type StageDecisionInput,
+  type StageRunInteraction,
   stageEntryHead,
   stageProposalDecisionIsCurrent,
   unfinishedAcceptedStageCustody,
@@ -253,7 +253,7 @@ export const artifactHasCurrentStageConformance = (
   events: readonly RunEvent[],
   decisions: readonly WorkItemDecision[] = [],
   artifacts: readonly ArtifactRef[] = [],
-  workItemSourceSha256?: Sha256,
+  workItemSourceRevisionId?: ArtifactRefId,
 ): boolean => {
   const owner = artifactOwnerStage(artifact);
   if (owner !== "R1" && owner !== "R2" && owner !== "DESIGN" && owner !== "PLAN" && owner !== "R3") {
@@ -266,7 +266,7 @@ export const artifactHasCurrentStageConformance = (
         run.stage === owner &&
         admittedStageCompletion(artifact.workItemId, run, events)?.artifactRefIds[0] === artifact.id,
     );
-  if (selected.sourceSha256 !== workItemSourceSha256) return false;
+  if (selected.sourceRevisionId !== workItemSourceRevisionId) return false;
   if (selected.event.tag === "READINESS_REPAIR_RECORDED") {
     if (
       !selected.event.members.some(
@@ -290,7 +290,7 @@ export const artifactHasCurrentStageConformance = (
     );
   }
   const human = humanAcceptedStageCompletion(
-    { id: artifact.workItemId, sourceSha256: workItemSourceSha256 },
+    { id: artifact.workItemId, sourceRevisionId: workItemSourceRevisionId },
     owner,
     decisions,
     events,
@@ -681,7 +681,6 @@ export const deriveCurrentAttention = (
   if (input.workItem.stage === "AWAITING_ACCEPTANCE") {
     switch (input.acceptanceDecision?.tag) {
       case "RECONCILE_AUTHORITY":
-      case "RECONCILE_SOURCE":
         return "STALE_AUTHORITY";
       case "REANALYSE_PROOF_UNAVAILABLE":
         return "BLOCKER";

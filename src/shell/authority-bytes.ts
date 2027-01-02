@@ -1,9 +1,12 @@
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { type ArtifactRef, ArtifactRefSchema } from "../core/contracts.ts";
+import type { Database } from "bun:sqlite";
+import { canonicalJson } from "../core/canonical.ts";
+import { type ArtifactRef, ExternalArtifactRefSchema, type GitCommit, type WorkItem } from "../core/contracts.ts";
+import { readLifecycleRevision } from "./lifecycle-revisions.ts";
 import { canonicalAbsolutePathIsWithinRoot } from "../core/governance.ts";
 import { createRegularFileExclusive } from "./file-write.ts";
-import { readCommittedFile, readWorkingTreeFile } from "./repository.ts";
+import { historicalGitRoot, verifyHistoricalGit, readCommittedFile, readWorkingTreeFile } from "./repository.ts";
 import { sha256 } from "./runtime.ts";
 
 const exactDirectory = (path: string): void => {
@@ -27,7 +30,7 @@ const authorityBlobPath = (stateRoot: string, artifact: ArtifactRef, create: boo
 };
 
 export const verifyOrderAuthorityBytes = (artifact: ArtifactRef, bytes: Uint8Array): void => {
-  const source = ArtifactRefSchema.parse(artifact).orderSource;
+  const source = ExternalArtifactRefSchema.parse(artifact).orderSource;
   if (source === undefined || sha256(bytes) !== artifact.sha256)
     throw new TypeError("Order authority source hash or identity does not match");
   const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
@@ -39,7 +42,7 @@ export const verifyOrderAuthorityBytes = (artifact: ArtifactRef, bytes: Uint8Arr
 };
 
 export const readRetainedOrderAuthority = (stateRoot: string, artifact: ArtifactRef): Uint8Array => {
-  const value = ArtifactRefSchema.parse(artifact);
+  const value = ExternalArtifactRefSchema.parse(artifact);
   if (value.orderSource === undefined) throw new TypeError("not an Order authority ArtifactRef");
   const path = authorityBlobPath(stateRoot, value, false);
   const descriptor = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -95,11 +98,22 @@ export const retainOrderAuthority = (
   readRetainedOrderAuthority(stateRoot, artifact);
 };
 
+export const readLifecycleBytes = (database: Database, artifact: ArtifactRef): Uint8Array => {
+  const { ref, content } = readLifecycleRevision(database, artifact.id);
+  if (canonicalJson(artifact) !== canonicalJson(ref)) throw new TypeError("Lifecycle revision identity mismatch");
+  return new TextEncoder().encode(canonicalJson(content));
+};
+
 export const readArtifactBytes = async (
   stateRoot: string | undefined,
   repositoryRoot: string,
   artifact: ArtifactRef,
+  database?: Database,
 ): Promise<Uint8Array> => {
+  if (!("repositoryPath" in artifact)) {
+    if (!database) throw new TypeError("Lifecycle revision requires SQLite custody");
+    return readLifecycleBytes(database, artifact);
+  }
   if (artifact.orderSource !== undefined) {
     if (stateRoot === undefined) throw new TypeError("Order authority requires explicit state-root custody");
     return readRetainedOrderAuthority(stateRoot, artifact);
@@ -111,4 +125,38 @@ export const readArtifactBytes = async (
   if (sha256(bytes) !== artifact.sha256)
     throw new TypeError(`ArtifactRef bytes no longer match: ${artifact.repositoryPath}`);
   return bytes;
+};
+
+export const readHistoricalArtifactBytes = async (
+  stateRoot: string,
+  workItem: WorkItem,
+  artifact: ArtifactRef,
+  database: Database,
+): Promise<Uint8Array> => {
+  if (artifact.workItemId !== workItem.id) throw new TypeError("Foreign historical artifact");
+  let root = workItem.repositoryRoot;
+  if ("repositoryPath" in artifact && !artifact.orderSource) {
+    if (artifact.gitCommit === null) throw new TypeError("Historical artifact has no committed origin");
+    if (!lstatSync(root, { throwIfNoEntry: false })) {
+      root = historicalGitRoot(stateRoot, workItem);
+      await verifyHistoricalGit(root, [artifact.gitCommit]);
+    } else exactDirectory(root);
+  }
+  return readArtifactBytes(stateRoot, root, artifact, database);
+};
+
+// Preserve reviewed provenance. Only the Project read uses the signed tree.
+export const approvedBytes = (
+  custody: Readonly<{ stateRoot: string; database: Database }>,
+  workItem: WorkItem,
+  baselineCommit: GitCommit,
+  artifact: ArtifactRef,
+  historical = false,
+) => {
+  if (artifact.workItemId !== workItem.id) throw new TypeError("Foreign Approval artifact");
+  const target =
+    "repositoryPath" in artifact && !artifact.orderSource ? { ...artifact, gitCommit: baselineCommit } : artifact;
+  return historical
+    ? readHistoricalArtifactBytes(custody.stateRoot, workItem, target, custody.database)
+    : readArtifactBytes(custody.stateRoot, workItem.repositoryRoot, target, custody.database);
 };

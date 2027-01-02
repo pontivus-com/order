@@ -1,9 +1,9 @@
 import { spyOn } from "bun:test";
-import type { ArtifactProposalCreatedContent } from "../src/core/contracts.ts";
+import type { ProviderProposal } from "../src/core/contracts.ts";
 
 export const readinessReply = (promptId: string, events: readonly unknown[]): string => {
   const marker = "\n@@" + promptId.slice(4,36) + " ";
-  const proposal = events[0] as ArtifactProposalCreatedContent;
+  const proposal = events[0] as ProviderProposal;
   const lines=(items:readonly unknown[])=>items.map(item=>JSON.stringify(item)).join("\n");
   if (proposal.tag !== "ARTIFACT_PROPOSAL_CREATED") return lines(events) + marker + "END";
   const {tag,rationale,assessment,scopeEvidence,registrationRequest} = proposal;

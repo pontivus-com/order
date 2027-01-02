@@ -377,13 +377,6 @@ timeoutSeconds = 65
 inheritEnv = ["PATH", "HOME", "TMPDIR", "ORDER_TEST_CHROMIUM"]
 materialRefs = ["tests/readiness-repair-sequence.test.ts"]
 
-[verification.r3-conversion]
-argv = ["bun", "test", "./tests/convert-work-items.test.ts", "--test-name-pattern", "^R3-CONVERSION$"]
-cwd = "."
-timeoutSeconds = 30
-inheritEnv = ["PATH", "HOME", "TMPDIR"]
-materialRefs = []
-
 [verification.r3-rp-input]
 argv = ["bun", "test", "./tests/stage-command-input.test.ts", "--test-name-pattern", "^LC-P04 input binds OPEN or the exact required question$"]
 cwd = "."

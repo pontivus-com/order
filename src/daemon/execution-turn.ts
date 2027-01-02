@@ -28,8 +28,8 @@ import type {
 import {
   admittedOperationRequestForTurn,
   builderCheckpointRequestForTurn,
-  criterionCitationFailure,
   type CriterionProofEligibility,
+  criterionCitationFailure,
   criterionProofEligibility,
   nextSignedRunSettlement,
   nextSignedTaskState,
@@ -52,14 +52,14 @@ import {
   productiveInvocationFailureClassification,
   stopOpenCodeServer,
 } from "../shell/opencode";
-import { clearOperationCustodyReceipt, writeOperationCustodyReceipt } from "../shell/operation-receipts.ts";
-import { type OperationDisclosureGuard, type ProcessResult, runOperation } from "../shell/process.ts";
 import { admitProductiveOpenCode } from "../shell/opencode.ts";
 import {
   type ProviderOutputProjection,
   providerOutputProjectionForRole,
   runOpenCodeTurn,
 } from "../shell/opencode-turn.ts";
+import { clearOperationCustodyReceipt, writeOperationCustodyReceipt } from "../shell/operation-receipts.ts";
+import { type OperationDisclosureGuard, type ProcessResult, runOperation } from "../shell/process.ts";
 import { createFreshCheckout } from "../shell/repository.ts";
 import { newRunEventId, nowIsoDateTime } from "../shell/runtime.ts";
 import { loadCandidateReviewEvents, withTransaction } from "../shell/sqlite.ts";
@@ -68,6 +68,7 @@ import {
   approvalClosure,
   approvalContextForRun,
   currentMaterialFresh,
+  protectedProjectPaths,
   signedManifestForClosure,
   signedPlanBytes,
 } from "./approval-authority.ts";
@@ -77,9 +78,9 @@ import { candidateForRun, loadCandidateCapture, publishCandidate, workspaceForRu
 import { priorSemanticRepairClassifications } from "./execution-history.ts";
 import {
   appendOperationResultOnce,
-  openOperationRequests,
   completeExecutionAggregate,
   drainRetiredExecutionEffects,
+  openOperationRequests,
   settleExecutionRunFailure,
 } from "./execution-settlement";
 import { applyExecutionBlockDecision, blockOldApprovalAndReturn, markTaskState } from "./execution-settlement.ts";
@@ -100,8 +101,8 @@ import {
   appendRunEvent,
   getRun,
   getRunEvent,
-  listRuns,
   listRunEvents,
+  listRuns,
   runAcceptsFinalization,
   stopActiveProvider,
   updateRun,
@@ -161,11 +162,14 @@ export const executionPrompt = async (
   role: Exclude<RunRole, "STAGE">,
   task: ExecutionTask,
   context: ResolvedContext,
-  failure?: RunEvent,
-  reviewerInputs?: string,
-  stateRoot?: string,
+  failure: RunEvent | undefined,
+  reviewerInputs: string | undefined,
+  runtime: Pick<CoordinatorRuntime, "database" | "stateRoot">,
+  approval: Approval,
   method: BoundInstructionMethod | null = null,
 ): Promise<string> => {
+  if (approval.workItemId !== workItem.id || approval.id !== task.approvalId)
+    throw new TypeError("Execution prompt Approval identity changed");
   const roleInstruction =
     role === "BUILDER"
       ? "Before editing, inspect the signed task against the fresh baseline. If the required outcome is already satisfied, make no edits and emit TASK_ALREADY_SATISFIED with a concise factual summary. Otherwise implement exactly the signed task and do not emit TASK_ALREADY_SATISFIED. Stay within signed scope/exclusions; changeSurface is the reviewed physical forecast, not permission to avoid a minimum same-layer split required by the signed design. Preserve declared module responsibilities. At every P7-defined architecture feedback checkpoint, emit GATE_CHECKPOINT_REQUESTED with the applicable signed gateId as the terminal action of the turn. The coordinator executes the gate; continue only from its GATE_PASSED/GATE_FAILED result in this same Run/session. Do not use shell/execute for checkpoints and do not redesign."
@@ -200,7 +204,14 @@ export const executionPrompt = async (
     failure === undefined ? "" : `Triggering failure: ${canonicalJson(failure)}`,
     reviewerInputs ?? "",
     "Resolved canonical sources:",
-    await renderArtifacts(workItem, context.promptArtifacts ?? context.artifacts, stateRoot),
+    await renderArtifacts(
+      workItem,
+      context.promptArtifacts ?? context.artifacts,
+      runtime.stateRoot,
+      false,
+      runtime.database,
+      approval.baselineCommit,
+    ),
   ]
     .filter((value) => value.length > 0)
     .join("\n\n");
@@ -1019,9 +1030,7 @@ export const executeMutatingRun = async (
   const context = await approvalContextForRun(runtime, approval, task, run);
   const workspace = workspaceForRun(runtime, run.id);
   const closure = approvalClosure(runtime, approval);
-  const protectedPaths = [closure.plan, closure.r3, ...closure.material]
-    .filter((artifact) => artifact.orderSource === undefined)
-    .map((artifact) => artifact.repositoryPath);
+  const protectedPaths = protectedProjectPaths(closure.material);
   const parentCandidate = candidateForRun(runtime, run, approval);
   if (!runAcceptsFinalization(runtime, run.id, approval.id) || runtime.schedulerStopped) return;
   try {
@@ -1087,7 +1096,8 @@ export const executeMutatingRun = async (
       context,
       failure,
       causalInputs,
-      runtime.stateRoot,
+      runtime,
+      approval,
       boundMethodForExecutionRun(runtime, run, workItem, task, context),
     );
     if (!runAcceptsFinalization(runtime, run.id, approval.id) || runtime.schedulerStopped) return;
@@ -1561,9 +1571,7 @@ export const executeReviewerRun = async (
 
   const closure = approvalClosure(runtime, approval);
   const operations = await signedOperationAdmission(runtime, approval, task, closure);
-  const protectedPaths = [closure.plan, closure.r3, ...closure.material]
-    .filter((artifact) => artifact.orderSource === undefined)
-    .map((artifact) => artifact.repositoryPath);
+  const protectedPaths = protectedProjectPaths(closure.material);
   const scopeError = validateChangedPaths(task, capture.changedPaths, protectedPaths);
   if (scopeError !== null) {
     const failure = validationFailure("V2", "SCOPE_BREACH", scopeError);
@@ -1607,7 +1615,8 @@ export const executeReviewerRun = async (
         ]
           .filter(Boolean)
           .join("\n\n"),
-        runtime.stateRoot,
+        runtime,
+        approval,
         boundMethodForExecutionRun(runtime, run, workItem, task, context),
       );
     if (!runAcceptsFinalization(runtime, run.id, approval.id) || runtime.schedulerStopped) return;

@@ -1,3 +1,5 @@
+import {storeLifecycleRevision, selectLifecycleRevision} from "../src/shell/lifecycle-revisions.ts";
+import {sha256Text} from "../src/shell/runtime.ts";
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -5,8 +7,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RunSchema, type Run } from "../src/core/contracts.ts";
 import { stageRunInteraction } from "../src/core/stage-admission.ts";
-import { stageTemplateForSchema } from "../src/core/work-item-source.ts";
-import { currentFileArtifact } from "../src/daemon/authority.ts";
 import { stopCoordinatorScheduler } from "../src/daemon/coordinator.ts";
 import { appendRunEvent } from "../src/daemon/run.ts";
 import { createCoordinatorRuntime, type CoordinatorRuntime } from "../src/daemon/runtime.ts";
@@ -64,9 +64,12 @@ const fixture = async (variant: Variant) => {
     throw new Error(`Unexpected external request: ${method} ${path}`);
   }, { preconnect: () => { throw new Error("Unexpected external preconnect"); } }));
   fixtures.push({ root, runtime, restore: () => network.mockRestore() });
-  const item = await createWorkItemFromSource(runtime, { projectId: "fixture", schemaId: "change-v3", title: "Human control", concernIds: [] }), targetPath = `docs/order/work-items/${item.id}/research.md`;
-  writeFileSync(join(project, targetPath), stageTemplateForSchema("change-v3", "R1")!); artifactId = (await currentFileArtifact(runtime, item, targetPath, "R1", null)).id;
-  if (variant !== "old-consent") await submitStageDecision(runtime, item.id, { expectedStage: "IDEA", expectedApprovalId: null, expectedDecisionSequence: 0, expectedSourceSha256: item.sourceSha256, expectedRunId: null, expectedRunEventSequence: 0, decision: { tag: "START_RESEARCH" } });
+  const item = await createWorkItemFromSource(runtime, { projectId: "fixture", schemaId: "change-v3", title: "Human control", concernIds: [], body: { outcome: "Human control" } });
+  const researchContent = {authorityRefs: [], body: {narrative: "Research"}, formatVersion: 2} as const;
+  const artifact = {id: "artifact_00000000-0000-4000-8000-000000000083", workItemId: item.id, role: "R1", sha256: sha256Text(JSON.stringify(researchContent))} as const;
+  database.transaction(() => { storeLifecycleRevision(database, artifact, null, researchContent, [item.sourceRevisionId]); selectLifecycleRevision(database, artifact, null); })();
+  artifactId=artifact.id;
+  if (variant !== "old-consent") await submitStageDecision(runtime, item.id, { expectedStage: "IDEA", expectedApprovalId: null, expectedDecisionSequence: 0, expectedSourceRevisionId: item.sourceRevisionId, expectedRunId: null, expectedRunEventSequence: 0, decision: { tag: "START_RESEARCH" } });
   let run: Run | undefined, beforeAssistance = 0;
   if (variant === "old-consent") {
     const baselineCommit = Bun.spawnSync(["git", "-C", project, "rev-parse", "HEAD"]).stdout.toString().trim(), time = "2026-12-16T00:00:00.000Z", hash = `sha256:${"0".repeat(64)}`;
@@ -80,8 +83,8 @@ const fixture = async (variant: Variant) => {
     appendRunEvent(runtime, requirements.id, { tag: "STAGE_STARTED", stage: "R2", mode: "INTERACTIVE", contextHash: hash, entryEventId: entry.id, initialEntry: true }); appendRunEvent(runtime, requirements.id, { tag: "AGENT_MESSAGE_FINAL", text: "Human may return to Research", evidence: [] });
     updateWorkItemLifecycle(database, item.id, { stage: "R2", status: "ACTIVE", outcome: null });
     beforeAssistance = loadRunsForWorkItem(database, item.id).length;
-    await submitStageDecision(runtime, item.id, { expectedStage: "R2", expectedApprovalId: null, expectedDecisionSequence: 0, expectedSourceSha256: item.sourceSha256, expectedRunId: requirements.id, expectedRunEventSequence: 2, decision: { tag: "RETURN", returnTo: "R1", reason: "Human requests a new Research review" } });
-    artifactId = (await currentFileArtifact(runtime, loadWorkItem(database, item.id), targetPath, "R1", null)).id;
+    await submitStageDecision(runtime, item.id, { expectedStage: "R2", expectedApprovalId: null, expectedDecisionSequence: 0, expectedSourceRevisionId: item.sourceRevisionId, expectedRunId: requirements.id, expectedRunEventSequence: 2, decision: { tag: "RETURN", returnTo: "R1", reason: "Human requests a new Research review" } });
+    expect(artifactId).toBe(artifact.id);
     run = loadRunsForWorkItem(database, item.id).at(-1);
   } else run = loadRunsForWorkItem(database, item.id).at(-1);
   const deadline = Date.now() + 5_000;

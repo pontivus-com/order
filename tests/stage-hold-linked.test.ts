@@ -5,7 +5,7 @@ import { selectAdmittedResumeCommand } from "../src/core/stage-admission.ts";
 const time = "2026-12-16T00:00:00.000Z", hash = "sha256:" + "0".repeat(64);
 const workItem = WorkItemSchema.parse({
   id: "work_00000000-0000-4000-8000-000000000001", projectId: "fixture", repositoryRoot: "/tmp/resume-projection", title: "Held request", origin: "CREATED", schemaId: "change-v3",
-  sourcePath: "docs/order/work-items/work_00000000-0000-4000-8000-000000000001/work-request.md", sourceSha256: hash,
+  sourceRevisionId: "artifact_00000000-0000-4000-8000-000000000081",
   derivedFromWorkItemId: null, stage: "R1", status: "BLOCKED", outcome: null, concernIds: [], archived: false, createdAt: time,
 });
 const running = RunSchema.parse({
@@ -27,7 +27,7 @@ const outcome = event({ tag: "STAGE_OUTCOME_PROPOSED", completion: { stage: "R1"
 const decision = event({ tag: "STAGE_DECISION_RECORDED", owningStage: "R1", decision: { tag: "ACCEPT", outcomeEventId: outcome.id, target: { tag: "ARTIFACT", artifactRefId: "artifact_00000000-0000-4000-8000-000000000001" } } }, 4);
 const acceptHold = event({ tag: "STAGE_CONTINUATION_HELD", operation: { tag: "ACCEPT", decisionEventId: decision.id }, classification: "PRECONDITION_FAILED", detail: "Required preparation unavailable", evidence: [] }, 5);
 const accepted = [start, final, outcome, decision, acceptHold];
-const entry = event({ tag: "STAGE_ENTRY_RECORDED", previousEntryEventId: start.id, from: "R1", to: "R1", cause: { tag: "SOURCE_CHANGED", priorSourceSha256: "sha256:" + "1".repeat(64), sourceSha256: hash, saveRequestEventId: null } }, 2);
+const entry = event({ tag: "STAGE_ENTRY_RECORDED", previousEntryEventId: start.id, from: "R1", to: "R1", cause: { tag: "SOURCE_CHANGED", priorSourceRevisionId:"artifact_00000000-0000-4000-8000-000000000082", sourceRevisionId:"artifact_00000000-0000-4000-8000-000000000081", saveRequestEventId: null } }, 2);
 const entryHold = event({ tag: "STAGE_CONTINUATION_HELD", operation: { tag: "ENTRY", entryEventId: entry.id }, classification: "PRECONDITION_FAILED", detail: "Required preparation unavailable", evidence: [] }, 3);
 const unconsumed = [start, entry, entryHold];
 const foreign = [start, final, event(linkedHold.event, 3, other.id)];

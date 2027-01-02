@@ -82,11 +82,11 @@ const fixture = async (retained = false) => {
   }] }) === null) throw new Error("fixture Project instruction CAS failed");
   const network = spyOn(globalThis, "fetch").mockImplementation(Object.assign(externalFetch, { preconnect: () => { throw new Error("Unexpected external preconnect"); } }));
   restoreFetch = () => network.mockRestore();
-  const created = await createWorkItemFromSource(runtime, { projectId: "fixture", schemaId: "change-v3", title: "Start once", concernIds: [] });
+  const created = await createWorkItemFromSource(runtime, { projectId: "fixture", schemaId: "change-v3", title: "Start once", concernIds: [], body: { outcome: "Start once" } });
   updateWorkItemLifecycle(database, created.id, { stage: "R1", status: "ACTIVE", outcome: null });
   const item = loadWorkItem(database, created.id);
   const decisionId = "event_00000000-0000-4000-8000-000000000004";
-  if (!retained) storeWorkItemDecision(database, { id: decisionId, workItemId: item.id, sequence: 1, occurredAt: item.createdAt, sourceSha256: item.sourceSha256,
+  if (!retained) storeWorkItemDecision(database, { id: decisionId, workItemId: item.id, sequence: 1, occurredAt: item.createdAt, sourceRevisionId: item.sourceRevisionId,
     event: { tag: "STAGE_DECISION_RECORDED", owningStage: "IDEA", stageRunEntry: true, decision: { tag: "START_RESEARCH" } } });
   const run = retained ? RunSchema.parse({ id: "run_00000000-0000-4000-8000-000000000001", workItemId: item.id, executionTaskId: null, stage: "R1", mode: "INTERACTIVE", role: "STAGE", triggerEventId: null, status: "RUNNING", attempt: 1, baselineCommit: Bun.spawnSync(["git", "-C", project, "rev-parse", "HEAD"]).stdout.toString().trim(), contextHash: `sha256:${"0".repeat(64)}`, providerSessionId: null, terminalClassification: null, startedAt: "2026-12-16T00:00:00.000Z", endedAt: null }) : null;
   if (run !== null) {
@@ -123,8 +123,8 @@ test("LC-R05 material drift during preparation refuses stale admission", async (
   const before = loadRunEvents(database, run!.id);
   pendingStart = recoverStageContinuation(runtime, item.id);
   await barrier.entered.promise;
-  const source = join(item.repositoryRoot, item.sourcePath);
-  writeFileSync(source, `${readFileSync(source, "utf8")}\nA changed requirement.\n`);
+  const source = join(item.repositoryRoot, "pontivus-order.toml");
+  writeFileSync(source, readFileSync(source,"utf8").replace('projectId = "fixture"', 'projectId = "foreign"'));
   await expect(startStageRun(runtime, item.id, { mode: "INTERACTIVE" })).rejects.toThrow("WORKITEM_MUTATION_IN_PROGRESS");
   expect(loadRunsForWorkItem(database, item.id)).toEqual([run!]);
   barrier.release.resolve();

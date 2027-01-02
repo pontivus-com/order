@@ -25,6 +25,8 @@ export const CreateWorkItem = ({
   onProjectChange,
   onSchemaChange,
   onTitleChange,
+  requestText,
+  onRequestChange,
   onConcernIdsChange,
 }: Readonly<{
   projects: readonly ProjectManifest[];
@@ -32,6 +34,8 @@ export const CreateWorkItem = ({
   projectId: string;
   schemaId: WorkItemSchemaId | "";
   title: string;
+  requestText: string;
+  onRequestChange: (text: string) => void;
   concernIds: readonly string[];
   availableConcernIds: readonly string[];
   derivedFromWorkItem: WorkItem | null;
@@ -44,7 +48,6 @@ export const CreateWorkItem = ({
     (schema) =>
       schema.authoringDefault && (derivedFromWorkItem === null || schema.kind === "CHANGE" || schema.kind === "DEFECT"),
   );
-  const selectedProject = projects.find((project) => project.projectId === projectId) ?? null;
   const parentKind =
     derivedFromWorkItem === null
       ? null
@@ -83,13 +86,6 @@ export const CreateWorkItem = ({
         </>
       )}
 
-      {selectedProject === null ? null : (
-        <div className="order-create-supporting" data-testid="create-work-item-location">
-          <strong>Repository documentation root</strong>
-          <code>{selectedProject.workItems.root}</code>
-        </div>
-      )}
-
       <RadioList
         label="Work item type"
         value={schemaId}
@@ -107,6 +103,16 @@ export const CreateWorkItem = ({
       </RadioList>
 
       <TextInput label="Title" value={title} onChange={onTitleChange} isRequired width="100%" />
+      <label>
+        {schemaId === "change-v3" || schemaId === "defect-v3" ? "Requested outcome" : "Work request"}
+        <textarea
+          rows={5}
+          style={{ width: "100%" }}
+          required
+          value={requestText}
+          onChange={(event) => onRequestChange(event.currentTarget.value)}
+        />
+      </label>
 
       <MultiSelector
         label="Concerns"

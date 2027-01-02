@@ -794,6 +794,7 @@ export const assertAgentInstructionsResolved = async (
   const resolved = new Map<RepositoryPath, ArtifactRef>();
   for (const artifact of resolvedArtifacts) {
     if (
+      !("repositoryPath" in artifact) ||
       artifact.orderSource !== undefined ||
       artifact.authorityLayer !== "P1" ||
       !repositoryPathNamesAgentInstruction(artifact.repositoryPath)

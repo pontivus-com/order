@@ -12,10 +12,12 @@ import {
   type Run,
   type RunEventId,
   type RunEventPayload,
-  RunEventPayloadSchema,
+  type ProviderPayload,
+  ProviderPayloadSchema,
   type RunEventPayloadTag,
   type RunRole,
 } from "../core/contracts.ts";
+import { parseLifecycleJson } from "../core/lifecycle-content.ts";
 import type { RunEventPayloadJsonSchemaOptions } from "../core/provider-contract";
 import {
   assembleReadinessEvents,
@@ -46,7 +48,7 @@ import {
   stopOpenCodeServer,
   terminalPollMillis,
 } from "./opencode.ts";
-import { nowIsoDateTime, sha256Text, sha256TextHex } from "./runtime.ts";
+import { nowIsoDateTime, sha256TextHex } from "./runtime.ts";
 
 export const openCodePromptId = (run: Pick<Run, "id" | "contextHash">, triggeringRunEventId: RunEventId): string =>
   "msg_" +
@@ -494,7 +496,7 @@ const toolClosingFrame = /<\/arg_value:([0-9a-f]{8})><\/tool_call:\1><\/tool_cal
 const parseProviderJsonArray = (text: string): readonly unknown[] => {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(text.replace(toolClosingFrame, ""));
+    parsed = parseLifecycleJson(text.replace(toolClosingFrame, ""));
   } catch (error) {
     throw new SyntaxError("OpenCode assistant output is not JSON", {
       cause: error,
@@ -523,10 +525,10 @@ export type ProviderOutputProjection = Readonly<{
    * role projection and no admittedProposalTuples/qaFindingIds. Only a value
    * that fails canonical encoding may take the one deny-all repair turn; a
    * valid-shaped forbidden-role event is left to contextual admission. */
-  canonicalParseEvent: (value: unknown) => RunEventPayload;
+  canonicalParseEvent: (value: unknown) => ProviderPayload;
   /** Contextual admission parse: foreign tuples/findings fail here, after the
    * repair boundary, as a distinct admission refusal with no repair turn. */
-  parseEvent: (value: unknown) => RunEventPayload;
+  parseEvent: (value: unknown) => ProviderPayload;
 }>;
 
 /** Build the shell projection from Lane A's exact contextual core projection.
@@ -545,8 +547,8 @@ export const providerOutputProjectionForRole = (
     context: Object.freeze({ ...context, admittedEvidenceRefs: context.admittedEvidenceRefs ?? [] }),
     tags: providerTagsForRole(role, context),
     schemaText: providerEventJsonSchemaTextForRole(role, context),
-    canonicalParseEvent: (value: unknown): RunEventPayload => RunEventPayloadSchema.parse(value),
-    parseEvent: (value: unknown): RunEventPayload => providerEventSchemaForRole(role, context).parse(value),
+    canonicalParseEvent: (value: unknown): ProviderPayload => ProviderPayloadSchema.parse(value),
+    parseEvent: (value: unknown): ProviderPayload => providerEventSchemaForRole(role, context).parse(value),
   });
 
 const asProviderOutputProjection = (value: ProviderOutputProjection | RunRole): ProviderOutputProjection =>
@@ -625,7 +627,7 @@ export const parseReadinessResponse = (
   context: RunEventPayloadJsonSchemaOptions,
   promptId: string,
   capture: ReadinessCapture = newReadinessCapture(),
-): readonly RunEventPayload[] => {
+): readonly ProviderPayload[] => {
   const prefix = readinessPrefix(promptId);
   let boundary = text.indexOf("\n" + prefix);
   capture.ambiguous = text.includes("\n");
@@ -658,9 +660,8 @@ export const parseReadinessResponse = (
   capture.reason = "invalid event JSON or duplicate key";
   if (header.includes(undefined)) throw new SyntaxError("invalid Readiness JSON header");
   capture.reason = "missing declared document";
-  const r2 = bodies.find(({ owner }) => owner === "R2");
   try {
-    return assembleReadinessEvents(context, header, bodies, r2 && sha256Text(r2.content));
+    return assembleReadinessEvents(context, header, bodies);
   } catch (error) {
     if (error && typeof error === "object" && "missingReadinessBody" in error && error.missingReadinessBody === true)
       throw new SyntaxError("missing declared Readiness body");
@@ -673,15 +674,15 @@ const parseCanonicalProviderEvents = (
   projection: ProviderOutputProjection,
   promptId: string,
   capture?: ReadinessCapture,
-): readonly RunEventPayload[] =>
+): readonly ProviderPayload[] =>
   isReadiness(projection)
     ? parseReadinessResponse(text, projection.context, promptId, capture)
     : parseProviderJsonArray(text).map((value) => projection.canonicalParseEvent(value));
 
 const validateProviderAdmission = (
   projection: ProviderOutputProjection,
-  events: readonly RunEventPayload[],
-): readonly RunEventPayload[] => {
+  events: readonly ProviderPayload[],
+): readonly ProviderPayload[] => {
   for (const event of events) {
     if (!projection.tags.includes(event.tag)) {
       throw new TypeError(`OpenCode emitted an event not admitted for role ${projection.role}: ${event.tag}`);
@@ -718,7 +719,7 @@ const providerOutputContract = (projection: ProviderOutputProjection, promptId: 
         ? "Return only one complete replacement FINDINGS proposal with its reply."
         : "At most one proposal or one question, never both. For conversation alone emit a nonblank AGENT_MESSAGE_FINAL.",
       "Required proposal fields are tag, rationale, text (nonblank chat reply), evidence ([] unless citing offered evidence), result, edits, deviations and optional registrationRequest, all at the top level. List distinct edits in marker order, [] for CLEAR or registration alone. Edits or registration require FINDINGS. Use deviations: [] unless citing existing conflicts. Each citation is {owner,passage} with a short exact unique quote from that owner's original text. Never return offsets.",
-      "With a proposal, follow the header with the R3 marker and complete review, then one marker and complete document per listed edit owner in order. Without a proposal, omit all documents.",
+      "With a proposal, follow the header with the R3 marker and complete JSON review, then one marker and complete JSON replacement per listed edit owner in order. Without a proposal, omit all documents.",
       "Use only these exact marker lines in this order, skipping unselected owners:",
       ...markers,
       "Separate header, markers and bodies by one LF. Preserve all body bytes, adding a framing LF even after a final newline.",
@@ -1099,12 +1100,12 @@ const requireCorrectionDeadline = (
   return originalStartedAt + productiveTurnTimeoutMillis;
 };
 
-export const runOpenCodeTurn = async (
+export const runOpenCodeTurn = async <R extends RunRole>(
   server: OpenCodeServer,
   sessionID: string,
   run: Pick<Run, "id" | "contextHash">,
   triggeringRunEventId: RunEventId,
-  role: RunRole,
+  role: R,
   task: ExecutionTask | null,
   referenceRoots: readonly string[],
   prompt: string,
@@ -1120,7 +1121,9 @@ export const runOpenCodeTurn = async (
   cancellationSignal?: AbortSignal,
   projection?: ProviderOutputProjection | RunRole,
   originalStartedAt?: number,
-): Promise<readonly RunEventPayload[]> => {
+): Promise<
+  readonly (R extends "STAGE" ? ProviderPayload : Exclude<ProviderPayload, { tag: "ARTIFACT_PROPOSAL_CREATED" }>)[]
+> => {
   const output = asProviderOutputProjection(projection ?? role);
   const correction = output.context.r3Correction === true;
   if (output.role !== role) throw new TypeError("OpenCode projection role differs from admitted Run");
@@ -1153,7 +1156,7 @@ export const runOpenCodeTurn = async (
     }
   };
 
-  let events: readonly RunEventPayload[] | null = null;
+  let events: readonly ProviderPayload[] | null = null;
   let failure: ProviderTurnFailure | null = null;
   let localFailure: ProductiveInvocationClassification | null = null;
   const original = newReadinessCapture();
@@ -1399,5 +1402,9 @@ export const runOpenCodeTurn = async (
   if (events === null) {
     throw new TypeError("OpenCode provider turn completed without canonical events");
   }
-  return events;
+  if (role !== "STAGE" && events.some((event) => event.tag === "ARTIFACT_PROPOSAL_CREATED"))
+    throw new TypeError("Only STAGE can propose lifecycle material");
+  return events as readonly (R extends "STAGE"
+    ? ProviderPayload
+    : Exclude<ProviderPayload, { tag: "ARTIFACT_PROPOSAL_CREATED" }>)[];
 };

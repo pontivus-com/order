@@ -13,7 +13,6 @@ import {
   OrderAuthorityCatalogSchema,
   type RepositoryPath,
 } from "../core/contracts.ts";
-import { pinnedOrderAuthoringRefs } from "../core/work-item-source.ts";
 import { createRegularFileExclusive } from "./file-write.ts";
 import { parseProjectManifestText, repositoryPatternMatches } from "./project.ts";
 import { proveRepositoryRoot, readCommittedFile, readWorkingTreeFile, resolveHeadCommit } from "./repository.ts";
@@ -28,7 +27,7 @@ const deriveCatalog = async (
   read: (path: RepositoryPath) => Promise<Uint8Array>,
 ): Promise<OrderAuthorityCatalog> => {
   const manifest = parseProjectManifestText(decoder.decode(await read("pontivus-order.toml")));
-  for (const ref of [...mandatoryOrderInstallationRefs(), ...pinnedOrderAuthoringRefs()]) {
+  for (const ref of mandatoryOrderInstallationRefs()) {
     if (!Object.hasOwn(orderAuthoritySelectors, ref))
       throw new TypeError(`Missing mandatory Order authority selector: ${ref}`);
   }

@@ -1,5 +1,4 @@
 import { Markdown } from "@astryxdesign/core/Markdown";
-import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 import type { ArtifactProposalCreatedContent } from "../../src/core/contracts.ts";
 import { pinnedMarkdownBlocks } from "../../src/core/markdown-blocks.ts";
@@ -11,7 +10,6 @@ import {
   projectDocumentChange,
 } from "./document-change-presentation.ts";
 import { WorkbenchDisclosure } from "./primitives/WorkbenchDisclosure.tsx";
-import { reviewedDigest } from "./useWorkItemObservation.ts";
 
 const fallbackSegments = (run: ProposalChangeRun): readonly ProposalChangeSegment[] => [
   { kind: run.kind, text: run.text, structural: false },
@@ -110,22 +108,15 @@ export const DocumentChangeView = ({
   );
 };
 
-export const RegistrationChange = ({
-  proposal,
-  eventId,
-}: Readonly<{ proposal: ArtifactProposalCreatedContent; eventId: string }>) => {
+export const RegistrationChange = ({ proposal }: Readonly<{ proposal: ArtifactProposalCreatedContent }>) => {
   const { registration, assessment } = proposal;
-  const unchanged = useQuery({
-    queryKey: ["registeredRequirements", eventId],
-    enabled: !!registration && proposal.role === "R2",
-    queryFn: async () => (await reviewedDigest(new TextEncoder().encode(proposal.content))) === proposal.baseSha256,
-    staleTime: Infinity,
-    retry: false,
-  });
+  const unchanged =
+    proposal.target.kind === "LIFECYCLE" &&
+    proposal.target.expectedBaseRevisionId === proposal.target.candidateRevisionId;
   return registration ? (
     <div className="order-document-change-view" data-testid="registration-change">
-      {(assessment ? !assessment.edits.some((edit) => !edit.revalidate) : unchanged.data) ? (
-        <p>Only the project manifest changes. No WorkItem document is rewritten.</p>
+      {(assessment ? !assessment.edits.some((edit) => !edit.revalidate) : unchanged) ? (
+        <p>Only the project manifest changes. The selected revision is unchanged.</p>
       ) : null}
       <DocumentChangeView format="toml" base={registration.baseContent} content={registration.content} />
       <p>Registration rechecks affected dependencies. Other WorkItems may need a fresh review.</p>

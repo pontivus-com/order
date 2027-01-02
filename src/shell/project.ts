@@ -33,7 +33,6 @@ import {
 import { resolveConcernIds } from "../core/governance.ts";
 import { proveRepositoryRoot, readWorkingTreeFile } from "./repository.ts";
 import { sha256, sha256Text } from "./runtime.ts";
-import { assertWorkItemsDirectory } from "./work-item-source.ts";
 
 const authorityLayers = ["p1", "p2", "p3", "p4", "p5", "p6"] as const;
 
@@ -90,7 +89,6 @@ export const readProjectManifestSnapshot = (
   assertNoConflictingGovernedManifest(repositoryRoot);
   const bytes = readWorkingTreeFile(repositoryRoot, canonicalProjectManifestFilename);
   const manifest = parseProjectManifestText(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes));
-  assertWorkItemsDirectory(repositoryRoot, manifest.workItems.root);
   return { manifest, sha256: sha256(bytes) };
 };
 
@@ -263,7 +261,6 @@ export const inspectProjectManifestBootstrap = async (
   }
   const text = bootstrapProjectManifestText(repositoryRoot);
   const manifest = parseProjectManifestText(text);
-  assertWorkItemsDirectory(repositoryRoot, manifest.workItems.root);
   await validateProjectManifestResolution(repositoryRoot, manifest);
   return { manifest, sha256: sha256Text(text) };
 };

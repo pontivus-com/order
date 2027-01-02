@@ -1,3 +1,4 @@
+import {seedRevisions} from "./stage-command-save.test.ts";
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -5,7 +6,6 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { selectProjectEffectiveMethod } from "../src/core/agent-instructions.ts";
 import { ProviderPreparedRequestSchema, ProviderSubmissionSchema, RunEventSchema, RunSchema, WorkItemSchema, type RunEventPayload } from "../src/core/contracts.ts";
-import { renderWorkItemSourceMarkdown } from "../src/core/work-item-source.ts";
 import { recoverInterruptedRuns, stopCoordinatorScheduler } from "../src/daemon/coordinator.ts";
 import { appendRunEvent } from "../src/daemon/run.ts";
 import { recordInstructionBinding, toProjectMethod } from "../src/daemon/instruction-binding.ts";
@@ -69,12 +69,10 @@ const fixture = (mode: "OPEN" | "QUESTION" | "PROCESSING" | "DELIVERY_RETURN", c
     projectId: "fixture", repositoryRoot, defaultModel: { providerID: "fixture", id: "fixture" }, assignmentOverrides: [], assignmentModels: [], promptOverrides: [], skillOverrides: [],
   }] });
   if (instructions === null) throw new Error("fixture instruction CAS failed");
-  const markdown = renderWorkItemSourceMarkdown({ formatVersion: 1, id: workId, projectId: "fixture", concernIds: [], schemaId: "change-v3" }, "Retained dialogue");
-  const sourcePath = `docs/order/work-items/${workId}/work-request.md`; mkdirSync(dirname(join(repositoryRoot, sourcePath)), { recursive: true }); writeFileSync(join(repositoryRoot, sourcePath), markdown);
-  const item = WorkItemSchema.parse({ id: workId, projectId: "fixture", repositoryRoot, title: "Retained dialogue", origin: "CREATED", schemaId: "change-v3", sourcePath, sourceSha256: sha256Text(markdown), derivedFromWorkItemId: null, stage: "R1", status: "ACTIVE", outcome: null, concernIds: [], archived: false, createdAt: time });
+  const item = WorkItemSchema.parse({ id: workId, projectId: "fixture", repositoryRoot, title: "Retained dialogue", origin: "CREATED", schemaId: "change-v3", sourceRevisionId: "artifact_00000000-0000-4000-8000-000000000081", derivedFromWorkItemId: null, stage: "R1", status: "ACTIVE", outcome: null, concernIds: [], archived: false, createdAt: time });
   const run = RunSchema.parse({ id: runId, workItemId: workId, executionTaskId: null, stage: "R1", mode: "INTERACTIVE", role: "STAGE", triggerEventId: null, status: mode === "DELIVERY_RETURN" ? "CANCELLED" : mode === "QUESTION" ? "WAITING_FOR_INPUT" : "RUNNING", attempt: 1, baselineCommit, contextHash: hash, providerSessionId: mode === "DELIVERY_RETURN" ? null : "retained-session", terminalClassification: null, startedAt: time, endedAt: mode === "DELIVERY_RETURN" ? time : null });
-  storeWorkItem(database, item); storeRun(database, run);
-  if (mode !== "PROCESSING") storeWorkItemDecision(database, { id: humanId, workItemId: workId, sequence: 1, occurredAt: time, sourceSha256: item.sourceSha256, event: { tag: "STAGE_DECISION_RECORDED", owningStage: "IDEA", decision: { tag: "START_RESEARCH" } } });
+  database.transaction(() => storeWorkItem(database, item, { formatVersion: 2, projectId: "fixture", schemaId: "change-v3", title: "Retained dialogue", concernIds: [], body: { outcome: "Retained dialogue" } }))(); storeRun(database, run);
+  if (mode !== "PROCESSING") storeWorkItemDecision(database, { id: humanId, workItemId: workId, sequence: 1, occurredAt: time, sourceRevisionId: item.sourceRevisionId, event: { tag: "STAGE_DECISION_RECORDED", owningStage: "IDEA", decision: { tag: "START_RESEARCH" } } });
   const trigger = record(runtime, { tag: "STAGE_STARTED", stage: "R1", mode: "INTERACTIVE", contextHash: hash, ...(currentPolicy ? mode === "PROCESSING" ? { entryEventId: "event_00000000-0000-4000-8000-000000000001", initialEntry: true } : { entryEventId: null, initialEntry: false, humanDecisionId: humanId } : {}) });
   const selected = selectProjectEffectiveMethod({ config: instructions.configuration, kind: "CHANGE", stage: "R1", role: "STAGE", qa: false, projectId: "fixture", repositoryRoot, concernIds: [], sha256Text });
   const binding = recordInstructionBinding(runtime, run, { workItemId: workId, approvalId: null, executionTaskId: null, baselineCommit, configurationSha256: instructions.sha256, projectId: "fixture", repositoryRoot, origin: "NEW_STAGE", methods: [toProjectMethod(selected.method, item, [])] });
@@ -82,16 +80,13 @@ const fixture = (mode: "OPEN" | "QUESTION" | "PROCESSING" | "DELIVERY_RETURN", c
   if (mode === "DELIVERY_RETURN") {
     const approvalId = "approval_00000000-0000-4000-8000-000000000001", taskId = "task_00000000-0000-4000-8000-000000000001";
     const planId = "artifact_00000000-0000-4000-8000-000000000001", readinessId = "artifact_00000000-0000-4000-8000-000000000002";
-    for (const [id, role, name] of [[planId, "PLAN", "implementation-plan.md"], [readinessId, "R3", "readiness-review.md"]] as const) {
-      const repositoryPath = `docs/order/work-items/${workId}/${name}`; writeFileSync(join(repositoryRoot, repositoryPath), "Retained signed material\n");
-      storeArtifact(database, { id, workItemId: workId, repositoryPath, role, authorityLayer: null, sha256: sha256Text("Retained signed material\n"), gitCommit: baselineCommit });
-    }
+    seedRevisions(database,item,"R3",{PLAN:planId,R3:readinessId});
     storeApproval(database, { id: approvalId, workItemId: workId, baselineCommit, packageHash: hash, planArtifactRefId: planId, r3ArtifactRefId: readinessId, sourceSha256: hash, approvedBy: "Fixture human", approvedAt: time });
     storeExecutionTask(database, { id: taskId, approvalId, planTaskId: "task", objective: "Retained task", dependsOn: [], scope: ["src/**"], exclusions: [], acceptanceRefs: ["FIXTURE-FR"], changeSurface: ["src/main.ts"], gateIds: ["gate"], authorityRefs: ["FIXTURE-FR"], concernIds: ["fixture"], state: "BLOCKED" });
     const delivery = RunSchema.parse({ ...run, id: "run_00000000-0000-4000-8000-000000000002", stage: "EXECUTION", mode: "UNATTENDED", role: "BUILDER", executionTaskId: taskId }); storeRun(database, delivery);
-    const evidence = writeRunEvidence(runtime, delivery.id, "source-return.json", new TextEncoder().encode(JSON.stringify({ priorSourceSha256: hash, sourceSha256: item.sourceSha256 })), "application/json");
+    const evidence = writeRunEvidence(runtime, delivery.id, "source-return.json", new TextEncoder().encode(JSON.stringify({ priorSourceRevisionId: "artifact_00000000-0000-4000-8000-000000000082", sourceRevisionId: "artifact_00000000-0000-4000-8000-000000000081" })), "application/json");
     appendRunEvent(runtime, delivery.id, { tag: "STAGE_ENTRY_RECORDED", previousEntryEventId: null, from: "EXECUTION", to: "R1", cause: { tag: "SIGNED_RETURN", approvalId, reason: "SOURCE_AUTHORITY_CHANGED", controllingRunEventId: null, candidateReviewEventId: null, evidence: [evidence] } });
-    storeWorkItemDecision(database, { id: "event_00000000-0000-4000-8000-000000000091", workItemId: workId, sequence: 2, occurredAt: time, sourceSha256: item.sourceSha256, event: { tag: "STAGE_DECISION_RECORDED", owningStage: "EXECUTION", decision: { tag: "RETURN", returnTo: "R1", reason: "Human reanalysis" } } });
+    storeWorkItemDecision(database, { id: "event_00000000-0000-4000-8000-000000000091", workItemId: workId, sequence: 2, occurredAt: time, sourceRevisionId: item.sourceRevisionId, event: { tag: "STAGE_DECISION_RECORDED", owningStage: "EXECUTION", decision: { tag: "RETURN", returnTo: "R1", reason: "Human reanalysis" } } });
   }
   const network = spyOn(globalThis, "fetch").mockImplementation(Object.assign(externalFetch, { preconnect: () => { throw new Error("Unexpected external preconnect"); } })); restoreFetch = () => network.mockRestore();
   return { runtime, item, run, trigger, binding };

@@ -28,7 +28,7 @@ import { WorkbenchReview, type WorkbenchReviewProps } from "./primitives/Workben
 import { WorkbenchStatus } from "./primitives/WorkbenchStatus.tsx";
 import { invalidateWorkbenchMutation, workbenchQueryKeys } from "./query-keys.ts";
 import { eventEvidence } from "./run-event-presentation.ts";
-import type { SubmittedSaveIdentity } from "./useWorkItemCommands.ts";
+
 import {
   acceptanceRoundEntries,
   connectivityNoticeRequired,
@@ -90,7 +90,7 @@ export const AcceptanceWorkspace = ({
   onOpenEvidence: (selection: EvidenceSelection, focusId?: string) => void;
   onOpenDocument: (artifactId: ArtifactRef["id"], focusId?: string) => void;
   onOpenAttempt: (taskId: string, runId: string, focusId?: string) => void;
-  onMutationError: (error: unknown, settled?: boolean, submission?: SubmittedSaveIdentity) => void;
+  onMutationError: (error: unknown, settled?: boolean) => void;
 }>) => {
   const queryClient = useQueryClient();
   const { approval, history, round, latest, visibleHistory } = resolveAcceptanceSelection(
@@ -238,10 +238,10 @@ export const AcceptanceWorkspace = ({
         resolved.length !== 1 ||
         artifact === undefined ||
         artifact.workItemId !== workItem.id ||
-        artifact.gitCommit !== approval.baselineCommit ||
         artifact.role !== "GOVERNANCE" ||
         !artifacts.some(
           (value) =>
+            "repositoryPath" in value &&
             value.id === artifact.id &&
             value.repositoryPath === artifact.repositoryPath &&
             value.sha256 === artifact.sha256 &&
@@ -404,9 +404,7 @@ export const AcceptanceWorkspace = ({
     setPending(true);
     setFeedback(null);
     try {
-      if (decision.tag === "RECONCILE_SOURCE") {
-        await api.reconcileAcceptanceSource(workItem.id, approval.id, reviewSequence);
-      } else if (decision.tag === "RECONCILE_AUTHORITY") {
+      if (decision.tag === "RECONCILE_AUTHORITY") {
         await api.reconcileWorkItemAuthority(workItem.id, {
           expectedApprovalId: approval.id,
           expectedReviewSequence: reviewSequence,
@@ -505,7 +503,7 @@ export const AcceptanceWorkspace = ({
           tone: "info",
           description: "An exact signed defect is being corrected and retested.",
         };
-      case "RECONCILE_SOURCE":
+
       case "RECONCILE_AUTHORITY":
         return {
           label: "Authority changed",
@@ -548,10 +546,10 @@ export const AcceptanceWorkspace = ({
           }}
         />
       );
-    if (decision.tag === "RECONCILE_SOURCE" || decision.tag === "RECONCILE_AUTHORITY")
+    if (decision.tag === "RECONCILE_AUTHORITY")
       return (
         <WorkbenchAction
-          label={decision.tag === "RECONCILE_SOURCE" ? "Return to Research" : "Return to governing owner"}
+          label={"Return to governing owner"}
           testId="qa-reconcile"
           tone="primary"
           loading={pending}
@@ -1019,7 +1017,7 @@ export const AcceptanceWorkspace = ({
       <WorkbenchConfirmation
         kind="safety"
         open={confirmRecovery}
-        title={decision.tag === "RECONCILE_SOURCE" ? "Return to Research" : "Return to governing owner"}
+        title={"Return to governing owner"}
         description="This is a classified governed return. Successful task and QA evidence is retained; the current Approval is retired and fresh sign-off is required."
         confirmLabel="Return to governing owner"
         pending={pending}

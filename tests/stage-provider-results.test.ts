@@ -16,7 +16,7 @@ const prior = [event({
   tag: "STAGE_STARTED", stage: "R1", mode: "INTERACTIVE", contextHash: run.contextHash,
   entryEventId: "event_00000000-0000-4000-8000-000000000001", initialEntry: true,
 }, 1)];
-const telemetry: readonly RunEventPayload[] = [
+const telemetry: readonly Exclude<RunEventPayload,{tag:"ARTIFACT_PROPOSAL_CREATED"}>[] = [
   { tag: "PROVIDER_DIAGNOSTICS_RECORDED", evidence: [] },
   { tag: "AGENT_ACTIVITY_RECORDED", category: "READING", summary: "Reading supplied material", resource: null },
   { tag: "OBSERVATION_RECORDED", title: "Observed", detail: "Material inspected", evidence: [] },
@@ -24,7 +24,7 @@ const telemetry: readonly RunEventPayload[] = [
 
 test("LC-B01 telemetry alone cannot open or advance a stage", () => {
   const before = structuredClone({ run, prior });
-  const invalid: readonly (readonly RunEventPayload[])[] = [[], ...telemetry.map(payload => [payload]), telemetry, [{ tag: "AGENT_MESSAGE_FINAL", text: " \n\t", evidence: [] }]];
+  const invalid: readonly (typeof telemetry)[] = [[], ...telemetry.map(payload => [payload]), telemetry, [{ tag: "AGENT_MESSAGE_FINAL", text: " \n\t", evidence: [] }]];
   for (const payloads of invalid) {
     expect(() => validateStageProviderTurn(run, prior, payloads), JSON.stringify(payloads)).toThrow(TypeError);
     const history = [...prior, ...payloads.map((payload, index) => event(payload, index + 2))];

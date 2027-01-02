@@ -1,6 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Run, WorkItem } from "../../src/core/contracts.ts";
-
 import {
   type DraftHeadInput,
   deriveProposalDecision,
@@ -8,14 +7,15 @@ import {
   type StageRunInteraction,
   stageProposalDecisionIsCurrent,
 } from "../../src/core/stage-admission";
-import { DocumentChangeView, RegistrationChange } from "./DocumentChangeView.tsx";
+import { RegistrationChange } from "./DocumentChangeView.tsx";
+import { ProposalContent } from "./DocumentWorkspace.tsx";
 import * as api from "./http.ts";
 import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
 import { WorkbenchNotice } from "./primitives/WorkbenchNotice.tsx";
 import { WorkbenchReview } from "./primitives/WorkbenchReview.tsx";
 import { WorkbenchState } from "./primitives/WorkbenchState.tsx";
 import { invalidateWorkbenchMutation, workbenchQueryKeys } from "./query-keys.ts";
-import type { SubmittedSaveIdentity } from "./useWorkItemCommands.ts";
+
 import { useProposalEligibility } from "./useWorkItemObservation.ts";
 import {
   connectivityNoticeRequired,
@@ -97,7 +97,7 @@ export const ProposalReview = ({
   mutationsDisabled?: boolean;
   onBack: () => void;
   onDecisionSettled: () => void;
-  onMutationError?: (error: unknown, settled?: boolean, submission?: SubmittedSaveIdentity) => void;
+  onMutationError?: (error: unknown, settled?: boolean) => void;
 }>) => {
   const queryClient = useQueryClient();
   const eventsQuery = useQuery({
@@ -209,7 +209,10 @@ export const ProposalReview = ({
   // against the exact pinned base. No model-authored patch syntax is parsed and
   // no read authority is added; a base that could not be read simply leaves the
   // complete proposed document inspectable without claimed change markers.
-  const baseBytes = proposal.baseSha256 === null ? null : targetQuery.data;
+  const baseBytes =
+    (proposal.target.kind === "PROJECT" ? proposal.target.baseSha256 : proposal.target.expectedBaseRevisionId) === null
+      ? null
+      : targetQuery.data;
   const base = baseBytes === undefined || baseBytes === null ? baseBytes : decodeBase(baseBytes);
 
   const adoptionRequested = proposalDecisionMatchesPhase(currentDecision, selection.eventId, "ADOPTION_IN_PROGRESS");
@@ -264,10 +267,8 @@ export const ProposalReview = ({
                     }
                   />
                 ) : null}
-                <DocumentChangeView content={proposal.content} base={base} />
-                {proposal.registration ? (
-                  <RegistrationChange key={selection.eventId} eventId={selection.eventId} proposal={proposal} />
-                ) : null}
+                <ProposalContent proposal={proposal} workItem={workItem} base={base} />
+                {proposal.registration ? <RegistrationChange key={selection.eventId} proposal={proposal} /> : null}
               </>
             ),
           },

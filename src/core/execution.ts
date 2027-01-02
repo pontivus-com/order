@@ -1,10 +1,4 @@
 import {
-  authorityDispositionOwnerRefs,
-  isDeliverySchema,
-  stageDocumentAuthorityRefs,
-  validateStageDocumentStructure,
-} from "./work-item-source.ts";
-import {
   type Approval,
   type ApprovalId,
   type ArtifactRef,
@@ -33,13 +27,15 @@ import {
   type RunTerminalClassification,
   type Sha256,
   type SignedTaskBlock,
-  SignedTaskBlockSchema,
   type ValidationClassification,
   type WorkItem,
   type WorkItemId,
   type WorkItemSchemaId,
   type WorkOutcome,
 } from "./contracts.ts";
+import { requirementOwners } from "./governance.ts";
+import { decodeLifecycleContent, PlanContentSchema, parseLifecycleJson } from "./lifecycle-content.ts";
+import { isDeliverySchema } from "./work-item-source.ts";
 
 export const successfulTaskStates: ReadonlySet<ExecutionTaskState> = new Set(["CANDIDATE_DONE", "ALREADY_SATISFIED"]);
 
@@ -101,6 +97,28 @@ export const materializeExecutionTasks = (
       state: "TODO",
     };
   });
+};
+
+export const reconstructSignedTasks = (
+  approvalId: ApprovalId,
+  schemaId: WorkItemSchemaId,
+  planBytes: Uint8Array,
+  rows: readonly Pick<ExecutionTask, "id" | "planTaskId" | "state">[],
+): readonly ExecutionTask[] => {
+  const block = admitSignedTaskBlockForSchema(schemaId, parseSignedTaskBlockFromPlan(planBytes));
+  const byPlanId = new Map(rows.map((row) => [row.planTaskId, row]));
+  if (rows.length !== block.tasks.length || byPlanId.size !== rows.length)
+    throw new TypeError("Materialized execution tasks do not match signed PLAN membership");
+  const members = block.tasks.map((task) => {
+    const member = byPlanId.get(task.id);
+    if (!member) throw new TypeError("Missing signed PLAN member " + task.id);
+    return member;
+  });
+  return materializeExecutionTasks(
+    approvalId,
+    block,
+    members.map((member) => member.id),
+  ).map((task, index) => ({ ...task, state: members[index].state }));
 };
 
 export const dependencyIsSatisfied = (state: ExecutionTaskState): boolean => successfulTaskStates.has(state);
@@ -625,29 +643,11 @@ export const isDeterministicTaskBlockFailure = (error: unknown): error is Determ
   error.deterministicTaskBlockFailure === deterministicTaskBlockFailureCode;
 
 export const parseSignedPlan = (planBytes: Uint8Array) => {
-  const planText = utf8Decoder.decode(planBytes);
-  const matches = [...planText.matchAll(/^[ \t]*```order-tasks[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*```[ \t]*$/gm)];
-  if (matches.length !== 1 || matches[0]?.[1] === undefined) {
-    throw deterministicTaskBlockFailure("signed PLAN must contain exactly one order-tasks block");
-  }
-
-  let parsed: unknown;
   try {
-    parsed = JSON.parse(matches[0][1]);
+    return PlanContentSchema.parse(parseLifecycleJson(utf8Decoder.decode(planBytes))).body;
   } catch (error) {
-    throw deterministicTaskBlockFailure("order-tasks block must contain valid JSON", error);
+    throw deterministicTaskBlockFailure("Invalid PLAN revision, task block or criterion bindings", error);
   }
-  let taskBlock: SignedTaskBlock;
-  try {
-    taskBlock = SignedTaskBlockSchema.parse(parsed);
-  } catch (error) {
-    throw deterministicTaskBlockFailure("signed task block schema is not deterministically valid", error);
-  }
-  const match = matches[0]!;
-  return {
-    taskBlock,
-    prose: `${planText.slice(0, match.index)}\n${planText.slice(match.index + match[0].length)}`,
-  };
 };
 
 export const parseSignedTaskBlockFromPlan = (planBytes: Uint8Array) => parseSignedPlan(planBytes).taskBlock;
@@ -662,26 +662,32 @@ export const requirementCoverageGaps = (
   missingRows: readonly string[] = [],
 ): readonly ReadinessGap[] => {
   if (!isDeliverySchema(schemaId)) return [];
-  validateStageDocumentStructure(schemaId, "R2", requirements);
-  const keys = new Set([...authorityDispositionOwnerRefs(schemaId, "R2", requirements), ...missingRows]);
+  const body = decodeLifecycleContent("R2", schemaId, requirements).body;
   const gaps: ReadinessGap[] = [];
-  const compare = (owner: "DESIGN" | "PLAN", refs: readonly AuthorityRef[]) => {
-    const declared = new Set(refs);
-    for (const key of keys) if (!declared.has(key)) gaps.push({ owner, code: "COVERAGE_REQUIRED", key });
-  };
   if (design !== undefined) {
-    validateStageDocumentStructure(schemaId, "DESIGN", design);
-    compare("DESIGN", stageDocumentAuthorityRefs(schemaId, "DESIGN", design));
+    const declared = new Set(decodeLifecycleContent("DESIGN", schemaId, design).authorityRefs);
+    for (const key of new Set([...requirementOwners(body), ...missingRows]))
+      if (!declared.has(key)) gaps.push({ owner: "DESIGN", code: "COVERAGE_REQUIRED", key });
   }
   if (plan !== undefined) {
-    validateStageDocumentStructure(schemaId, "PLAN", plan.prose);
-    const tasks = plan.taskBlock.tasks;
-    compare(
-      "PLAN",
-      tasks.length === 0
-        ? stageDocumentAuthorityRefs(schemaId, "PLAN", plan.prose)
-        : tasks.flatMap((task) => [...task.authorityRefs, ...task.acceptanceRefs]),
-    );
+    const coverage = new Map(plan.coverage.map((row) => [row.requirementId, row]));
+    const tasks = new Map(plan.taskBlock.tasks.map((task) => [task.id, task]));
+    for (const { id, disposition } of body.requirements) {
+      const row = coverage.get(id);
+      coverage.delete(id);
+      if (!row) gaps.push({ owner: "PLAN", code: "COVERAGE_REQUIRED", key: id });
+      else if (row.kind === "DELEGATED" && disposition.kind !== "LOCAL") {
+        const linked = row.bindings.some(({ taskId }) => {
+          const task = tasks.get(taskId);
+          return (
+            task?.authorityRefs.includes(disposition.authorityRef) ||
+            task?.acceptanceRefs.includes(disposition.authorityRef)
+          );
+        });
+        if (!linked) gaps.push({ owner: "PLAN", code: "COVERAGE_REQUIRED", key: id });
+      }
+    }
+    for (const key of coverage.keys()) gaps.push({ owner: "PLAN", code: "COVERAGE_REQUIRED", key });
   }
   return gaps;
 };
@@ -696,7 +702,7 @@ export const requireRequirementCoverage = (
   if (!gaps.length) return;
   const owner = gaps[0].owner;
   const omitted = gaps.filter((gap) => gap.owner === owner).map((gap) => gap.key);
-  const message = owner + " omits applicable requirement keys: " + omitted.join(", ");
+  const message = owner + " has invalid requirement coverage: " + omitted.join(", ");
   throw owner === "PLAN" ? deterministicTaskBlockFailure(message) : new TypeError(message);
 };
 
@@ -870,13 +876,7 @@ export const executionTaskActionIsAdmitted = (
   }
 };
 
-/** P6 §38.1/§12: readiness and sign-off bind exact canonical identities. The
- * conformed R3 output, its applicable conformed PLAN dependency, the original
- * conformed material closure and the committed rematerialized closure are
- * distinct identity domains. The producer proves the committed bytes and the
- * one-to-one conformed -> committed correspondence; this pure owner admits
- * only those exact proved facts. Semantic criterion adequacy is R3's independent
- * determination, not a gate-count, path-overlap or criterion-registry proxy. */
+// Plan and review retain the same immutable identities through Approval.
 type ConformedArtifactIdentity = Readonly<{ id: string; role: ArtifactRef["role"]; sha256: Sha256 }>;
 
 export type CriterionVerificationSignoff = Readonly<{
@@ -888,13 +888,6 @@ export type CriterionVerificationSignoff = Readonly<{
   conformedR3: ConformedArtifactIdentity;
   conformedPlan: ConformedArtifactIdentity;
   conformedClosureArtifactRefIds: readonly string[];
-  committedR3: ConformedArtifactIdentity;
-  committedPlan: ConformedArtifactIdentity;
-  committedClosureArtifactRefIds: readonly string[];
-  /** Proved conformed ArtifactRefId -> committed ArtifactRefId correspondence,
-   * built from the actual committed-byte rematerialization, never re-derived
-   * here from path/hash equality. */
-  rematerializedFrom: ReadonlyMap<string, string>;
   baselineCommit: string;
   resolvedAcceptanceRefs: ReadonlySet<AuthorityRef>;
   workItemSourceBound: boolean;
@@ -902,17 +895,14 @@ export type CriterionVerificationSignoff = Readonly<{
 
 export const assertCriterionVerificationSufficiency = (input: CriterionVerificationSignoff): void => {
   const conformed = [input.conformedR3, input.conformedPlan];
-  const committed = [input.committedR3, input.committedPlan];
-  for (const identity of [...conformed, ...committed]) {
+  for (const identity of conformed) {
     if (identity.id.length === 0 || identity.sha256.length === 0) {
-      throw deterministicTaskBlockFailure("criterion verification requires exact conformed and committed identities");
+      throw deterministicTaskBlockFailure("criterion verification requires exact conformed identities");
     }
   }
   if (
     input.conformedR3.role !== "R3" ||
     input.conformedPlan.role !== "PLAN" ||
-    input.committedR3.role !== "R3" ||
-    input.committedPlan.role !== "PLAN" ||
     input.baselineCommit.length === 0 ||
     !input.workItemSourceBound
   ) {
@@ -920,9 +910,6 @@ export const assertCriterionVerificationSufficiency = (input: CriterionVerificat
       "criterion verification requires exact current PLAN/R3 roles, baseline and source binding",
     );
   }
-  // The exact applicable conformed PLAN dependency and the conformed R3 output
-  // are both members of the original conformed closure. The committed domain is
-  // checked separately through the proved rematerialization mapping.
   if (
     !input.conformedClosureArtifactRefIds.includes(input.conformedR3.id) ||
     !input.conformedClosureArtifactRefIds.includes(input.conformedPlan.id)
@@ -932,35 +919,11 @@ export const assertCriterionVerificationSufficiency = (input: CriterionVerificat
     });
   }
   const conformedIds = new Set(input.conformedClosureArtifactRefIds);
-  const committedIds = new Set(input.committedClosureArtifactRefIds);
   if (
     conformedIds.size !== input.conformedClosureArtifactRefIds.length ||
-    committedIds.size !== input.committedClosureArtifactRefIds.length ||
-    input.rematerializedFrom.size !== conformedIds.size ||
-    committedIds.size !== conformedIds.size
-  ) {
-    throw Object.assign(new TypeError("committed closure cannot correspond one-to-one to the conformed closure"), {
-      defect: true as const,
-    });
-  }
-  const mappedCommitted = new Set<string>();
-  for (const conformedId of conformedIds) {
-    const committedId = input.rematerializedFrom.get(conformedId);
-    if (committedId === undefined || !committedIds.has(committedId) || mappedCommitted.has(committedId)) {
-      throw Object.assign(new TypeError("conformed material lacks a unique committed rematerialization identity"), {
-        defect: true as const,
-      });
-    }
-    mappedCommitted.add(committedId);
-  }
-  if (
-    input.rematerializedFrom.get(input.conformedR3.id) !== input.committedR3.id ||
-    input.rematerializedFrom.get(input.conformedPlan.id) !== input.committedPlan.id
-  ) {
-    throw Object.assign(new TypeError("committed R3/PLAN identities are not the rematerialized conformed roots"), {
-      defect: true as const,
-    });
-  }
+    input.conformedR3.id === input.conformedPlan.id
+  )
+    throw new TypeError("duplicate signed closure identity");
   const taskIds = new Set<string>();
   for (const task of input.tasks) {
     if (task.id.length === 0 || taskIds.has(task.id))

@@ -1,11 +1,11 @@
 import {
   admitCurrentAcceptanceIdentity,
   admitHeldAcceptanceIdentity,
+  type CandidateProofFacts,
   candidateFindingDispositions,
   candidateMembershipCanonicalJson,
   candidateSubmissionEvents,
   candidateTestCopyIsAdmitted,
-  type CandidateProofFacts,
   currentQaReviewRequest,
   currentQaRound,
   deriveAcceptanceDecision,
@@ -26,15 +26,14 @@ import {
   type RunEventId,
   type WorkItemId,
 } from "../core/contracts.ts";
-import { discardCandidateTestCopy, prepareCandidateTestCopy as replayTestCopy } from "../shell/candidate-workspace.ts";
 import {
   aggregateTaskCompletion,
   criterionCitationFailure,
   criterionProofEligibility,
   criterionProofIsAdmitted,
 } from "../core/execution.ts";
-import { validatePayloadEvidence } from "./run-evidence.ts";
 import { routeApprovalStale } from "../core/lifecycle.ts";
+import { discardCandidateTestCopy, prepareCandidateTestCopy as replayTestCopy } from "../shell/candidate-workspace.ts";
 import { productiveInvocationFailureClassification } from "../shell/opencode.ts";
 import { sha256Text } from "../shell/runtime.ts";
 import { loadCandidateReviewEvents } from "../shell/sqlite.ts";
@@ -45,6 +44,7 @@ import {
   observeCandidateReviewHistory,
   signedCriterionResolver,
   signedManifestForClosure,
+  sourceMatchesApproval,
   taskRowsForApproval,
   verifyApprovalClosureBytes,
   verifyRetainedCandidateEvidence,
@@ -57,13 +57,14 @@ import {
   staleAuthorityFailure,
   staleAuthorityOwnerForFailure,
 } from "./authority.ts";
+import { loadCandidateCapture } from "./execution-candidate.ts";
 import { listRunEvents, listRuns } from "./run.ts";
+import { validatePayloadEvidence } from "./run-evidence.ts";
 import {
   type CoordinatorRuntime,
   rethrowUnprovedInfrastructureFailure,
   withWorkItemOperatorMutation,
 } from "./runtime.ts";
-import { loadCandidateCapture } from "./execution-candidate.ts";
 import { isSourceBoundaryFailure } from "./source-observation";
 import { currentWorkItemSource } from "./work-item-source.ts";
 
@@ -366,14 +367,14 @@ export const observeCurrentCandidateReview = async (
   };
   try {
     const source = await currentWorkItemSource(runtime, workItemId);
-    if (source.sha256 !== approval.sourceSha256) {
+    if (!sourceMatchesApproval(runtime, approval, source.artifactRef)) {
       throw acceptanceObservationFailure("SOURCE_AUTHORITY_STALE", "signed WorkItem source changed");
     }
     const freshness = await approvalFreshness(runtime, approval);
     if (!freshness.fresh) {
       // A source change during material inspection must not become material R1.
       const currentSource = await currentWorkItemSource(runtime, workItemId);
-      if (currentSource.sha256 !== approval.sourceSha256)
+      if (!sourceMatchesApproval(runtime, approval, currentSource.artifactRef))
         throw acceptanceObservationFailure("SOURCE_AUTHORITY_STALE", "signed WorkItem source changed");
       throw staleAuthorityFailure(routeApprovalStale(freshness.changedOwners), "signed material authority changed");
     }

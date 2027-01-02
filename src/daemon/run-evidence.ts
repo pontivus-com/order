@@ -5,6 +5,7 @@ import {
   type CandidateReviewEvent,
   EvidencePathSchema,
   type EvidenceRef,
+  type GitCommit,
   evidenceRefsInPayload,
   HISTORICAL_PROVENANCE_PATH,
   type HistoricalRunProvenanceV1,
@@ -15,6 +16,7 @@ import {
   type RunEvent,
   type RunEventId,
   type RunEventPayload,
+  type ProviderPayload,
   RunEventPayloadSchema,
   type RunId,
   Sha256Schema,
@@ -22,7 +24,7 @@ import {
   type StageProviderBatchRejectionCode,
   type WorkItem,
 } from "../core/contracts.ts";
-import { readArtifactBytes, verifyOrderAuthorityBytes } from "../shell/authority-bytes.ts";
+import { approvedBytes, readArtifactBytes, verifyOrderAuthorityBytes } from "../shell/authority-bytes.ts";
 import { productiveInvocationFailure } from "../shell/opencode.ts";
 import { observeRunEvidenceBytes, sha256, writeRunEvidenceBytes } from "../shell/runtime.ts";
 import {
@@ -159,7 +161,11 @@ export const offeredProviderEvidence = (
   return exact;
 };
 
-export const validatePayloadEvidence = (runtime: CoordinatorRuntime, runId: RunId, payload: RunEventPayload): void => {
+export const validatePayloadEvidence = (
+  runtime: CoordinatorRuntime,
+  runId: RunId,
+  payload: RunEventPayload | ProviderPayload,
+): void => {
   for (const ref of evidenceRefsInPayload(payload)) {
     readEvidenceRef(runtime, runId, ref);
   }
@@ -169,7 +175,7 @@ export const validatePayloadEvidence = (runtime: CoordinatorRuntime, runId: RunI
 export const confirmProviderResultEvidence = (
   runtime: CoordinatorRuntime,
   run: Run,
-  payloads: readonly RunEventPayload[],
+  payloads: readonly (RunEventPayload | ProviderPayload)[],
   confirmTurn: () => readonly EvidenceRef[],
 ): readonly EvidenceRef[] => {
   const proof = confirmTurn();
@@ -228,12 +234,19 @@ export const renderArtifacts = async (
   artifacts: readonly ArtifactRef[],
   stateRoot?: string,
   review = false,
+  database?: import("bun:sqlite").Database,
+  baselineCommit?: GitCommit,
 ): Promise<string> => {
   const chunks: string[] = [];
-  const orderGroups = new Map<string, ArtifactRef[]>();
+  const orderGroups = new Map<string, import("../core/contracts.ts").ExternalArtifactRef[]>();
   const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   for (const artifact of artifacts) {
     if (artifact.workItemId !== workItem.id) throw new TypeError("context artifact belongs to another WorkItem");
+    if (!("repositoryPath" in artifact)) {
+      const bytes = await readArtifactBytes(stateRoot, workItem.repositoryRoot, artifact, database);
+      chunks.push(`--- ${artifact.id} [${artifact.role}] ---\n${decoder.decode(bytes)}`);
+      continue;
+    }
     if (artifact.orderSource !== undefined) {
       const key = canonicalJson([
         artifact.repositoryPath,
@@ -246,7 +259,13 @@ export const renderArtifacts = async (
       orderGroups.set(key, group);
       continue;
     }
-    const bytes = await readArtifactBytes(stateRoot, workItem.repositoryRoot, artifact);
+    let bytes: Uint8Array;
+    if (baselineCommit === undefined) {
+      bytes = await readArtifactBytes(stateRoot, workItem.repositoryRoot, artifact);
+    } else {
+      if (!database || !stateRoot) throw new TypeError("Missing signed prompt custody");
+      bytes = await approvedBytes({ stateRoot, database }, workItem, baselineCommit, artifact);
+    }
     chunks.push(
       "--- " +
         artifact.repositoryPath +
@@ -331,7 +350,7 @@ export const recordStageProviderBatchAdmissionDiagnostic = (
   runId: RunId,
   triggeringRunEventId: RunEventId,
   code: StageProviderBatchRejectionCode,
-  payloads: readonly RunEventPayload[],
+  payloads: readonly (RunEventPayload | ProviderPayload)[],
 ): readonly EvidenceRef[] => {
   const tags = payloads.map((payload) => payload.tag);
   const diagnostic = StageProviderBatchAdmissionDiagnosticSchema.parse({

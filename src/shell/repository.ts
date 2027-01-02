@@ -1,9 +1,19 @@
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs";
 
 import { dirname, join, relative, resolve, sep } from "node:path";
 
 import {
   type CommittedTreeEntry,
+  type WorkItem,
   type ExpectedHashWriteResult,
   type GitCommit,
   GitCommitSchema,
@@ -20,6 +30,7 @@ import { createRegularFileExclusive, replaceRegularFileExpectedHash } from "./fi
 export { isFilePublicationUncertain } from "./file-write.ts";
 
 import { runProcess } from "./process.ts";
+import { sha256TextHex } from "./runtime.ts";
 
 export const utf8 = new TextDecoder("utf-8", { fatal: true });
 
@@ -199,6 +210,63 @@ export const readCommittedFile = async (
   const bytes = await readCommittedFileIfPresent(repositoryRoot, commit, path);
   if (bytes === null) throw new TypeError("committed path must resolve to exactly one Git tree entry");
   return bytes;
+};
+
+// An evidence store has no branch tips, working tree, configuration, remotes or hooks.
+export const historicalGitRoot = (stateRoot: string, item: Pick<WorkItem, "projectId" | "repositoryRoot">): string =>
+  join(stateRoot, "historical-git", sha256TextHex(JSON.stringify([item.projectId, item.repositoryRoot])));
+
+export const verifyHistoricalGit = async (root: string, commits: readonly GitCommit[]): Promise<void> => {
+  for (const part of [root, join(root, "objects"), join(root, "objects/pack"), join(root, "refs")]) {
+    if (realpathSync(part) !== part || !lstatSync(part).isDirectory())
+      throw new TypeError("Invalid Git evidence directory");
+  }
+  if (
+    readdirSync(root).sort().join(",") !== "HEAD,objects,refs" ||
+    readdirSync(join(root, "objects")).join() !== "pack" ||
+    readdirSync(join(root, "refs")).length !== 0 ||
+    !lstatSync(join(root, "HEAD")).isFile() ||
+    readFileSync(join(root, "HEAD"), "utf8") !== "ref: refs/heads/unborn\n"
+  )
+    throw new TypeError("Unexpected historical Git metadata");
+  for (const file of readdirSync(join(root, "objects/pack"))) {
+    if (!/^pack-[0-9a-f]{40}\.(pack|idx)$/.test(file) || !lstatSync(join(root, "objects/pack", file)).isFile())
+      throw new TypeError("Invalid Git evidence pack");
+  }
+  await runGit(root, [
+    "fsck",
+    "--full",
+    "--no-reflogs",
+    "--no-dangling",
+    ...commits.map((c) => GitCommitSchema.parse(c)),
+  ]);
+  for (const commit of commits)
+    if ((await verifyCommit(root, commit)) !== commit) throw new TypeError("Historical commit mismatch");
+};
+
+export const retainHistoricalGit = async (
+  stateRoot: string,
+  destination: string,
+  item: WorkItem,
+  commits: readonly GitCommit[],
+) => {
+  const source = existsSync(item.repositoryRoot)
+    ? await proveRepositoryRoot(item.repositoryRoot)
+    : historicalGitRoot(stateRoot, item);
+  if (source !== item.repositoryRoot) await verifyHistoricalGit(source, commits);
+  const root = historicalGitRoot(destination, item);
+  const pack = join(root, "objects/pack");
+  mkdirSync(pack, { recursive: true, mode: 0o700 });
+  mkdirSync(join(root, "refs"), { mode: 0o700 });
+  writeFileSync(join(root, "HEAD"), "ref: refs/heads/unborn\n", { flag: "wx", mode: 0o400 });
+  const revisions = commits.map((c) => GitCommitSchema.parse(c)).join("\n") + "\n";
+  await runGit(source, ["pack-objects", "--revs", join(pack, "pack")], new TextEncoder().encode(revisions), {
+    GIT_NO_REPLACE_OBJECTS: "1",
+    GIT_NO_LAZY_FETCH: "1",
+  });
+  await verifyHistoricalGit(root, commits);
+  for (const file of readdirSync(pack)) chmodSync(join(pack, file), 0o400);
+  for (const dir of [pack, dirname(pack), join(root, "refs"), root]) chmodSync(dir, 0o500);
 };
 
 export const enumerateCommittedTree = async (

@@ -4,32 +4,35 @@ import type {
   ArtifactRef,
   ArtifactRefId,
   ExecutionTaskId,
-  RunEventId,
   Run,
   RunId,
   Sha256,
   WorkItem,
   WorkItemId,
 } from "../core/contracts.ts";
+import { unsettledHumanStagePublications, unresolvedStageSaveRequest } from "../core/stage-admission.ts";
 import { workItemSchemaCatalog } from "../core/work-item-source.ts";
 import { clearOperationCustodyReceipt } from "../shell/operation-receipts.ts";
 import { loadConfiguredProjects } from "../shell/project.ts";
 import {
+  loadArtifactDependencyEdgesForOwners,
   loadCandidateReviewEvents,
   loadRunningExecutionTaskLinks,
   loadRunningRuns,
-  loadArtifactDependencyEdgesForOwners,
-  loadWorkItems,
   loadWorkItemDecisions,
+  loadWorkItems,
   withTransaction,
 } from "../shell/sqlite.ts";
-import { saveArtifactContent as writeArtifactContent, recoverArtifactSaveUnlocked } from "./artifact-commands.ts";
+import { saveArtifactContent as writeArtifactContent } from "./artifact-commands.ts";
+
 export { createHumanStageDocument } from "./artifact-commands.ts";
-import { stageSaveTargetPath } from "./stage-save.ts";
+
 import {
   approvalClosure,
-  signedManifestForClosure,
+  requireDurableCoordinatorOwnership,
   signOffWorkItem as commitSignOffWorkItem,
+  signedManifestForClosure,
+  verifyOfflineApprovalHistory,
 } from "./approval-authority.ts";
 import {
   currentApprovalForWorkItem,
@@ -53,14 +56,15 @@ import {
 } from "./execution-history.ts";
 import {
   appendInterruptedResultsForOpenRequests,
-  recoverInterruptedExecutionRun,
   openOperationRequests,
+  recoverInterruptedExecutionRun,
 } from "./execution-settlement.ts";
 import { originalInstructionApprovalId } from "./instruction-binding.ts";
-import { reconcilePendingArtifactProposals } from "./proposal-publication.ts";
+import { hasUnresolvedArtifactProposal, reconcilePendingArtifactProposals } from "./proposal-publication.ts";
 import { settleCandidateVerification } from "./qa-settlement.ts";
-import { listRuns, stopActiveProvider } from "./run.ts";
+import { listRunEvents, listRuns, stopActiveProvider } from "./run.ts";
 import { historicalAnchor } from "./run-evidence.ts";
+import { pendingStageEntry, stageEntryHistory } from "./run-history.ts";
 import {
   type CoordinatorRuntime,
   latchRuntimeInfrastructureFault,
@@ -68,24 +72,32 @@ import {
   requireRuntimeInfrastructureSound,
   rethrowUnprovedInfrastructureFailure,
   withWorkItemOperatorMutation,
-  withRepositorySaveRecovery,
 } from "./runtime.ts";
-import { requireSelectedRepositorySourcePaths, workItemSourceDiagnostics } from "./source-observation.ts";
+import { requireSelectedProjectManifest } from "./source-observation.ts";
 import { recoverStageContinuation, resumeStageContinuation, settleAbandonedStageSession } from "./stage.ts";
-import { pendingStageEntry, stageEntryHistory } from "./run-history.ts";
-import { commitWorkItemDocumentation, documentationGitStatus } from "./work-item-documentation.ts";
 import {
   createWorkItemFromSource,
   currentWorkItemSource,
-  reconcileAcceptanceSource as reconcileAcceptanceSourceOwner,
-  reconcileWorkItemSources,
-  recoverSourceSaveUnlocked,
-  sourceSettlementFailure,
   saveWorkItemSource,
-  saveWorkItemSourceBody,
   setWorkItemArchived,
   updateWorkItemTitle,
 } from "./work-item-source.ts";
+
+export const verifyRecoveryHistory = async (runtime: CoordinatorRuntime) => {
+  requireDurableCoordinatorOwnership(runtime);
+  for (const item of loadWorkItems(runtime.database)) {
+    const runs = listRuns(runtime, item.id);
+    const events = runs.flatMap((run) => listRunEvents(runtime, run.id));
+    const decisions = loadWorkItemDecisions(runtime.database, item.id);
+    if (
+      unsettledHumanStagePublications(decisions, events).length ||
+      unresolvedStageSaveRequest(events) ||
+      runs.some((run) => hasUnresolvedArtifactProposal(runtime, run.id))
+    )
+      throw new TypeError("Unresolved publication prevents recovery");
+    await verifyOfflineApprovalHistory(runtime, item);
+  }
+};
 
 export const listWorkItems = (runtime: CoordinatorRuntime, includeArchived = false): readonly WorkItem[] =>
   loadWorkItems(runtime.database)
@@ -124,13 +136,8 @@ export const listCurrentLifecycleArtifacts = async (
 ): Promise<readonly ArtifactRef[]> => currentLifecycleArtifacts(runtime, workItemId);
 
 export const getWorkItemSource = currentWorkItemSource;
-export const getWorkItemSourceDiagnostics = workItemSourceDiagnostics;
-export const reconcileSources = async (...args: Parameters<typeof reconcileWorkItemSources>) => {
-  const result = await reconcileWorkItemSources(...args);
-  if (result.updated.length > 0) requestCoalescedRefill(args[0]);
-  return result;
-};
-export { requireSelectedRepositorySourcePaths };
+export { requireSelectedProjectManifest };
+
 const wakeAfterStageTransition = async <T>(
   runtime: CoordinatorRuntime,
   workItemId: WorkItemId,
@@ -143,19 +150,11 @@ const wakeAfterStageTransition = async <T>(
   return result;
 };
 
-export const reconcileAcceptanceSource = (...args: Parameters<typeof reconcileAcceptanceSourceOwner>) =>
-  wakeAfterStageTransition(args[0], args[1], () => reconcileAcceptanceSourceOwner(...args));
-
 export const saveSource = (
   runtime: CoordinatorRuntime,
   workItemId: WorkItemId,
   input: Parameters<typeof saveWorkItemSource>[2],
 ) => wakeAfterStageTransition(runtime, workItemId, () => saveWorkItemSource(runtime, workItemId, input));
-export const saveSourceBody = (
-  runtime: CoordinatorRuntime,
-  workItemId: WorkItemId,
-  input: Parameters<typeof saveWorkItemSourceBody>[2],
-) => wakeAfterStageTransition(runtime, workItemId, () => saveWorkItemSourceBody(runtime, workItemId, input));
 export const updateTitle = (
   runtime: CoordinatorRuntime,
   workItemId: WorkItemId,
@@ -170,61 +169,7 @@ export const saveArtifactContent = (
     writeArtifactContent(runtime, artifactId, input),
   );
 
-export const reconcileStageSave = async (
-  runtime: CoordinatorRuntime,
-  workItemId: WorkItemId,
-  requestId: RunEventId,
-) => {
-  const item = getWorkItem(runtime, workItemId);
-  const previousEntry = stageEntryHistory(runtime, workItemId).head?.id ?? null;
-  const request = pendingStageSave(runtime, workItemId);
-  if (!request || request.id !== requestId) throw new TypeError("exact unresolved Save request required");
-  try {
-    await withWorkItemOperatorMutation(
-      runtime,
-      workItemId,
-      () =>
-        withRepositorySaveRecovery(
-          runtime,
-          item.repositoryRoot,
-          stageSaveTargetPath(runtime, item, request.event.target),
-          requestId,
-          async () => {
-            if (request.event.target.tag === "SOURCE") await recoverSourceSaveUnlocked(runtime, item, request);
-            else recoverArtifactSaveUnlocked(runtime, item, request);
-          },
-        ),
-      new Set([item.repositoryRoot]),
-      requestId,
-    );
-  } catch (error) {
-    throw sourceSettlementFailure(runtime, item.projectId, item.sourcePath, item.id, error, "stage Save recovery");
-  }
-  const entry = pendingStageEntry(runtime, getWorkItem(runtime, workItemId));
-  const changed = entry !== null && entry.id !== previousEntry;
-  if (changed) requestCoalescedRefill(runtime);
-  return {
-    registered: [],
-    updated: changed ? [workItemId] : [],
-    unchanged: changed ? [] : [workItemId],
-    diagnostics: [],
-  };
-};
-
-export const recoverStageSavesForRepository = async (
-  runtime: CoordinatorRuntime,
-  repositoryRoot: string,
-): Promise<void> => {
-  for (const item of loadWorkItems(runtime.database)) {
-    if (item.repositoryRoot !== repositoryRoot) continue;
-    const request = pendingStageSave(runtime, item.id);
-    if (request !== null) await reconcileStageSave(runtime, item.id, request.id);
-  }
-};
 export const setArchived = setWorkItemArchived;
-export const getDocumentationGitStatus = documentationGitStatus;
-export const commitDocumentation = commitWorkItemDocumentation;
-
 const settleAcceptanceOwners = async (runtime: CoordinatorRuntime): Promise<void> => {
   for (const workItem of loadWorkItems(runtime.database)) {
     if (runtime.schedulerStopped) return;
@@ -870,10 +815,11 @@ export {
   getWorkItem,
   listArtifacts,
 } from "./authority.ts";
+
 import { reconcileWorkItemAuthority as reconcileWorkItemAuthorityOwner } from "./authority-reconciliation.ts";
-import { reconcileStageAuthority as reconcileStageAuthorityOwner } from "./stage-currentness.ts";
 import { reconcileExecutionAuthority as reconcileExecutionAuthorityOwner } from "./execution-actions.ts";
 import { requestAcceptanceReanalysis as requestAcceptanceReanalysisOwner } from "./qa-settlement.ts";
+import { reconcileStageAuthority as reconcileStageAuthorityOwner } from "./stage-currentness.ts";
 export const reconcileWorkItemAuthority = (...args: Parameters<typeof reconcileWorkItemAuthorityOwner>) =>
   wakeAfterStageTransition(args[0], args[1], () => reconcileWorkItemAuthorityOwner(...args));
 export const reconcileStageAuthority = (...args: Parameters<typeof reconcileStageAuthorityOwner>) =>
@@ -882,6 +828,7 @@ export const reconcileExecutionAuthority = (...args: Parameters<typeof reconcile
   wakeAfterStageTransition(args[0], args[1], () => reconcileExecutionAuthorityOwner(...args));
 export const requestAcceptanceReanalysis = (...args: Parameters<typeof requestAcceptanceReanalysisOwner>) =>
   wakeAfterStageTransition(args[0], args[1], () => requestAcceptanceReanalysisOwner(...args));
+export { readReferencedEvidence } from "./authority.ts";
 export {
   acceptanceObservationCodeForFailure,
   observeCandidateReviewEvents,
@@ -891,7 +838,6 @@ export {
   listRunEvents,
   listRuns,
 } from "./run.ts";
-export { readReferencedEvidence } from "./authority.ts";
 export {
   type CoordinatorRuntime,
   createCoordinatorRuntime,
@@ -907,7 +853,6 @@ export const signOffWorkItem = async (
   requestCoalescedRefill(runtime);
   return approval;
 };
-export { observeProposalAdoptionEligibility } from "./stage-settlement.ts";
 export {
   adoptArtifactProposal,
   readArtifactProposalTarget,
@@ -920,3 +865,4 @@ export {
   submitStageDecision,
 } from "./stage.ts";
 export { observeStageAuthorityCurrentness } from "./stage-currentness.ts";
+export { observeProposalAdoptionEligibility } from "./stage-settlement.ts";

@@ -20,7 +20,9 @@ import {
   ExecutionTaskSchema,
   type ExecutionTaskState,
   ExecutionTaskStateSchema,
-  type RepositoryPath,
+  type ExternalArtifactRef,
+  ExternalArtifactRefSchema,
+  LifecycleArtifactRefSchema,
   type Run,
   type RunEvent,
   type RunEventId,
@@ -29,30 +31,24 @@ import {
   type RunId,
   RunIdSchema,
   RunSchema,
-  type Sha256,
-  Sha256Schema,
   type WorkItem,
   type WorkItemDecision,
   WorkItemDecisionSchema,
   type WorkItemId,
   WorkItemIdSchema,
   WorkItemSchema,
-  type WorkItemSchemaId,
-  WorkItemSchemaIdSchema,
-  type WorkItemSourcePath,
-  WorkItemSourcePathSchema,
   type WorkStage,
 } from "../core/contracts.ts";
+import { reconstructSignedTasks, successfulTaskStates } from "../core/execution.ts";
+import { type SourceContent, SourceContentSchema, encodeLifecycleContent } from "../core/lifecycle-content.ts";
 import {
-  admitSignedTaskBlockForSchema,
-  parseSignedTaskBlockFromPlan,
-  successfulTaskStates,
-} from "../core/execution.ts";
-import { workItemSourcePathForId } from "../core/work-item-source.ts";
-import { ensureSupportedStateRoot, settleStateRootCustody, sha256, statePaths } from "./runtime.ts";
-
-export const orderSourceColumnSql =
-  "orderSourceJson TEXT CHECK (orderSourceJson IS NULL OR (json_valid(orderSourceJson) AND role='GOVERNANCE' AND authorityLayer IS NOT NULL AND gitCommit IS NOT NULL))";
+  lifecycleSchemaSql,
+  readLifecycleRevision,
+  selectedLifecycleRevision,
+  storeLifecycleRevision,
+  selectLifecycleRevision,
+} from "./lifecycle-revisions.ts";
+import { ensureSupportedStateRoot, settleStateRootCustody, sha256, sha256Text, statePaths } from "./runtime.ts";
 
 export const candidateReviewSchemaSql = `
 CREATE TABLE candidateReviewEvents (
@@ -72,7 +68,7 @@ CREATE TABLE workItemDecisions (
   workItemId TEXT NOT NULL REFERENCES workItems(id),
   sequence INTEGER NOT NULL CHECK (sequence >= 1),
   occurredAt TEXT NOT NULL,
-  sourceSha256 TEXT NOT NULL,
+  sourceRevisionId TEXT NOT NULL REFERENCES artifactRefs(id),
   eventJson TEXT NOT NULL CHECK (json_valid(eventJson)),
   UNIQUE (workItemId, sequence)
 ) STRICT;
@@ -83,12 +79,10 @@ CREATE TABLE workItems (
   id TEXT PRIMARY KEY,
   projectId TEXT NOT NULL,
   repositoryRoot TEXT NOT NULL,
-  title TEXT NOT NULL,
   origin TEXT NOT NULL,
   stage TEXT NOT NULL,
   status TEXT NOT NULL,
   outcome TEXT,
-  concernIdsJson TEXT NOT NULL CHECK (json_valid(concernIdsJson)),
   archived INTEGER NOT NULL CHECK (archived IN (0, 1)),
   createdAt TEXT NOT NULL
 ) STRICT;
@@ -96,12 +90,21 @@ CREATE TABLE workItems (
 CREATE TABLE artifactRefs (
   id TEXT PRIMARY KEY,
   workItemId TEXT NOT NULL REFERENCES workItems(id),
-  repositoryPath TEXT NOT NULL,
+  repositoryPath TEXT,
   role TEXT NOT NULL,
   authorityLayer TEXT,
   sha256 TEXT NOT NULL,
   gitCommit TEXT,
-  ${orderSourceColumnSql}
+  orderSourceJson TEXT,
+  UNIQUE (workItemId,role,id),
+  CHECK (
+    (role IN ('SOURCE','R1','R2','DESIGN','PLAN','R3') AND repositoryPath IS NULL
+      AND authorityLayer IS NULL AND gitCommit IS NULL AND orderSourceJson IS NULL)
+    OR
+    (role IN ('GOVERNANCE','PROJECT_MANIFEST','VERIFICATION_MATERIAL') AND repositoryPath IS NOT NULL
+      AND (orderSourceJson IS NULL OR (json_valid(orderSourceJson) AND role='GOVERNANCE'
+        AND authorityLayer IS NOT NULL AND authorityLayer IN ('P1','P3','P4','P6') AND gitCommit IS NOT NULL)))
+  )
 ) STRICT;
 
 CREATE INDEX artifactRefs_workItemId ON artifactRefs(workItemId);
@@ -127,13 +130,7 @@ CREATE TABLE approvals (
 
 CREATE UNIQUE INDEX approvals_packageHash ON approvals(packageHash);
 
-CREATE TABLE workItemSources (
-  workItemId TEXT PRIMARY KEY REFERENCES workItems(id),
-  schemaId TEXT NOT NULL,
-  sourcePath TEXT NOT NULL,
-  sourceSha256 TEXT NOT NULL,
-  derivedFromWorkItemId TEXT
-) STRICT;
+${lifecycleSchemaSql}
 
 CREATE TABLE executionTasks (
   id TEXT PRIMARY KEY,
@@ -268,132 +265,38 @@ export const verifyCapabilities = (database: Database): void => {
 export const userVersion = (database: Database): number =>
   queryIntegerScalar(database, "PRAGMA user_version;", "user_version");
 
-export const requireV4ReviewSchema = (database: Database): void => {
-  const row = database
-    .query("SELECT sql FROM sqlite_master WHERE type='table' AND name='candidateReviewEvents';")
-    .get();
-  if (row === null) throw new TypeError("Order SQLite v4 review table is missing");
-  const actual = recordRow(row).sql;
-  if (
-    typeof actual !== "string" ||
-    actual.replace(/\s+/g, " ").trim().replace(/;$/, "") !==
-      candidateReviewSchemaSql.replace(/\s+/g, " ").trim().replace(/;$/, "")
-  ) {
-    throw new TypeError("Order SQLite v4 review table contract is inconsistent");
-  }
-};
+const schemaDefinitions = (database: Database) =>
+  database
+    .query("SELECT type,name,tbl_name,sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name")
+    .all();
 
-export const requireV5ArtifactSchema = (database: Database): void => {
-  const columns = database.query("PRAGMA table_info(artifactRefs);").all().map(recordRow);
-  const expected = [
-    "id",
-    "workItemId",
-    "repositoryPath",
-    "role",
-    "authorityLayer",
-    "sha256",
-    "gitCommit",
-    "orderSourceJson",
-  ];
-  if (
-    canonicalJson(columns.map((row) => row.name)) !== canonicalJson(expected) ||
-    columns.at(-1)?.type !== "TEXT" ||
-    columns.at(-1)?.notnull !== 0
-  ) {
-    throw new TypeError("Order SQLite v5 ArtifactRef columns are inconsistent");
+export const requireV8Schema = (database: Database): void => {
+  if (userVersion(database) !== 8) throw new TypeError("Order requires a clean v8 SQLite database");
+  const expected = new Database(":memory:");
+  try {
+    expected.exec(schemaSql);
+    if (canonicalJson(schemaDefinitions(database)) !== canonicalJson(schemaDefinitions(expected)))
+      throw new TypeError("Order SQLite v8 schema is inconsistent");
+  } finally {
+    expected.close();
   }
-  const schema = queryTextScalar(
-    database,
-    "SELECT sql FROM sqlite_master WHERE type='table' AND name='artifactRefs';",
-    "sql",
-  );
-  if (!schema.replace(/\s+/g, " ").includes(orderSourceColumnSql))
-    throw new TypeError("Order SQLite v5 authority-source constraint is inconsistent");
-};
-
-export const requireV6ProvenanceSchema = (database: Database): void => {
-  const columns = database.query("PRAGMA table_info(runs);").all().map(recordRow);
-  const names = columns.map((row) => row.name);
-  if (!names.includes("historicalProvenanceSha256")) {
-    throw new TypeError("Order SQLite v6 historical provenance column is missing");
-  }
-  const column = columns.find((row) => row.name === "historicalProvenanceSha256");
-  if (column?.type !== "TEXT" || column?.notnull !== 0) {
-    throw new TypeError("Order SQLite v6 historical provenance column contract is inconsistent");
-  }
+  requireOrderDatabaseIntegrity(database);
 };
 
 export const initializeSchema = (database: Database): void => {
-  const version = userVersion(database);
-  if (version === 7) {
-    requireV4ReviewSchema(database);
-    requireV5ArtifactSchema(database);
-    requireV6ProvenanceSchema(database);
-    requireV7DecisionSchema(database);
-    return;
-  }
-  if (version !== 0) {
-    throw new TypeError(`unsupported Order SQLite schema version: ${version}; installer migration required`);
-  }
-  database.transaction(() => {
-    database.exec(schemaSql);
-    requireV4ReviewSchema(database);
-    requireV5ArtifactSchema(database);
-    requireV6ProvenanceSchema(database);
-    requireV7DecisionSchema(database);
-    database.exec("PRAGMA user_version = 7;");
-  })();
-  if (userVersion(database) !== 7) throw new TypeError("Order SQLite schema initialization did not set user_version=7");
-};
-
-export const requireV7DecisionSchema = (database: Database): void => {
-  const columns = database.query("PRAGMA table_info(workItemDecisions);").all().map(recordRow);
-  const expected = ["id", "workItemId", "sequence", "occurredAt", "sourceSha256", "eventJson"];
-  const normalizedSql = (sql: string) => sql.replace(/\s+/g, " ").trim().replace(/;$/, "");
-  const sql = queryTextScalar(
-    database,
-    "SELECT sql FROM sqlite_master WHERE type='table' AND name='workItemDecisions';",
-    "sql",
-  );
-  const foreignKeys = database.query("PRAGMA foreign_key_list(workItemDecisions);").all().map(recordRow);
-  const table = database
-    .query("PRAGMA table_list('workItemDecisions');")
-    .all()
-    .map(recordRow)
-    .find((row) => row.schema === "main");
-  const indexes = database.query("PRAGMA index_list(workItemDecisions);").all().map(recordRow);
-  const uniqueSequence = indexes.some((index) => {
-    if (index.unique !== 1 || typeof index.name !== "string") return false;
-    const indexed = database
-      .query(`PRAGMA index_info("${index.name.replaceAll('"', '""')}");`)
-      .all()
-      .map(recordRow);
-    return indexed.length === 2 && indexed[0]?.name === "workItemId" && indexed[1]?.name === "sequence";
-  });
-  if (
-    normalizedSql(sql) !== normalizedSql(workItemDecisionsSchemaSql) ||
-    table?.strict !== 1 ||
-    columns.length !== expected.length ||
-    columns.some(
-      (column, index) =>
-        column.name !== expected[index] ||
-        column.type !== (index === 2 ? "INTEGER" : "TEXT") ||
-        column.notnull !== 1 ||
-        column.pk !== (index === 0 ? 1 : 0),
-    ) ||
-    foreignKeys.length !== 1 ||
-    foreignKeys[0]?.table !== "workItems" ||
-    foreignKeys[0]?.from !== "workItemId" ||
-    foreignKeys[0]?.to !== "id" ||
-    !uniqueSequence
-  )
-    throw new TypeError("Order SQLite v7 human decision schema is inconsistent");
+  if (userVersion(database) === 0) {
+    database.transaction(() => {
+      database.exec(schemaSql);
+      database.exec("PRAGMA user_version = 8;");
+      requireV8Schema(database);
+    })();
+  } else requireV8Schema(database);
 };
 
 export const loadWorkItemDecisions = (database: Database, workItemId: WorkItemId): readonly WorkItemDecision[] => {
   const rows = database
     .query(
-      "SELECT id,workItemId,sequence,occurredAt,sourceSha256,eventJson FROM workItemDecisions WHERE workItemId=?1 ORDER BY sequence;",
+      "SELECT id,workItemId,sequence,occurredAt,sourceRevisionId,eventJson FROM workItemDecisions WHERE workItemId=?1 ORDER BY sequence;",
     )
     .all(WorkItemIdSchema.parse(workItemId));
   return rows.map((value, index) => {
@@ -403,7 +306,7 @@ export const loadWorkItemDecisions = (database: Database, workItemId: WorkItemId
       workItemId: row.workItemId,
       sequence: row.sequence,
       occurredAt: row.occurredAt,
-      sourceSha256: row.sourceSha256,
+      sourceRevisionId: row.sourceRevisionId,
       event: persistedJson(row.eventJson),
     });
     if (decision.sequence !== index + 1 || canonicalJson(decision.event) !== row.eventJson)
@@ -414,19 +317,21 @@ export const loadWorkItemDecisions = (database: Database, workItemId: WorkItemId
 
 export const storeWorkItemDecision = (database: Database, input: WorkItemDecision): void => {
   const decision = WorkItemDecisionSchema.parse(input);
+  if (loadWorkItem(database, decision.workItemId).sourceRevisionId !== decision.sourceRevisionId)
+    throw new TypeError("Decision refers to a stale SOURCE revision");
   const prior = loadWorkItemDecisions(database, decision.workItemId);
   if (decision.sequence !== prior.length + 1 || prior.some((entry) => entry.id === decision.id))
     throw new TypeError("WorkItem decision append identity or sequence conflict");
   database
     .query(
-      "INSERT INTO workItemDecisions(id,workItemId,sequence,occurredAt,sourceSha256,eventJson) VALUES(?1,?2,?3,?4,?5,?6);",
+      "INSERT INTO workItemDecisions(id,workItemId,sequence,occurredAt,sourceRevisionId,eventJson) VALUES(?1,?2,?3,?4,?5,?6);",
     )
     .run(
       decision.id,
       decision.workItemId,
       decision.sequence,
       decision.occurredAt,
-      decision.sourceSha256,
+      decision.sourceRevisionId,
       canonicalJson(decision.event),
     );
   if (canonicalJson(loadWorkItemDecisions(database, decision.workItemId).at(-1)) !== canonicalJson(decision))
@@ -490,8 +395,8 @@ export const openOrderDatabase = (stateRoot: string): Database => {
 
   try {
     const version = userVersion(database);
-    if (version !== 0 && version !== 7)
-      throw new TypeError(`unsupported Order SQLite schema version: ${version}; installer migration required`);
+    if (version !== 0 && version !== 8)
+      throw new TypeError(`unsupported Order SQLite schema version: ${version}; use a clean v8 state root`);
     configureDatabase(database);
     verifyCapabilities(database);
     initializeSchema(database);
@@ -509,15 +414,23 @@ export const requireOrderDatabaseIntegrity = (database: Database): void => {
   ) {
     throw new TypeError("Order database integrity verification failed");
   }
+  requireCompletedRevisions(database);
+  loadWorkItems(database);
+  for (const row of database.query("SELECT artifactRefId FROM artifactContents").all()) {
+    readLifecycleRevision(database, ArtifactRefIdSchema.parse(recordRow(row).artifactRefId));
+  }
+};
+
+const requireCompletedRevisions = (database: Database): void => {
   if (
     database
-      .query(
-        "SELECT w.id FROM workItems w LEFT JOIN workItemSources s ON s.workItemId=w.id WHERE s.workItemId IS NULL;",
-      )
-      .all().length !== 0
-  ) {
-    throw new TypeError("persisted WorkItem has no canonical source owner");
-  }
+      .query(`SELECT id FROM workItems w WHERE NOT EXISTS (
+    SELECT 1 FROM lifecycleHeads h WHERE h.workItemId=w.id AND h.role='SOURCE')
+    UNION ALL SELECT id FROM artifactRefs r WHERE r.repositoryPath IS NULL AND NOT EXISTS (
+    SELECT 1 FROM artifactContents c WHERE c.artifactRefId=r.id) LIMIT 1`)
+      .get() !== null
+  )
+    throw new TypeError("Incomplete lifecycle revision or missing SOURCE selection");
 };
 
 export const closeOrderDatabase = async (stateRoot: string, database: Database): Promise<void> => {
@@ -546,7 +459,9 @@ export const withTransaction = <T>(database: Database, operation: () => T): T =>
   try {
     return database.transaction(() => {
       try {
-        return operation();
+        const result = operation();
+        if (!nested) requireCompletedRevisions(database);
+        return result;
       } catch (error) {
         callbackRejected = true;
         callbackError = error;
@@ -582,16 +497,19 @@ export const persistedJson = (value: unknown): unknown => {
   }
 };
 
-const workItemSelect = `SELECT w.id, w.projectId, w.repositoryRoot, w.title, w.origin,
-          s.schemaId, s.sourcePath, s.sourceSha256, s.derivedFromWorkItemId,
-          w.stage, w.status, w.outcome, w.concernIdsJson, w.archived, w.createdAt
-   FROM workItems w
-   JOIN workItemSources s ON s.workItemId = w.id`;
+const workItemSelect =
+  "SELECT id,projectId,repositoryRoot,origin,stage,status,outcome,archived,createdAt FROM workItems";
 const artifactSelect =
   "SELECT id, workItemId, repositoryPath, role, authorityLayer, sha256, gitCommit, orderSourceJson FROM artifactRefs";
 const parseArtifactRow = (value: unknown): ArtifactRef => {
   const { orderSourceJson, ...fields } = recordRow(value);
-  if (orderSourceJson === null) return ArtifactRefSchema.parse(fields);
+  if (fields.repositoryPath === null) {
+    const { repositoryPath, authorityLayer, gitCommit, ...lifecycle } = fields;
+    if (repositoryPath !== null || authorityLayer !== null || gitCommit !== null || orderSourceJson !== null)
+      throw new TypeError("Invalid lifecycle origin");
+    return LifecycleArtifactRefSchema.parse(lifecycle);
+  }
+  if (orderSourceJson === null) return ExternalArtifactRefSchema.parse(fields);
   const source = persistedJson(orderSourceJson);
   if (canonicalJson(source) !== orderSourceJson) throw new TypeError("noncanonical persisted Order authority source");
   return ArtifactRefSchema.parse({ ...fields, orderSource: source });
@@ -601,16 +519,21 @@ const approvalSelect =
 const runSelect =
   "SELECT id, workItemId, executionTaskId, stage, mode, role, triggerEventId, status, attempt, baselineCommit, contextHash, providerSessionId, terminalClassification, startedAt, endedAt FROM runs";
 
-const parseWorkItemRow = (value: unknown): WorkItem => {
-  const row = recordRow(value);
-  const { concernIdsJson, archived, ...fields } = row;
-  if (archived !== 0 && archived !== 1) {
-    throw new TypeError("persisted WorkItem archived projection must be 0 or 1");
-  }
+const parseWorkItemRow = (database: Database, value: unknown): WorkItem => {
+  const { archived, ...fields } = recordRow(value);
+  if (archived !== 0 && archived !== 1) throw new TypeError("Invalid persisted archive flag");
+  const revision = selectedLifecycleRevision(database, WorkItemIdSchema.parse(fields.id), "SOURCE");
+  if (!revision) throw new TypeError("WorkItem has no selected SOURCE");
+  const source = SourceContentSchema.parse(revision.content);
+  if (source.projectId !== fields.projectId) throw new TypeError("Foreign selected SOURCE project");
   return WorkItemSchema.parse({
     ...fields,
-    concernIds: persistedJson(concernIdsJson),
     archived: archived === 1,
+    sourceRevisionId: revision.ref.id,
+    title: source.title,
+    schemaId: source.schemaId,
+    concernIds: source.concernIds,
+    derivedFromWorkItemId: source.derivedFromWorkItemId ?? null,
   });
 };
 
@@ -626,46 +549,15 @@ export const parseRunEventRow = (value: unknown): RunEvent => {
 };
 
 export const loadWorkItems = (database: Database): readonly WorkItem[] =>
-  database.query(`${workItemSelect} ORDER BY createdAt, id;`).all().map(parseWorkItemRow);
-
-export const migrateWorkItemSourcePathsForRepository = (
-  database: Database,
-  repositoryRoot: string,
-  fromWorkItemsRoot: RepositoryPath,
-  toWorkItemsRoot: RepositoryPath,
-): readonly WorkItemId[] =>
-  withTransaction(database, () => {
-    if (fromWorkItemsRoot === toWorkItemsRoot) {
-      throw new TypeError("WorkItem source-path migration must change the document root");
-    }
-    const workItems = loadWorkItems(database).filter((workItem) => workItem.repositoryRoot === repositoryRoot);
-    const targetPaths = new Set<WorkItemSourcePath>();
-    const update = database.query("UPDATE workItemSources SET sourcePath=?2 WHERE workItemId=?1;");
-    for (const workItem of workItems) {
-      const expected = workItemSourcePathForId(fromWorkItemsRoot, workItem.id);
-      if (workItem.sourcePath !== expected) {
-        throw new TypeError(`persisted WorkItem source path does not match current document root: ${workItem.id}`);
-      }
-      const target = workItemSourcePathForId(toWorkItemsRoot, workItem.id);
-      if (targetPaths.has(target)) {
-        throw new TypeError("WorkItem source-path migration produced a duplicate target path");
-      }
-      targetPaths.add(target);
-      update.run(workItem.id, target);
-    }
-    for (const workItem of loadWorkItems(database).filter((item) => item.repositoryRoot === repositoryRoot)) {
-      const expected = workItemSourcePathForId(toWorkItemsRoot, workItem.id);
-      if (workItem.sourcePath !== expected) {
-        throw new TypeError("WorkItem source-path migration did not settle exact target paths");
-      }
-    }
-    return workItems.map((workItem) => workItem.id);
-  });
+  database
+    .query(`${workItemSelect} ORDER BY createdAt, id;`)
+    .all()
+    .map((row) => parseWorkItemRow(database, row));
 
 export const loadWorkItem = (database: Database, workItemId: WorkItemId): WorkItem => {
   const row = database.query(`${workItemSelect} WHERE id = ?1;`).get(WorkItemIdSchema.parse(workItemId));
   if (row === null) throw new TypeError("WorkItem does not exist");
-  return parseWorkItemRow(row);
+  return parseWorkItemRow(database, row);
 };
 
 export const loadArtifactsForWorkItem = (database: Database, workItemId: WorkItemId): readonly ArtifactRef[] =>
@@ -888,7 +780,10 @@ export const loadTaskStatesForApproval = (
       return [ExecutionTaskIdSchema.parse(row.id), ExecutionTaskStateSchema.parse(row.state)] as const;
     });
 
-export const findArtifactSnapshot = (database: Database, artifact: Omit<ArtifactRef, "id">): ArtifactRef | null => {
+export const findArtifactSnapshot = (
+  database: Database,
+  artifact: Omit<ExternalArtifactRef, "id">,
+): ArtifactRef | null => {
   const row = database
     .query(
       `${artifactSelect} WHERE workItemId=?1 AND repositoryPath=?2 AND role=?3 AND
@@ -909,7 +804,7 @@ export const findArtifactSnapshot = (database: Database, artifact: Omit<Artifact
 };
 
 export const storeArtifact = (database: Database, artifact: ArtifactRef): void => {
-  const value = ArtifactRefSchema.parse(artifact);
+  const value = ExternalArtifactRefSchema.parse(artifact);
   database
     .query(
       "INSERT INTO artifactRefs(id, workItemId, repositoryPath, role, authorityLayer, sha256, gitCommit, orderSourceJson) VALUES (?1,?2,?3,?4,?5,?6,?7,?8);",
@@ -987,61 +882,68 @@ export const nextRunAttempt = (
   return value + 1;
 };
 
-const insertWorkItemRows = (database: Database, value: WorkItem): void => {
+const writeSource = (
+  database: Database,
+  value: WorkItem,
+  source: SourceContent,
+  base: ArtifactRefId | null,
+): WorkItem => {
+  const ref = LifecycleArtifactRefSchema.parse({
+    id: value.sourceRevisionId,
+    workItemId: value.id,
+    role: "SOURCE",
+    sha256: sha256Text(encodeLifecycleContent("SOURCE", undefined, source)),
+  });
+  storeLifecycleRevision(database, ref, base, source, []);
+  selectLifecycleRevision(database, ref, base);
+  const selected = loadWorkItem(database, value.id);
+  if (canonicalJson(selected) !== canonicalJson(value)) throw new TypeError("Inconsistent selected SOURCE projection");
+  return selected;
+};
+
+export const storeWorkItem = (database: Database, workItem: WorkItem, source: SourceContent): WorkItem => {
+  const value = WorkItemSchema.parse(workItem);
+  if (!database.inTransaction) throw new TypeError("SOURCE creation requires transaction custody");
   database
-    .query(
-      "INSERT INTO workItems(id, projectId, repositoryRoot, title, origin, stage, status, outcome, concernIdsJson, archived, createdAt) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11);",
-    )
+    .query(`INSERT INTO workItems(id,projectId,repositoryRoot,origin,stage,status,outcome,archived,createdAt)
+      VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)`)
     .run(
       value.id,
       value.projectId,
       value.repositoryRoot,
-      value.title,
       value.origin,
       value.stage,
       value.status,
       value.outcome,
-      canonicalJson(value.concernIds),
       value.archived ? 1 : 0,
       value.createdAt,
     );
-  database
-    .query(
-      "INSERT INTO workItemSources(workItemId, schemaId, sourcePath, sourceSha256, derivedFromWorkItemId) VALUES (?1,?2,?3,?4,?5);",
-    )
-    .run(value.id, value.schemaId, value.sourcePath, value.sourceSha256, value.derivedFromWorkItemId);
+  return writeSource(database, value, source, null);
 };
 
-export const storeWorkItem = (database: Database, workItem: WorkItem): void => {
+export const updateWorkItemSourceProjection = (
+  database: Database,
+  workItem: WorkItem,
+  source: SourceContent,
+  expectedBase: ArtifactRefId,
+): WorkItem => {
+  if (!database.inTransaction) throw new TypeError("SOURCE update requires transaction custody");
   const value = WorkItemSchema.parse(workItem);
-  database.transaction(() => insertWorkItemRows(database, value))();
-};
-
-export const updateWorkItemSourceProjection = (database: Database, workItem: WorkItem): void => {
-  const value = WorkItemSchema.parse(workItem);
-  database.transaction(() => {
-    database
-      .query(
-        "UPDATE workItems SET projectId=?2, repositoryRoot=?3, title=?4, origin=?5, stage=?6, status=?7, outcome=?8, concernIdsJson=?9, archived=?10 WHERE id=?1;",
-      )
-      .run(
-        value.id,
-        value.projectId,
-        value.repositoryRoot,
-        value.title,
-        value.origin,
-        value.stage,
-        value.status,
-        value.outcome,
-        canonicalJson(value.concernIds),
-        value.archived ? 1 : 0,
-      );
-    database
-      .query(
-        "UPDATE workItemSources SET schemaId=?2, sourcePath=?3, sourceSha256=?4, derivedFromWorkItemId=?5 WHERE workItemId=?1;",
-      )
-      .run(value.id, value.schemaId, value.sourcePath, value.sourceSha256, value.derivedFromWorkItemId);
-  })();
+  const previous = loadWorkItem(database, value.id);
+  if (previous.sourceRevisionId !== expectedBase || previous.derivedFromWorkItemId !== value.derivedFromWorkItemId)
+    throw new TypeError("Stale SOURCE selection or changed remediation parent");
+  if (
+    previous.projectId !== value.projectId ||
+    previous.schemaId !== value.schemaId ||
+    previous.repositoryRoot !== value.repositoryRoot
+  ) {
+    const updated = database
+      .query(`UPDATE workItems SET projectId=?2, repositoryRoot=?3
+      WHERE id=?1 AND stage='IDEA' AND NOT EXISTS (SELECT 1 FROM runs WHERE workItemId=?1 AND role='STAGE')`)
+      .run(value.id, value.projectId, value.repositoryRoot);
+    if (updated.changes !== 1) throw new TypeError("SOURCE_RECLASSIFICATION_BLOCKED");
+  }
+  return writeSource(database, value, source, expectedBase);
 };
 
 export const updateWorkItemArchivedProjection = (
@@ -1053,29 +955,6 @@ export const updateWorkItemArchivedProjection = (
     .query("UPDATE workItems SET archived=?2 WHERE id=?1;")
     .run(WorkItemIdSchema.parse(workItemId), archived ? 1 : 0);
   return loadWorkItem(database, workItemId);
-};
-
-export const loadWorkItemSourceProjection = (
-  database: Database,
-  workItemId: WorkItemId,
-): Readonly<{
-  schemaId: WorkItemSchemaId;
-  sourcePath: WorkItemSourcePath;
-  sourceSha256: Sha256;
-  derivedFromWorkItemId: WorkItemId | null;
-}> => {
-  const row = database
-    .query("SELECT schemaId, sourcePath, sourceSha256, derivedFromWorkItemId FROM workItemSources WHERE workItemId=?1;")
-    .get(WorkItemIdSchema.parse(workItemId));
-  if (row === null) throw new TypeError("WorkItem source projection does not exist");
-  const value = recordRow(row);
-  return {
-    schemaId: WorkItemSchemaIdSchema.parse(value.schemaId),
-    sourcePath: WorkItemSourcePathSchema.parse(value.sourcePath),
-    sourceSha256: Sha256Schema.parse(value.sourceSha256),
-    derivedFromWorkItemId:
-      value.derivedFromWorkItemId === null ? null : WorkItemIdSchema.parse(value.derivedFromWorkItemId),
-  };
 };
 
 export const updateWorkItemLifecycle = (
@@ -1201,69 +1080,29 @@ export const reconstructExecutionTasksForApproval = (
   signedPlanBytes: Uint8Array,
 ): readonly ExecutionTask[] => {
   const approval = loadApproval(database, approvalId);
-  const planArtifact = loadArtifact(database, approval.planArtifactRefId);
-
+  const plan = readLifecycleRevision(database, approval.planArtifactRefId);
   if (
-    planArtifact.role !== "PLAN" ||
-    planArtifact.workItemId !== approval.workItemId ||
-    planArtifact.gitCommit !== approval.baselineCommit
-  ) {
-    throw new TypeError("Approval PLAN ArtifactRef is not valid at the approval baseline");
-  }
-  if (sha256(signedPlanBytes) !== planArtifact.sha256) {
-    throw new TypeError("signed PLAN bytes do not match Approval.planArtifactRefId");
-  }
-
-  const block = admitSignedTaskBlockForSchema(
-    loadWorkItem(database, approval.workItemId).schemaId,
-    parseSignedTaskBlockFromPlan(signedPlanBytes),
-  );
+    plan.ref.role !== "PLAN" ||
+    plan.ref.workItemId !== approval.workItemId ||
+    !plan.schemaId ||
+    sha256(signedPlanBytes) !== plan.ref.sha256
+  )
+    throw new TypeError("Signed PLAN does not match Approval.planArtifactRefId");
   const rows = database
     .query("SELECT id, planTaskId, state FROM executionTasks WHERE approvalId = ?1 ORDER BY planTaskId, id;")
     .all(approval.id)
     .map(recordRow);
-  const idByPlanTaskId = new Map<string, ExecutionTaskId>();
-  for (const row of rows) {
-    if (typeof row.planTaskId !== "string") {
-      throw new TypeError("persisted execution task planTaskId must be text");
-    }
-    if (idByPlanTaskId.has(row.planTaskId)) {
-      throw new TypeError("duplicate materialized plan task identity");
-    }
-    idByPlanTaskId.set(row.planTaskId, ExecutionTaskIdSchema.parse(row.id));
-  }
-
-  if (idByPlanTaskId.size !== block.tasks.length || block.tasks.some((task) => !idByPlanTaskId.has(task.id))) {
-    throw new TypeError("materialized execution tasks do not match signed PLAN membership");
-  }
-
-  return rows.map((row) => {
-    const planTaskId = row.planTaskId;
-    const definition = block.tasks.find((task) => task.id === planTaskId);
-    if (definition === undefined) throw new TypeError("execution task planTaskId is absent from the signed PLAN");
-    return ExecutionTaskSchema.parse({
-      id: ExecutionTaskIdSchema.parse(row.id),
-      approvalId,
-      planTaskId,
-      objective: definition.objective,
-      dependsOn: definition.dependsOn.map((dependency) => {
-        const id = idByPlanTaskId.get(dependency);
-        if (!id) throw new TypeError(`missing materialized dependency task ${dependency}`);
-        return id;
-      }),
-      scope: definition.scope,
-      exclusions: definition.exclusions,
-      acceptanceRefs: definition.acceptanceRefs,
-      changeSurface: definition.changeSurface,
-      gateIds: definition.gateIds,
-      // §40/§13: carry the additive signed carriers from the verified PLAN
-      // block unchanged; a block predating them keeps them absent. No new
-      // column, migration or parallel representation is introduced.
-      ...(definition.operationIds === undefined ? {} : { operationIds: definition.operationIds }),
-      ...(definition.criterionProofs === undefined ? {} : { criterionProofs: definition.criterionProofs }),
-      authorityRefs: definition.authorityRefs,
-      concernIds: definition.concernIds,
-      state: ExecutionTaskStateSchema.parse(row.state),
-    });
-  });
+  return reconstructSignedTasks(
+    approvalId,
+    plan.schemaId,
+    signedPlanBytes,
+    rows.map((row) => {
+      if (typeof row.planTaskId !== "string") throw new TypeError("Invalid persisted task identity");
+      return {
+        id: ExecutionTaskIdSchema.parse(row.id),
+        planTaskId: row.planTaskId,
+        state: ExecutionTaskStateSchema.parse(row.state),
+      };
+    }),
+  );
 };

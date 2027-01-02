@@ -1,3 +1,4 @@
+import {seedRevisions} from "./stage-command-save.test.ts";
 import { afterEach, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
@@ -5,7 +6,6 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ArtifactRefSchema, RunEventSchema, RunSchema, WorkItemSchema, type Run, type RunEventPayload } from "../src/core/contracts.ts";
-import { renderWorkItemSourceMarkdown } from "../src/core/work-item-source.ts";
 import { createCoordinatorRuntime } from "../src/daemon/runtime.ts";
 import { submitStageDecision } from "../src/daemon/stage.ts";
 import { sha256Text } from "../src/shell/runtime.ts";
@@ -30,26 +30,21 @@ const fixture = (historical = false, mode: "SIGNOFF" | "OPEN" | "QUESTION" | "HE
   const baselineCommit = Bun.spawnSync(["git", "-C", repositoryRoot, "rev-parse", "HEAD"]).stdout.toString().trim();
   writeFileSync(join(repositoryRoot, "pontivus-order.toml"), 'version = 1\nprojectId = "fixture"\n[authority]\np1 = []\np2 = []\np3 = []\np4 = []\np5 = []\np6 = []\n');
   const workItemId = `work_${randomUUID()}`;
-  const source = renderWorkItemSourceMarkdown({ formatVersion: 1, id: workItemId, projectId: "fixture", concernIds: [], schemaId: "change-v3" }, "Signoff Return");
-  mkdirSync(join(repositoryRoot, "docs/order/work-items", workItemId), { recursive: true });
-  writeFileSync(join(repositoryRoot, `docs/order/work-items/${workItemId}/work-request.md`), source);
   const item = WorkItemSchema.parse({ id: workItemId, projectId: "fixture", repositoryRoot, title: "Signoff Return", origin: "CREATED",
-    schemaId: "change-v3", sourcePath: `docs/order/work-items/${workItemId}/work-request.md`, sourceSha256: sha256Text(source), derivedFromWorkItemId: null,
+    schemaId: "change-v3", sourceRevisionId: "artifact_00000000-0000-4000-8000-000000000081", derivedFromWorkItemId: null,
     stage: mode === "SIGNOFF" ? "AWAITING_SIGNOFF" : "R2", status: mode === "HELD" ? "BLOCKED" : "ACTIVE", outcome: null, concernIds: [], archived: false, createdAt: time });
   const run = RunSchema.parse({ id: `run_${randomUUID()}`, workItemId, executionTaskId: null, stage: mode === "SIGNOFF" ? "R3" : "R2", mode: "INTERACTIVE", role: "STAGE",
     triggerEventId: null, status: mode === "SIGNOFF" ? "COMPLETED" : mode === "QUESTION" ? "WAITING_FOR_INPUT" : "RUNNING", attempt: 1, baselineCommit, contextHash: hash, providerSessionId: null,
     terminalClassification: null, startedAt: time, endedAt: mode === "SIGNOFF" ? time : null });
   const plan = RunSchema.parse({ ...run, id: `run_${randomUUID()}`, stage: mode === "SIGNOFF" ? "PLAN" : "R1", status: "COMPLETED", endedAt: time });
-  const artifact = ArtifactRefSchema.parse({ id: `artifact_${randomUUID()}`, workItemId,
-    repositoryPath: `docs/order/work-items/${workItemId}/readiness-review.md`, role: "R3", authorityLayer: null, sha256: hash, gitCommit: null });
-  storeWorkItem(database, item); storeRun(database, plan); storeRun(database, run);
+  database.transaction(() => storeWorkItem(database, item, { formatVersion: 2, projectId: "fixture", schemaId: "change-v3", title: "Signoff Return", concernIds: [], body: { outcome: "Signoff Return" } }))(); storeRun(database, plan); storeRun(database, run);
   event(database, run, { tag: "STAGE_STARTED", stage: run.stage, mode: "INTERACTIVE", contextHash: hash });
   if (mode === "SIGNOFF") {
-    storeArtifact(database, artifact);
+    const artifact=seedRevisions(database,item,"R3");
     event(database, run, { tag: "STAGE_COMPLETED", completion: { stage: "R3", outcome: "READY_FOR_SIGNOFF" }, artifactRefIds: [artifact.id] });
     event(database, run, { tag: "CONFORMANCE_PASSED", stage: "R3", contextHash: hash, outputArtifactRefIds: [artifact.id], evidence: [] });
   } else {
-    const proposal = event(database, run, { tag: "ARTIFACT_PROPOSAL_CREATED", targetPath: `docs/order/work-items/${workItemId}/requirements.md`, role: "R2", authorityLayer: null, baseSha256: null, content: "Requirements\n", rationale: "Review requirements", supersedesProposalEventId: null });
+    const proposal = event(database, run, { tag: "ARTIFACT_PROPOSAL_CREATED", target:{kind:"LIFECYCLE",expectedBaseRevisionId:null,candidateRevisionId:"artifact_00000000-0000-4000-8000-000000000083"}, role:"R2",authorityLayer:null, rationale: "Review requirements", supersedesProposalEventId: null });
     if (mode !== "PROCESSING") {
       const settled = event(database, run, mode === "QUESTION" ? { tag: "HUMAN_INPUT_REQUESTED", category: "INFORMATION", question: "Which requirement?" } : { tag: "AGENT_MESSAGE_FINAL", text: "Review requirements", evidence: [] });
       if (mode === "HELD") event(database, run, { tag: "STAGE_CONTINUATION_HELD", operation: { tag: "LINKED", predecessorRunId: run.id, predecessorEventId: settled.id }, classification: "PRECONDITION_FAILED", detail: "Retained continuation prerequisite", evidence: [] });
@@ -69,7 +64,7 @@ test("LC-P07 signoff Return uses the terminal R3 owner", async () => {
     const { runtime, database, item, run, plan } = fixture(variant === "historical");
     const before = loadRunEvents(database, run.id), runs = loadRunsForWorkItem(database, item.id);
     const command = { expectedStage: "AWAITING_SIGNOFF", expectedApprovalId: null, expectedDecisionSequence: 0,
-      expectedSourceSha256: item.sourceSha256, expectedRunId: variant === "wrong" ? plan.id : null,
+      expectedSourceRevisionId: item.sourceRevisionId, expectedRunId: variant === "wrong" ? plan.id : null,
       expectedRunEventSequence: 0, decision: { tag: "RETURN", returnTo: "PLAN", reason: "Revisit the reached Plan" } } as const;
     if (variant === "wrong") {
       await expect(submitStageDecision(runtime, item.id, command)).rejects.toThrow(/human phase decision does not bind the current reviewed owner/);
@@ -90,7 +85,7 @@ test("LC-P06 Return preserves question history and retires only its owner", asyn
   for (const variant of ["OPEN", "QUESTION", "HELD", "PROCESSING", "ACCEPTED", "STALE", "WRONG_REACH"] as const) {
     const f = fixture(false, variant === "STALE" || variant === "WRONG_REACH" ? "OPEN" : variant);
     const before = loadRunEvents(f.database, f.run.id);
-    const command = { expectedStage: "R2", expectedApprovalId: null, expectedDecisionSequence: 0, expectedSourceSha256: f.item.sourceSha256, expectedRunId: f.run.id, expectedRunEventSequence: before.length - (variant === "STALE" ? 1 : 0),
+    const command = { expectedStage: "R2", expectedApprovalId: null, expectedDecisionSequence: 0, expectedSourceRevisionId: f.item.sourceRevisionId, expectedRunId: f.run.id, expectedRunEventSequence: before.length - (variant === "STALE" ? 1 : 0),
       decision: { tag: "RETURN", returnTo: variant === "WRONG_REACH" ? "DESIGN" : "R1", reason: "Revisit reached Research" } } as const;
     if (variant === "OPEN" || variant === "QUESTION" || variant === "HELD" || variant === "PROCESSING" || variant === "ACCEPTED") {
       const returned = await submitStageDecision(f.runtime, f.item.id, command);
@@ -115,7 +110,7 @@ test("LC-P06 Return preserves question history and retires only its owner", asyn
 test("LC-H07 held unaccepted Return releases only the retired Run", async () => {
   const f = fixture(false, "HELD"), before = loadRunEvents(f.database, f.run.id);
   await submitStageDecision(f.runtime, f.item.id, { expectedStage: "R2", expectedApprovalId: null, expectedDecisionSequence: 0,
-    expectedSourceSha256: f.item.sourceSha256, expectedRunId: f.run.id, expectedRunEventSequence: before.length,
+    expectedSourceRevisionId: f.item.sourceRevisionId, expectedRunId: f.run.id, expectedRunEventSequence: before.length,
     decision: { tag: "RETURN", returnTo: "R1", reason: "Return held requirements to Research" } });
   const after = loadRunEvents(f.database, f.run.id), runs = loadRunsForWorkItem(f.database, f.item.id);
   expect(after.slice(0, before.length)).toEqual([...before]);

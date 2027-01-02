@@ -1,15 +1,8 @@
 import { manifestPath, publicationRegistration } from "../core/stage-admission.ts";
 import { canonicalJson } from "../core/canonical.ts";
-import type {
-  ArtifactProposalCreatedContent,
-  ReadinessGap,
-  Registration,
-  RepositoryPath,
-  RunEvent,
-  WorkItem,
-} from "../core/contracts.ts";
-import { requireEligibleRegistration, type ResolvedProjectAuthority } from "../core/governance.ts";
-import { isDeliverySchema, workItemDocumentPath } from "../core/work-item-source.ts";
+import type { ArtifactProposalCreatedContent, Registration, RunEvent, WorkItem } from "../core/contracts.ts";
+import type { ResolvedProjectAuthority } from "../core/governance.ts";
+import { isDeliverySchema } from "../core/work-item-source.ts";
 import { prepareRegistration } from "../shell/registration.ts";
 import { readWorkingTreeFile } from "../shell/repository.ts";
 import { sha256 } from "../shell/runtime.ts";
@@ -21,65 +14,31 @@ import {
 } from "../shell/proposal-patch.ts";
 import { parseProjectManifestText, readProjectManifestSnapshot } from "../shell/project.ts";
 
-export const prepareProposalRegistration = (item: WorkItem, proposal: ArtifactProposalCreatedContent) => {
-  if (proposal.registration || proposal.assessment?.edits.some((e) => e.revalidate))
-    throw new TypeError("registration bytes and revalidation belong to Order");
-  const { registrationRequest, ...rest } = proposal;
-  if (!registrationRequest) return proposal;
-  const registration = prepareRegistration(readWorkingTreeFile(item.repositoryRoot, manifestPath), registrationRequest);
-  return registration.baseSha256 === registration.postimageSha256 ? rest : { ...rest, registration };
+export const prepareProposalRegistration = (item: WorkItem, request?: Registration["additions"]) => {
+  if (!request) return undefined;
+  const registration = prepareRegistration(readWorkingTreeFile(item.repositoryRoot, manifestPath), request);
+  return registration.baseSha256 === registration.postimageSha256 ? undefined : registration;
 };
 
 export const checkRegistration = (
   item: WorkItem,
-  p: Pick<ArtifactProposalCreatedContent, "role" | "content" | "assessment" | "registration" | "registrationRequest">,
+  p: ArtifactProposalCreatedContent,
   authority: ResolvedProjectAuthority,
-  preview?: { gaps: ReadinessGap[]; manifestHash: string; registrationRequest?: Registration["additions"] },
-  requested?: Registration["additions"],
 ) => {
   const r = p.registration;
   if (r && !isDeliverySchema(item.schemaId)) throw new TypeError("registration requires a delivery WorkItem");
   const snapshot = readProjectManifestSnapshot(item.repositoryRoot);
-  if (preview && snapshot.sha256 !== preview.manifestHash) throw new TypeError("reviewed manifest changed");
-  if (p.registrationRequest) throw new TypeError("unprepared registration");
   if (
     r &&
     (snapshot.sha256 !== r.baseSha256 ||
-      (!preview &&
-        canonicalJson(prepareRegistration(readWorkingTreeFile(item.repositoryRoot, manifestPath), r.additions)) !==
-          canonicalJson(r)))
+      canonicalJson(prepareRegistration(readWorkingTreeFile(item.repositoryRoot, manifestPath), r.additions)) !==
+        canonicalJson(r))
   )
     throw new TypeError("registration no longer matches reviewed manifest");
-  const path = workItemDocumentPath(snapshot.manifest.workItems.root, item.id, "R2");
-  const edited = p.role === "R2" ? p.content : p.assessment?.edits.find((e) => e.owner === "R2")?.content;
-  if (r || ((edited !== undefined || preview) && isDeliverySchema(item.schemaId))) {
-    const sources = new Map<string, { content: string; sha256: string }>();
-    const read = (source: RepositoryPath) => {
-      const bytes =
-        source === path && edited !== undefined
-          ? new TextEncoder().encode(edited)
-          : readWorkingTreeFile(item.repositoryRoot, source);
-      return { content: new TextDecoder("utf-8", { fatal: true }).decode(bytes), sha256: sha256(bytes) };
-    };
-    const additions = preview?.registrationRequest ?? requested ?? r?.additions ?? [];
-    const candidates = preview
-      ? authority.layers.flatMap((l) => (l.layer === "p3" ? l.sources.filter((s) => s.endsWith(".md")) : []))
-      : [];
-    for (const source of new Set([...additions.map((a) => a.source), path, ...candidates])) {
-      if (source !== path && !authority.layers.some((l) => l.layer === "p3" && l.sources.includes(source)))
-        throw new TypeError("unselected registration source");
-      sources.set(source, read(source));
-    }
-    const missing = requireEligibleRegistration(
-      authority,
-      additions,
-      sources,
-      sources.get(path)!.content,
-      path,
-      !!preview,
-    );
-    preview?.gaps.push(...missing);
-  }
+  if (r && p.role !== "R2" && p.role !== "R3") throw new TypeError("Unexpected registration owner");
+  for (const { source, sha256: expected } of authority.p3Declarations)
+    if (sha256(readWorkingTreeFile(item.repositoryRoot, source)) !== expected)
+      throw new TypeError("Selected P3 source changed before registration: " + source);
   return r ? parseProjectManifestText(r.content) : snapshot.manifest;
 };
 
@@ -99,6 +58,10 @@ export const inspectRegistrationIntent = (
   const i = intent.event;
   if (i.tag !== "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED") throw new TypeError("incorrect registration intent");
   const r = publicationRegistration(proposal, "members" in i ? "REPAIR" : "REVIEW");
+  if ("postimageSha256" in i) {
+    if (r) throw new TypeError("Project approval cannot carry registration");
+    return;
+  }
   if (!!r !== !!i.registration) throw new TypeError("incorrect registration intent");
   if (!r || !i.registration) return;
   const root = item.repositoryRoot;
@@ -114,12 +77,7 @@ export const inspectRegistrationIntent = (
     throw new TypeError("registration mode changed");
   for (const addition of r.additions) {
     const digest = sha256(readWorkingTreeFile(root, addition.source));
-    const base =
-      proposal.role === "R2" && proposal.targetPath === addition.source
-        ? proposal.baseSha256
-        : proposal.assessment?.edits.find((e) => e.targetPath === addition.source)?.baseSha256;
-    if (digest !== addition.sourceSha256 && (current !== r.baseSha256 || digest !== base))
-      throw new TypeError("registered source changed");
+    if (digest !== addition.sourceSha256) throw new TypeError("registered source changed");
   }
   const file = {
     id: intent.id,

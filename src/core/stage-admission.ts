@@ -16,11 +16,11 @@ import {
   type CandidateReviewEvent,
   type EvidenceRef,
   type ProviderPreparedRequest,
-  type ReadinessEdit,
+  type ProviderProposal,
+  type ProviderPayload,
   type ReadinessGap,
   type ReadinessReturnTarget,
   type ReconcileWorkItemAuthority,
-  type ReconcileWorkItemSourcesCommand,
   type ResumeWorkItem,
   type Run,
   type RunEvent,
@@ -38,7 +38,6 @@ import {
   type WorkItem,
   type WorkItemDecision,
   type WorkItemId,
-  type WorkItemSourceSnapshot,
   type WorkStage,
 } from "./contracts.ts";
 import { conformanceEventMatchesRepair } from "./governance.ts";
@@ -50,13 +49,10 @@ import {
   stageCompletionDestination,
   stageRank,
 } from "./lifecycle.ts";
-import { markdownSections } from "./markdown-blocks.ts";
+import { parseLifecycleJson, R2BodySchema } from "./lifecycle-content.ts";
+import { requirementOwners } from "./governance.ts";
 import { providerTagsForRole } from "./provider-contract.ts";
-import {
-  allowedR1CompletionsForSchema,
-  projectRequirementOwners,
-  prospectiveR1CompletionsForSchema,
-} from "./work-item-source.ts";
+import { allowedR1CompletionsForSchema, prospectiveR1CompletionsForSchema } from "./work-item-source.ts";
 
 export type { UpstreamReturnStage } from "./contracts.ts";
 
@@ -597,13 +593,8 @@ export const stageInputIsAdmitted = (interaction: StageRunInteraction, requestEv
       return false;
   }
 };
-type ArtifactProposalPayload = Extract<RunEventPayload, { tag: "ARTIFACT_PROPOSAL_CREATED" }>;
-type CurrentContentProposal = ArtifactProposalPayload & { readonly content: string };
-/** Current content-bearing proposal: its exact UTF-8 bytes are the postimage. */
-export const proposalIsCurrentContent = (payload: RunEventPayload): payload is CurrentContentProposal =>
-  payload.tag === "ARTIFACT_PROPOSAL_CREATED" && "content" in payload;
-type PermanentAuthorityProposalAdmission = (proposal: ArtifactProposalPayload) => boolean;
-const artifactProposalPayload = (run: Run, payload: RunEventPayload): payload is ArtifactProposalPayload => {
+type PermanentAuthorityProposalAdmission = (proposal: ProviderProposal) => boolean;
+const artifactProposalPayload = (run: Run, payload: ProviderPayload): payload is ProviderProposal => {
   if (payload.tag !== "ARTIFACT_PROPOSAL_CREATED") return false;
   if (
     run.stage !== "R1" &&
@@ -617,6 +608,13 @@ const artifactProposalPayload = (run: Run, payload: RunEventPayload): payload is
   return true;
 };
 type WorkingDraft = Extract<RunEventPayload, { tag: "ARTIFACT_PROPOSAL_CREATED" }>;
+const sameProposalBase = (prior: WorkingDraft, next: WorkingDraft | ProviderProposal) => {
+  const a = prior.target,
+    b = "target" in next ? next.target : next;
+  return a.kind === "PROJECT"
+    ? "targetPath" in b && a.targetPath === b.targetPath && a.baseSha256 === b.baseSha256
+    : "expectedBaseRevisionId" in b && a.expectedBaseRevisionId === b.expectedBaseRevisionId;
+};
 const draftSupersedes = (event: RunEvent): RunEventId | null | undefined =>
   event.event.tag === "ARTIFACT_PROPOSAL_CREATED" ? event.event.supersedesProposalEventId : undefined;
 
@@ -632,13 +630,7 @@ export const currentLifecycleOutput = (
   artifacts: readonly ArtifactRef[],
 ): ArtifactRef | null => {
   if (stage !== "R1" && stage !== "R2" && stage !== "DESIGN" && stage !== "PLAN" && stage !== "R3") return null;
-  const matches = artifacts.filter(
-    (artifact) =>
-      artifact.workItemId === workItemId &&
-      artifact.role === stage &&
-      artifact.authorityLayer === null &&
-      artifact.orderSource === undefined,
-  );
+  const matches = artifacts.filter((artifact) => artifact.workItemId === workItemId && artifact.role === stage);
   const distinct = new Map(matches.map((artifact) => [artifact.id, artifact] as const));
   if (distinct.size > 1) throw new TypeError("ambiguous current lifecycle output");
   return distinct.values().next().value ?? null;
@@ -814,8 +806,7 @@ export const currentUnacceptedDraftHead = (input: DraftHeadInput): CurrentDraftH
       previous?.tag !== "ARTIFACT_PROPOSAL_CREATED" ||
       previous.role !== head.role ||
       previous.authorityLayer !== head.authorityLayer ||
-      previous.targetPath !== head.targetPath ||
-      previous.baseSha256 !== head.baseSha256 ||
+      !sameProposalBase(previous, head) ||
       !chain.some((candidate) => candidate.id === prior.runId)
     ) {
       throw new TypeError("draft supersession breaks exact role/layer/path/base lineage");
@@ -877,7 +868,11 @@ export const deriveProposalDecision = (input: DraftHeadInput): ProposalDecision 
 /** P6 §11.1: a replacement is one complete content document against the same
  * proved base, naming the exact current unaccepted head. Durable publication
  * intent is never superseded. */
-export const proposalSupersessionIsAdmitted = (input: DraftHeadInput, proposal: WorkingDraft, run: Run): boolean => {
+export const proposalSupersessionIsAdmitted = (
+  input: DraftHeadInput,
+  proposal: ProviderProposal,
+  run: Run,
+): boolean => {
   if (admittedDraftChain(input)[0]?.id !== run.id) return false;
   if (deriveProposalDecision(input).tag === "ADOPTION_IN_PROGRESS") return false;
   const head = currentUnacceptedDraftHead(input);
@@ -889,8 +884,7 @@ export const proposalSupersessionIsAdmitted = (input: DraftHeadInput, proposal: 
     head.run.stage === run.stage &&
     head.proposal.event.role === proposal.role &&
     head.proposal.event.authorityLayer === proposal.authorityLayer &&
-    head.proposal.event.targetPath === proposal.targetPath &&
-    head.proposal.event.baseSha256 === proposal.baseSha256
+    sameProposalBase(head.proposal.event, proposal)
   );
 };
 /** P6 §§10/11.1/11: all exact facts one stage decision is admitted over.
@@ -1321,10 +1315,7 @@ export const manifestPath = "pontivus-order.toml";
 export const publicationRegistration = (proposal: ArtifactProposalCreatedContent, operation: "REVIEW" | "REPAIR") =>
   proposal.role === (operation === "REPAIR" ? "R3" : "R2") ? proposal.registration : undefined;
 export const publicationPaths = (proposal: ArtifactProposalCreatedContent, operation: "REVIEW" | "REPAIR") => {
-  const paths =
-    operation === "REPAIR" && proposal.assessment
-      ? proposal.assessment.edits.map((e) => e.targetPath)
-      : [proposal.targetPath];
+  const paths = proposal.target.kind === "PROJECT" ? [proposal.target.targetPath] : [];
   const registration = publicationRegistration(proposal, operation);
   if (registration) paths.push(manifestPath, ...registration.additions.map((a) => a.source));
   return [...new Set(paths)].sort();
@@ -1356,7 +1347,7 @@ export const stageRunCancellationIsAdmitted = (
 export const stageProviderBatchRejectionCode = (
   run: Run,
   priorEvents: readonly RunEvent[],
-  payloads: readonly RunEventPayload[],
+  payloads: readonly ProviderPayload[],
   permanentAuthorityProposalIsAdmitted: PermanentAuthorityProposalAdmission = () => false,
   admittedProposalTuples?: readonly AdmittedArtifactProposalTuple[],
   draftInput?: DraftHeadInput,
@@ -1559,48 +1550,16 @@ export const durableDecisionCompletionIsAdmitted = (
   return linkedStart !== undefined && rationale.runId === run.id && rationale.sequence > linkedStart.sequence;
 };
 
-// Match by title only when unambiguous. Position comes from the parsed
-// heading, since the same cited text can occur in unrelated sections.
-const uniqueSections = (text: string) => {
-  const sections = new Map<string, { from: number; to: number } | null>();
-  for (const { title, from, to } of markdownSections(text))
-    sections.set(title, sections.has(title) ? null : { from, to });
-  return sections;
-};
-
-type ScopeCitations = NonNullable<ArtifactProposalCreatedContent["scopeEvidence"]>["deviations"];
-
-const citedReplacementRequired = (
-  base: string,
-  edit: ReadinessEdit | undefined,
-  citations: ScopeCitations,
-): boolean => {
-  for (const { start, end } of citations) {
-    if (start < 0 || start >= end || end > base.length || !base.slice(start, end).trim())
-      throw new TypeError("scope deviation requires a nonblank range in its exact base");
-  }
-  if (!edit || edit.revalidate || edit.content === base) return true;
-  const { content } = edit;
-  const after = uniqueSections(content);
-  for (const [title, section] of uniqueSections(base)) {
-    const current = after.get(title);
-    if (!section || !current) continue;
-    if (!citations.some(({ start, end }) => start >= section.from && end <= section.to)) continue;
-    if (base.slice(section.from, section.to) === content.slice(current.from, current.to)) return true;
-  }
-  return false;
-};
-
 // Invalid identities and ranges always fail admission. Only missing material
 // in a well-formed FINDINGS proposal can enter §25 correction.
 export const scopeEvidenceGaps = (
-  source: Pick<WorkItemSourceSnapshot, "sha256">,
-  event: Extract<RunEventPayload, { tag: "ARTIFACT_PROPOSAL_CREATED" | "HUMAN_INPUT_REQUESTED" }>,
+  source: { artifactRef: { id: ArtifactRefId } },
+  event: Extract<RunEventPayload, { tag: "ARTIFACT_PROPOSAL_CREATED" | "HUMAN_INPUT_REQUESTED" }> | ProviderProposal,
   planTaskIds: readonly string[] = [],
   bases: ReadonlyMap<string, string> = new Map(),
 ): readonly ReadinessGap[] => {
   const evidence = event.scopeEvidence;
-  if (!evidence || evidence.sourceSha256 !== source.sha256)
+  if (!evidence || evidence.sourceRevisionId !== source.artifactRef.id)
     throw new TypeError("scope evidence must identify the current Work request");
   const { question, deviations } = evidence;
   const proposal = event.tag === "ARTIFACT_PROPOSAL_CREATED" ? event : null;
@@ -1615,14 +1574,11 @@ export const scopeEvidenceGaps = (
     const edit = proposal?.assessment?.edits.find((member) => member.owner === owner);
     if (proposal?.role !== "R3" || proposal.assessment?.result !== "FINDINGS" || base === undefined)
       throw new TypeError("scope deviation requires the cited owner and a changed replacement");
-    if (
-      citedReplacementRequired(
-        base,
-        edit,
-        deviations.filter((d) => d.owner === owner),
-      )
-    )
-      gaps.push({ owner, code: "REPLACEMENT_REQUIRED" });
+    for (const d of deviations.filter((d) => d.owner === owner)) {
+      // requireReviewEvidence resolves these UTF-16 offsets within the cited field.
+      if (d.start < 0 || d.start >= d.end) throw new TypeError("Invalid scope deviation span");
+    }
+    if (!edit || ("revalidate" in edit && edit.revalidate)) gaps.push({ owner, code: "REPLACEMENT_REQUIRED" });
   }
   return gaps;
 };
@@ -1645,23 +1601,20 @@ export const providerFollowUpAllowed = (
 
 // Call only after the ordinary complete-batch checks. An observation, input
 // request or other extra event precludes automatic correction.
-export const readinessCorrectionProposal = (
-  events: readonly RunEventPayload[],
-): ArtifactProposalCreatedContent | null => {
+export const readinessCorrectionProposal = (events: readonly ProviderPayload[]): ProviderProposal | null => {
   if (events.length !== 2 || !events.some((event) => event.tag === "AGENT_MESSAGE_FINAL" && event.text.trim()))
     return null;
   const proposal = events.find((event) => event.tag === "ARTIFACT_PROPOSAL_CREATED");
   return proposal?.role === "R3" && proposal.assessment ? proposal : null;
 };
 
-const missingReplacementCoverage = (
-  replacement: ArtifactProposalCreatedContent,
-  gaps: readonly ReadinessGap[],
-): ReadinessGap[] => {
+const missingReplacementCoverage = (replacement: ProviderProposal, gaps: readonly ReadinessGap[]): ReadinessGap[] => {
   const edits = replacement.assessment?.edits ?? [];
-  const owners = new Set(edits.filter((edit) => !edit.revalidate).map((edit) => edit.owner));
+  const owners = new Set(edits.map((edit) => edit.owner));
   const r2 = edits.find((edit) => edit.owner === "R2");
-  const keys = r2 && new Set(projectRequirementOwners(r2.content));
+  const raw = r2 && parseLifecycleJson(r2.content);
+  const body = raw && typeof raw === "object" && "body" in raw ? R2BodySchema.parse(raw.body) : undefined;
+  const keys = body && new Set([...requirementOwners(body), ...body.requirements.map((row) => row.id)]);
   const missing: ReadinessGap[] = [];
   for (const gap of gaps) {
     if (
@@ -1677,8 +1630,8 @@ const missingReplacementCoverage = (
 };
 
 export const replacementGaps = (
-  original: ArtifactProposalCreatedContent,
-  replacement: ArtifactProposalCreatedContent,
+  original: ProviderProposal,
+  replacement: ProviderProposal,
   gaps: readonly ReadinessGap[],
 ): readonly ReadinessGap[] => {
   if (
@@ -1690,9 +1643,7 @@ export const replacementGaps = (
   const originals = original.assessment?.edits ?? [];
   const missing = missingReplacementCoverage(replacement, [
     ...gaps,
-    ...originals
-      .filter((edit) => !edit.revalidate)
-      .map(({ owner }) => ({ owner, code: "REPLACEMENT_REQUIRED" as const })),
+    ...originals.map(({ owner }) => ({ owner, code: "REPLACEMENT_REQUIRED" as const })),
   ]);
   for (const requested of original.registrationRequest ?? []) {
     const addition = replacement.registrationRequest?.find((a) => a.key === requested.key);
@@ -1714,7 +1665,7 @@ export const replacementGaps = (
 export const validateStageProviderTurn = (
   run: Run,
   priorEvents: readonly RunEvent[],
-  payloads: readonly RunEventPayload[],
+  payloads: readonly ProviderPayload[],
   permanentAuthorityProposalIsAdmitted: PermanentAuthorityProposalAdmission = () => false,
   historicalDecisionEvidence: readonly RunEvent[] = [],
   admittedProposalTuples?: readonly AdmittedArtifactProposalTuple[],
@@ -1770,7 +1721,10 @@ export const readinessAssessmentIsCurrent = (
     !stageRunBelongsToHumanDecision(current, input.events, input.decisions) ||
     proposal.event.tag !== "ARTIFACT_PROPOSAL_CREATED" ||
     proposal.event.role !== "R3" ||
-    !proposal.event.assessment
+    !proposal.event.assessment ||
+    (action === "REPAIR"
+      ? proposal.event.assessment.result !== "FINDINGS" || !proposal.event.assessment.edits.length
+      : proposal.event.assessment.result !== "CLEAR")
   )
     return false;
   // An explanation on a retry cannot validate a failed assessment update.
@@ -1829,12 +1783,9 @@ export const readinessTargetMaterialIsCurrent = (
     target.role === target.owner &&
     target.findingId.trim() !== "" &&
     artifact !== undefined &&
-    artifact.orderSource === undefined &&
     artifact.workItemId === workItemId &&
     artifact.role === target.role &&
-    artifact.repositoryPath === target.repositoryPath &&
-    artifact.sha256 === target.sha256 &&
-    artifact.authorityLayer === null
+    artifact.sha256 === target.sha256
   );
 };
 
@@ -1851,7 +1802,7 @@ export const setReceiptMatchesIntent = (receipt: WorkItemDecision, consent: RunE
     consent.runId === intent.runId &&
     intent.sequence === consent.sequence + 1 &&
     c.expectedRunEventSequence === consent.sequence - 1 &&
-    receipt.sourceSha256 === c.expectedSourceSha256 &&
+    receipt.sourceRevisionId === c.expectedSourceRevisionId &&
     receipt.sequence === c.expectedDecisionSequence + 1 &&
     c.revisionSha256 === r.revisionSha256 &&
     r.proposalEventId === i.proposalEventId &&
@@ -1859,7 +1810,7 @@ export const setReceiptMatchesIntent = (receipt: WorkItemDecision, consent: RunE
     i.consentEventId === consent.id &&
     r.consentEventId === consent.id &&
     r.members.length === i.members.length &&
-    r.members.every((m, n) => m.owner === i.members[n].owner && m.postimageSha256 === i.members[n].postimageSha256)
+    r.members.every((m, n) => m.owner === i.members[n].owner && m.artifactRefId === i.members[n].postimageRevisionId)
   );
 };
 
@@ -1889,13 +1840,14 @@ export const latestStageAuthorityDecision = (
  * caller still proves current file bytes.
  */
 export const readinessRepairReceiptArtifact = (
-  workItem: Pick<WorkItem, "id" | "sourceSha256">,
+  workItem: Pick<WorkItem, "id" | "sourceRevisionId">,
   owner: UpstreamReturnStage,
   decisions: readonly WorkItemDecision[],
   artifacts: readonly ArtifactRef[],
 ): ArtifactRef | null => {
   const receipt = latestStageAuthorityDecision(workItem.id, owner, decisions);
-  if (receipt?.event.tag !== "READINESS_REPAIR_RECORDED" || receipt.sourceSha256 !== workItem.sourceSha256) return null;
+  if (receipt?.event.tag !== "READINESS_REPAIR_RECORDED" || receipt.sourceRevisionId !== workItem.sourceRevisionId)
+    return null;
   const event = receipt.event.members.find((m) => m.owner === owner);
   if (!event) return null;
   const artifact = artifacts.find((member) => member.id === event.artifactRefId);
@@ -1903,8 +1855,7 @@ export const readinessRepairReceiptArtifact = (
     artifact === undefined ||
     artifact.workItemId !== workItem.id ||
     artifact.role !== owner ||
-    artifact.authorityLayer !== null ||
-    artifact.orderSource !== undefined ||
+    "repositoryPath" in artifact ||
     artifact.sha256 !== event.postimageSha256
   )
     return null;
@@ -1912,13 +1863,13 @@ export const readinessRepairReceiptArtifact = (
 };
 
 /**
- * The original producing Run retains the reviewed Markdown under both event ids.
+ * The original producing Run retains exact revision bytes under both event ids.
  */
 export const repairEvidencePath = (
   proposalEventId: RunEventId,
   consentEventId: RunEventId,
   owner: ArtifactRef["role"],
-) => `readiness-repair/${proposalEventId}/${consentEventId}/${owner}.md`;
+) => `readiness-repair/${proposalEventId}/${consentEventId}/${owner}.json`;
 
 export const repairEvidenceForReceipt = (receipt: WorkItemDecision, artifact: ArtifactRef): readonly EvidenceRef[] => {
   if (
@@ -1932,7 +1883,7 @@ export const repairEvidenceForReceipt = (receipt: WorkItemDecision, artifact: Ar
     Object.freeze({
       relativePath: repairEvidencePath(receipt.event.proposalEventId, receipt.event.consentEventId, artifact.role),
       sha256: artifact.sha256,
-      mediaType: "text/markdown; charset=utf-8",
+      mediaType: "application/json",
     }),
   ];
 };
@@ -1971,10 +1922,9 @@ export const repairReceiptHistory = (
   const proof = proofs[0];
   if (
     !target ||
-    target.targetPath !== artifact.repositoryPath ||
+    target.owner !== artifact.role ||
     artifact.workItemId !== receipt.workItemId ||
-    artifact.authorityLayer !== null ||
-    artifact.orderSource !== undefined ||
+    "repositoryPath" in artifact ||
     !consent ||
     !intent ||
     !setReceiptMatchesIntent(receipt, consent, intent) ||
@@ -2064,7 +2014,7 @@ export const admittedStageCompletion = (
  * and artifact identity proof with provider conformance without binding bytes.
  */
 export const humanAcceptedStageCompletion = (
-  workItem: Pick<WorkItem, "id" | "sourceSha256">,
+  workItem: Pick<WorkItem, "id" | "sourceRevisionId">,
   stage: AdmittedDraftStage,
   decisions: readonly WorkItemDecision[],
   events: readonly RunEvent[],
@@ -2073,7 +2023,7 @@ export const humanAcceptedStageCompletion = (
   const decision = latestStageAuthorityDecision(workItem.id, stage, decisions);
   if (
     decision?.event.tag !== "STAGE_DECISION_RECORDED" ||
-    decision.sourceSha256 !== workItem.sourceSha256 ||
+    decision.sourceRevisionId !== workItem.sourceRevisionId ||
     decision.event.decision.tag !== "ACCEPT" ||
     decision.event.decision.completion.stage !== stage
   )
@@ -2112,14 +2062,7 @@ export const publishedStageOutput = (
   }
   if (artifactRefId === null) return null;
   const artifact = artifacts.find((member) => member.id === artifactRefId);
-  if (
-    artifact === undefined ||
-    artifact.workItemId !== workItemId ||
-    artifact.role !== stage ||
-    artifact.authorityLayer !== null ||
-    artifact.orderSource !== undefined
-  )
-    return null;
+  if (artifact === undefined || artifact.workItemId !== workItemId || artifact.role !== stage) return null;
   return artifact;
 };
 /** A committed promotion names its conformance owner even when retained aliases
@@ -2282,7 +2225,7 @@ export const stageEntryHead = (
           request?.event.tag !== "STAGE_SAVE_REQUESTED" ||
           request.event.entryEventId !== payload.previousEntryEventId ||
           request.event.owningStage !== payload.from ||
-          request.event.baseSha256 === request.event.postimageSha256 ||
+          request.event.expectedBaseRevisionId === request.event.postimageRevisionId ||
           history.some(
             (candidate) =>
               candidate.runId === event.runId &&
@@ -2349,12 +2292,12 @@ export const stageEntryHead = (
         const request = priorSave(cause.saveRequestEventId);
         if (
           payload.to !== "R1" ||
-          cause.priorSourceSha256 === cause.sourceSha256 ||
+          cause.priorSourceRevisionId === cause.sourceRevisionId ||
           (request !== null &&
             (request.event.tag !== "STAGE_SAVE_REQUESTED" ||
               request.event.target.tag !== "SOURCE" ||
-              request.event.baseSha256 !== cause.priorSourceSha256 ||
-              request.event.postimageSha256 !== cause.sourceSha256))
+              request.event.expectedBaseRevisionId !== cause.priorSourceRevisionId ||
+              request.event.postimageRevisionId !== cause.sourceRevisionId))
         )
           throw new TypeError("source entry lacks distinct changed source and exact Save custody");
       } else if (cause.tag === "ARTIFACT_CHANGED") {
@@ -2378,14 +2321,13 @@ export const stageEntryHead = (
             priorArtifact.workItemId !== workItem.id ||
             updatedArtifact.workItemId !== workItem.id ||
             priorArtifact.role !== updatedArtifact.role ||
-            priorArtifact.repositoryPath !== updatedArtifact.repositoryPath ||
-            priorArtifact.authorityLayer !== updatedArtifact.authorityLayer ||
-            priorArtifact.sha256 === updatedArtifact.sha256 ||
+            "repositoryPath" in priorArtifact ||
+            "repositoryPath" in updatedArtifact ||
             artifactReturnOwner(priorArtifact) !== payload.to ||
             !artifactDirectEditIsAllowed({ stage: payload.from, status: "ACTIVE" }, priorArtifact) ||
             (request !== null &&
-              (request.event.baseSha256 !== priorArtifact.sha256 ||
-                request.event.postimageSha256 !== updatedArtifact.sha256))
+              (request.event.expectedBaseRevisionId !== priorArtifact.id ||
+                request.event.postimageRevisionId !== updatedArtifact.id))
           )
             throw new TypeError("artifact entry lacks exact role, path, owner and distinct snapshot proof");
           if (request === null) {
@@ -2730,8 +2672,8 @@ export const unresolvedStageSaveRequest = (events: readonly RunEvent[]): StageSa
         event.event.from !== request.event.owningStage ||
         (cause.tag === "SOURCE_CHANGED" &&
           (request.event.target.tag !== "SOURCE" ||
-            cause.priorSourceSha256 !== request.event.baseSha256 ||
-            cause.sourceSha256 !== request.event.postimageSha256)) ||
+            cause.priorSourceRevisionId !== request.event.expectedBaseRevisionId ||
+            cause.sourceRevisionId !== request.event.postimageRevisionId)) ||
         (cause.tag === "ARTIFACT_CHANGED" &&
           (request.event.target.tag !== "ARTIFACT" || cause.priorArtifactRefId !== request.event.target.artifactRefId))
       )
@@ -2919,9 +2861,9 @@ export const nonExecutionResumeIsAdmitted = (
   runs: readonly Run[],
   events?: readonly RunEvent[],
 ): boolean => {
+  if (!preSignoffResumeOwnerIsAdmitted(workItem)) return false;
   const hold = events === undefined ? null : currentStageContinuationHold(workItem, runs, events);
-  if (!preSignoffResumeOwnerIsAdmitted(workItem) && !(workItem.status === "ACTIVE" && hold !== null)) return false;
-  // Durable active status is permitted only for the exact held predecessor.
+  // Only the exact held predecessor Run may remain active on a blocked WorkItem.
   // Physical drainage and resolution remain native Resume admission checks.
   return !runs.some((run) => run.workItemId === workItem.id && activeLifecycleRun(run) && run.id !== hold?.runId);
 };
@@ -3058,19 +3000,6 @@ export const selectAdmittedResumeCommand = (
     events: readonly RunEvent[];
   }>,
 ): ResumeWorkItem | null => (nonExecutionResumeIsAdmitted(input.workItem, input.runs, input.events) ? {} : null);
-
-/** Select the existing source-reconciliation command, prioritizing an exact pending Save.
- * Never widen an unresolved Save request into project-wide source reconciliation. */
-export const selectAdmittedSourceReconciliation = (
-  workItemId: WorkItemId,
-  pendingSaveRequestId: RunEventId | null,
-  sourceReconciliationRequired: boolean,
-): ReconcileWorkItemSourcesCommand | null =>
-  pendingSaveRequestId !== null
-    ? { workItemId, expectedSaveRequestEventId: pendingSaveRequestId }
-    : sourceReconciliationRequired
-      ? {}
-      : null;
 
 /** Pure browser-command selection: the one admitted authority-reconciliation
  * command. Mirrors the browser reconciliation factory as a decision over the

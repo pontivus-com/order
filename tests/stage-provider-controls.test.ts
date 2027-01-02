@@ -5,7 +5,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Run, RunEventId, RunEventPayload, WorkItem, WorkItemDecision } from "../src/core/contracts.ts";
 import { ordinaryStageStartIsAdmitted } from "../src/core/stage-admission.ts";
-import { stageTemplateForSchema } from "../src/core/work-item-source.ts";
 import { stopCoordinatorScheduler } from "../src/daemon/coordinator.ts";
 import { createCoordinatorRuntime, type CoordinatorRuntime } from "../src/daemon/runtime.ts";
 import { startStageRun, submitRunInput, submitStageDecision } from "../src/daemon/stage.ts";
@@ -24,7 +23,7 @@ afterEach(async () => {
 });
 
 type Fixture = { runtime: CoordinatorRuntime; item: WorkItem; decision: WorkItemDecision };
-type Batch = readonly RunEventPayload[] | ((item: WorkItem, runtime: CoordinatorRuntime, turn: number) => readonly (RunEventPayload | ReturnType<typeof draft>)[]);
+type Batch = readonly (RunEventPayload | import("../src/core/contracts.ts").ProviderProposal)[] | ((item: WorkItem, runtime: CoordinatorRuntime, turn: number) => readonly (RunEventPayload | ReturnType<typeof draft>)[]);
 function fixture(mode: "BATCH", batch?: Batch): Promise<Fixture & { run: Run }>;
 function fixture(mode: "HOLD" | "LOCAL" | "PROVIDER", batch?: readonly RunEventPayload[]): Promise<Fixture>;
 async function fixture(mode: "BATCH" | "HOLD" | "LOCAL" | "PROVIDER", batch: Batch = []) {
@@ -68,8 +67,8 @@ async function fixture(mode: "BATCH" | "HOLD" | "LOCAL" | "PROVIDER", batch: Bat
     }
   }, { preconnect: () => { throw new Error("Unexpected external preconnect"); } }));
   fixtures.push({ root, runtime, restore: () => network.mockRestore() });
-  item = await createWorkItemFromSource(runtime, { projectId: "fixture", schemaId: "change-v3", title: "Input", concernIds: [] });
-  const decision = await submitStageDecision(runtime, item.id, { expectedStage: "IDEA", expectedApprovalId: null, expectedDecisionSequence: 0, expectedSourceSha256: item.sourceSha256, expectedRunId: null, expectedRunEventSequence: 0, decision: { tag: "START_RESEARCH" } });
+  item = await createWorkItemFromSource(runtime, { projectId: "fixture", schemaId: "change-v3", title: "Input", concernIds: [], body: { outcome: "Input" } });
+  const decision = await submitStageDecision(runtime, item.id, { expectedStage: "IDEA", expectedApprovalId: null, expectedDecisionSequence: 0, expectedSourceRevisionId: item.sourceRevisionId, expectedRunId: null, expectedRunEventSequence: 0, decision: { tag: "START_RESEARCH" } });
   const run = loadRunsForWorkItem(runtime.database, item.id).at(-1);
   if (mode === "BATCH" && run === undefined) throw new TypeError("human Research entry did not start its Run");
   return mode === "BATCH" ? { runtime, item, decision, run: run! } : { runtime, item, decision };
@@ -78,13 +77,11 @@ async function fixture(mode: "BATCH" | "HOLD" | "LOCAL" | "PROVIDER", batch: Bat
 const final: RunEventPayload = { tag: "AGENT_MESSAGE_FINAL", text: "Discuss the output", evidence: [] };
 const question: RunEventPayload = { tag: "HUMAN_INPUT_REQUESTED", category: "INFORMATION", question: "Which requirement?" };
 const draft = (item: WorkItem, supersedesProposalEventId?: RunEventId | null) => {
-  const targetPath = `docs/order/work-items/${item.id}/research.md`;
-  const template = stageTemplateForSchema("change-v3", "R1")!;
-  return { tag: "ARTIFACT_PROPOSAL_CREATED", role: "R1", authorityLayer: null, targetPath, baseSha256: sha256Text(template),
-    content: template.trimEnd() + "\nReviewed\n",
+  return { tag: "ARTIFACT_PROPOSAL_CREATED", role: "R1", authorityLayer: null, expectedBaseRevisionId:null, baseSha256:null,
+    content: JSON.stringify({formatVersion:2,authorityRefs:[],body:{narrative:"Reviewed"}}),
     rationale: "Review Research", ...(supersedesProposalEventId === undefined ? {} : { supersedesProposalEventId }) } as const;
 };
-const invalidBatches: readonly (readonly RunEventPayload[])[] = [
+const invalidBatches: readonly Batch[] = [
   [question, { tag: "STAGE_BLOCKED", reason: "Cannot continue", owningStage: "R1" }],
   [{ tag: "STAGE_OUTCOME_PROPOSED", completion: { stage: "R1", outcome: "CONFIRMED" } }, { tag: "STAGE_COMPLETED", completion: { stage: "R1", outcome: "CONFIRMED" }, artifactRefIds: [] }],
   [final, final], [question, question],

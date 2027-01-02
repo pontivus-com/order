@@ -15,7 +15,6 @@ import { WorkbenchConfirmation } from "./primitives/WorkbenchConfirmation.tsx";
 import { WorkbenchFacts } from "./primitives/WorkbenchFacts.tsx";
 import { WorkbenchForm } from "./primitives/WorkbenchForm.tsx";
 import { WorkbenchNotice } from "./primitives/WorkbenchNotice.tsx";
-import { WorkbenchSection } from "./primitives/WorkbenchSection.tsx";
 import { WorkbenchSectionHeader } from "./primitives/WorkbenchSectionHeader.tsx";
 import { WorkbenchState } from "./primitives/WorkbenchState.tsx";
 import { WorkbenchStatus } from "./primitives/WorkbenchStatus.tsx";
@@ -35,8 +34,6 @@ const repositoryAttentionLabel = (attention: ConnectedRepositoryState["attention
       return "Project manifest is missing";
     case "PROJECT_MANIFEST_INVALID":
       return "Project manifest is invalid";
-    case "WORKITEM_ROOT_INVALID":
-      return "WorkItem document root is invalid";
   }
 };
 
@@ -61,8 +58,6 @@ export const RepositorySettings = (_props: Readonly<{ onDirtyChange?: (dirty: bo
   const [authorEmail, setAuthorEmail] = useState("");
   const [addRepositoryOpen, setAddRepositoryOpen] = useState(false);
   const [disconnectRepositoryRoot, setDisconnectRepositoryRoot] = useState<string | null>(null);
-  const [migrationRepositoryRoot, setMigrationRepositoryRoot] = useState<string | null>(null);
-  const [targetWorkItemsRoot, setTargetWorkItemsRoot] = useState("");
 
   const configQuery = useQuery({
     queryKey: workbenchQueryKeys.settingsConfig,
@@ -156,116 +151,9 @@ export const RepositorySettings = (_props: Readonly<{ onDirtyChange?: (dirty: bo
     },
   });
 
-  const migrate = useMutation({
-    mutationFn: (repository: ConnectedRepositoryState) => {
-      if (repository.manifestSha256 === null) {
-        throw new TypeError("repository manifest identity is unavailable");
-      }
-      return api.migrateWorkItemDocumentRoot({
-        repositoryRoot: repository.repositoryRoot,
-        expectedManifestSha256: repository.manifestSha256,
-        targetWorkItemsRoot: targetWorkItemsRoot.trim(),
-      });
-    },
-    onSuccess: async () => {
-      setMigrationRepositoryRoot(null);
-      setTargetWorkItemsRoot("");
-      await invalidateSettings(queryClient);
-    },
-    onError: async () => {
-      await invalidateSettings(queryClient);
-    },
-  });
-
-  const reconcileRepository = useMutation({
-    mutationFn: (repository: ConnectedRepositoryState) => {
-      if (repository.manifestSha256 === null)
-        throw new TypeError("Selected repository manifest identity is unavailable");
-      return api.reconcileRepositorySources(repository.repositoryRoot, repository.manifestSha256);
-    },
-    onSettled: async () => {
-      await invalidateSettings(queryClient);
-    },
-  });
-
   const repositories = repositoriesQuery.data ?? [];
-  const migrationTarget =
-    repositories.find((repository) => repository.repositoryRoot === migrationRepositoryRoot) ?? null;
   const disconnectTarget =
     repositories.find((repository) => repository.repositoryRoot === disconnectRepositoryRoot) ?? null;
-
-  if (migrationTarget !== null) {
-    return (
-      <section className="order-settings-pane" data-testid="settings-repositories">
-        <div className="order-settings-bounded-task" data-testid="move-workitem-documents">
-          <WorkbenchSectionHeader
-            title="Move WorkItem documents"
-            description={
-              "Move governed documents for " +
-              (migrationTarget.projectId ?? "this repository") +
-              " without changing WorkItem identity."
-            }
-          />
-          <WorkbenchSection
-            content={
-              <WorkbenchFacts
-                label="Migration context"
-                items={[
-                  { id: "repository", label: "Repository", value: <code>{migrationTarget.repositoryRoot}</code> },
-                  {
-                    id: "root",
-                    label: "Current repository-relative root",
-                    value: <code>{migrationTarget.workItemsRoot ?? "Unavailable"}</code>,
-                  },
-                  {
-                    id: "effect",
-                    label: "Effect",
-                    value:
-                      "Migration preserves WorkItem identities and document bytes, updates project configuration atomically, and leaves one productive WorkItem document root.",
-                  },
-                ]}
-              />
-            }
-          />
-          <WorkbenchForm
-            content={
-              <TextInput
-                label="New repository-relative WorkItem document root"
-                value={targetWorkItemsRoot}
-                onChange={setTargetWorkItemsRoot}
-                placeholder="docs/order/work-items"
-                width="100%"
-              />
-            }
-            actions={
-              <>
-                <WorkbenchAction
-                  label="Move documents"
-                  tone="primary"
-                  loading={migrate.isPending}
-                  disabled={migrate.isPending || targetWorkItemsRoot.trim().length === 0}
-                  onClick={() => migrate.mutate(migrationTarget)}
-                />
-                <WorkbenchAction
-                  label="Cancel move"
-                  disabled={migrate.isPending}
-                  onClick={() => {
-                    setMigrationRepositoryRoot(null);
-                    setTargetWorkItemsRoot("");
-                  }}
-                />
-              </>
-            }
-            feedback={
-              migrate.error ? (
-                <WorkbenchNotice tone="danger" title="Document move failed" description={errorText(migrate.error)} />
-              ) : undefined
-            }
-          />
-        </div>
-      </section>
-    );
-  }
 
   if (addRepositoryOpen) {
     return (
@@ -449,14 +337,6 @@ export const RepositorySettings = (_props: Readonly<{ onDirtyChange?: (dirty: bo
         />
       ) : null}
 
-      {reconcileRepository.error ? (
-        <WorkbenchNotice
-          tone="danger"
-          title="Repository reconciliation incomplete"
-          description={errorText(reconcileRepository.error)}
-        />
-      ) : null}
-
       {repositories.length === 0 && !repositoriesQuery.isPending ? (
         <WorkbenchState kind="empty" title="No target repositories connected" />
       ) : repositories.length > 0 ? (
@@ -492,11 +372,6 @@ export const RepositorySettings = (_props: Readonly<{ onDirtyChange?: (dirty: bo
                             " · Email: " +
                             gitIdentityValueStatus(repository.gitIdentity.authorEmailValues),
                     },
-                    {
-                      id: "workitems",
-                      label: "WorkItem documents",
-                      value: <code>{repository.workItemsRoot ?? "Unavailable until configuration is valid"}</code>,
-                    },
                   ]}
                 />
               ),
@@ -521,28 +396,6 @@ export const RepositorySettings = (_props: Readonly<{ onDirtyChange?: (dirty: bo
                       onClick={() => beginIdentityEdit(repository)}
                     />
                   )}
-                  {repository.status === "ATTENTION" &&
-                  repository.manifestSha256 !== null &&
-                  repository.attention.includes("WORKITEM_ROOT_INVALID") ? (
-                    <WorkbenchAction
-                      label={`Reconcile WorkItem sources for ${repository.projectId ?? repository.repositoryRoot}`}
-                      loading={
-                        reconcileRepository.isPending &&
-                        reconcileRepository.variables?.repositoryRoot === repository.repositoryRoot
-                      }
-                      disabled={reconcileRepository.isPending || migrate.isPending || disconnect.isPending}
-                      onClick={() => reconcileRepository.mutate(repository)}
-                    />
-                  ) : null}
-                  {repository.status === "READY" ? (
-                    <WorkbenchAction
-                      label={`Move WorkItem documents for ${repository.projectId ?? repository.repositoryRoot}`}
-                      onClick={() => {
-                        setMigrationRepositoryRoot(repository.repositoryRoot);
-                        setTargetWorkItemsRoot(repository.workItemsRoot ?? "");
-                      }}
-                    />
-                  ) : null}
                   <WorkbenchAction
                     label={`Disconnect ${repository.projectId ?? repository.repositoryRoot}`}
                     tone="ghost"

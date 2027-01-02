@@ -15,26 +15,19 @@ const reachSignoff = async (f: Fixture): Promise<void> => {
   await page.getByRole("button", { name: "Start Research" }).click();
   for (const [stage, next] of [["R1", "R2"], ["R2", "DESIGN"], ["DESIGN", "PLAN"], ["PLAN", "R3"], ["R3", "AWAITING_SIGNOFF"]] as const) {
     await pwExpect.poll(async () => {
-      const runs = await get<Run[]>(f, `/api/work-items/${item.id}/runs`), run = runs.findLast((value) => value.stage === stage);
-      if (run === undefined) return false;
-      const events = await get<RunEvent[]>(f, `/api/runs/${run.id}/events`);
-      return ["ARTIFACT_PROPOSAL_CREATED", "STAGE_OUTCOME_PROPOSED", "AGENT_MESSAGE_FINAL"].every((tag) => events.some(({ event }) => event.tag === tag));
-    }, { timeout: 15_000 }).toBe(true);
-    await pwExpect(page.getByText("Working draft")).toBeVisible({ timeout: 15_000 }); await pwExpect(page.getByTestId("stage-decision-accept")).toBeVisible({ timeout: 15_000 });
-    const refs = await get<ArtifactRef[]>(f, `/api/work-items/${item.id}/lifecycle-artifacts`), current = refs.find((ref) => ref.role === stage && ref.authorityLayer === null);
-    expect((await page.request.get(`${f.origin}/api/artifacts/${current?.id}/content`)).ok()).toBe(true);
+      const run = (await get<Run[]>(f, "/api/work-items/"+item.id+"/runs")).findLast(value=>value.stage===stage);
+      if (!run) return false;
+      const events = await get<RunEvent[]>(f, "/api/runs/"+run.id+"/events");
+      return ["ARTIFACT_PROPOSAL_CREATED", ...(stage==="R3"?[]:["STAGE_OUTCOME_PROPOSED"]), "AGENT_MESSAGE_FINAL"].every(tag=>events.some(({event})=>event.tag===tag));
+    }, {timeout:15000}).toBe(true);
+    await pwExpect(stage==="R3"?page.getByTestId("readiness-findings"):page.getByText("Working draft")).toBeVisible({timeout:15000});
     await page.getByTestId("stage-decision-accept").click();
-    await pwExpect.poll(() => get<WorkItem>(f, `/api/work-items/${item.id}`).then((value) => value.stage), { timeout: 15_000 }).toBe(next);
+    await pwExpect.poll(async()=> (await get<WorkItem>(f, "/api/work-items/"+item.id)).stage,{timeout:15000}).toBe(next);
+    const current = (await get<ArtifactRef[]>(f, "/api/work-items/"+item.id+"/lifecycle-artifacts")).find(ref=>ref.role===stage)!;
+    expect((await page.request.get(f.origin+"/api/artifacts/"+current.id+"/content")).ok()).toBe(true);
   }
-  await pwExpect.poll(async () => {
-    const runs = await get<Run[]>(f, `/api/work-items/${item.id}/runs`), run = runs.findLast((value) => value.stage === "R3");
-    const events = run === undefined ? [] : await get<RunEvent[]>(f, `/api/runs/${run.id}/events`);
-    return events.some(({ event }) => event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" && event.disposition === "ADOPTED");
-  }, { timeout: 10_000 }).toBe(true);
-  const status = await get<{ headCommit: string; blockers: string[]; paths: { repositoryPath: string; workingTreeSha256: string | null }[] }>(f, `/api/work-items/${item.id}/documentation-git-status`);
-  expect(status.blockers).toEqual([]);
-  const commit = await page.request.post(`${f.origin}/api/work-items/${item.id}/documentation-commit`, { headers: { Origin: f.origin }, data: { expectedHeadCommit: status.headCommit, expectedPaths: status.paths.map(({ repositoryPath, workingTreeSha256 }) => ({ repositoryPath, sha256: workingTreeSha256 })) } });
-  if (!commit.ok()) throw new Error(`documentation commit refused ${commit.status()}: ${await commit.text()}`);
+  const review = (await get<Run[]>(f, "/api/work-items/"+item.id+"/runs")).findLast(run=>run.stage==="R3")!;
+  expect((await get<RunEvent[]>(f,"/api/runs/"+review.id+"/events")).map(e=>e.event)).toContainEqual(expect.objectContaining({tag:"ARTIFACT_PROPOSAL_DISPOSITIONED",disposition:"ADOPTED"}));
   const response = await page.request.get(`${f.origin}/api/work-items/${item.id}/signoff-package`);
   if (!response.ok()) throw new Error(`signoff package refused ${response.status()}: ${await response.text()}`);
   const { packageHash } = await response.json() as { packageHash: string };

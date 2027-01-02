@@ -4,17 +4,12 @@ import type { ArtifactRef } from "../src/core/contracts.ts";
 import { writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
-import { recoverInterruptedRuns, getDocumentationGitStatus, commitDocumentation } from "../src/daemon/coordinator.ts";
+import { recoverInterruptedRuns } from "../src/daemon/coordinator.ts";
 import { pendingApproval } from "./workflow-r3-repair-review.test.ts";
 
 const ready = async () => {
   const f = await pendingApproval();
   await recoverInterruptedRuns(f.runtime);
-  const status = await getDocumentationGitStatus(f.runtime, f.item.id);
-  await commitDocumentation(f.runtime, f.item.id, {
-    expectedHeadCommit: status.headCommit,
-    expectedPaths: status.paths.map(v => ({ repositoryPath: v.repositoryPath, sha256: v.workingTreeSha256 })),
-  });
   return f;
 };
 
@@ -26,9 +21,11 @@ test("AP-SIM-PACKAGE-MEMBERSHIP", async () => {
   const closure = await f.page.request.get(base + "/signoff-package/artifacts?expectedPackageHash=" + pkg.packageHash);
   expect(closure.ok()).toBe(true);
   const artifacts = await closure.json() as ArtifactRef[], ids = artifacts.map(v => v.id);
-  expect(ids.length).toBeGreaterThan(1);
+  expect(artifacts.map(v=>v.role)).toEqual(expect.arrayContaining(["SOURCE","R1","R2","DESIGN","PLAN","R3"]));
+  expect(ids).toContain(f.item.sourceRevisionId);
   expect(new Set(ids).size).toBe(ids.length);
-  expect(ids).toEqual([...ids].sort());
+  const repeated = await f.page.request.get(base + "/signoff-package/artifacts?expectedPackageHash=" + pkg.packageHash);
+  expect(await repeated.json()).toEqual(artifacts);
   expect(artifacts.every(v => v.workItemId === f.item.id)).toBe(true);
   const wrong = await f.page.request.get(base + "/signoff-package/artifacts?expectedPackageHash=sha256:" + "0".repeat(64));
   expect(wrong.status()).toBe(409);

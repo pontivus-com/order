@@ -73,14 +73,14 @@ const fixture = async () => {
   }] }) === null) throw new Error("fixture Project instruction CAS failed");
   const network = spyOn(globalThis, "fetch").mockImplementation(Object.assign(externalFetch, { preconnect: () => { throw new Error("Unexpected external preconnect"); } }));
   restoreFetch = () => network.mockRestore();
-  const item = await createWorkItemFromSource(runtime, { projectId: "fixture", schemaId: "change-v3", title: "Start once", concernIds: [] });
+  const item = await createWorkItemFromSource(runtime, { projectId: "fixture", schemaId: "change-v3", title: "Start once", concernIds: [], body: { outcome: "Start once" } });
   return { runtime, item };
 };
 
 test("LC-P01 public Start consumes IDEA entry once", async () => {
   const { runtime, item } = await fixture();
   expect(item.stage).toBe("IDEA");
-  const command = { expectedStage: "IDEA", expectedApprovalId: null, expectedDecisionSequence: 0, expectedSourceSha256: item.sourceSha256, expectedRunId: null, expectedRunEventSequence: 0, decision: { tag: "START_RESEARCH" } } as const;
+  const command = { expectedStage: "IDEA", expectedApprovalId: null, expectedDecisionSequence: 0, expectedSourceRevisionId: item.sourceRevisionId, expectedRunId: null, expectedRunEventSequence: 0, decision: { tag: "START_RESEARCH" } } as const;
   const receipt = await submitStageDecision(runtime, item.id, command);
   const admitted = loadRunsForWorkItem(runtime.database, item.id)[0]!;
   expect(admitted).toMatchObject({ workItemId: item.id, stage: "R1", status: "RUNNING", attempt: 1 });

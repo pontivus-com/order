@@ -1,52 +1,37 @@
+import { LifecycleArtifactRefSchema, UpstreamReturnStageSchema } from "../core/contracts.ts";
+import { SaveOutputSchema, SourceContentSchema, parseLifecycleContent } from "../core/lifecycle-content.ts";
+import type { SettledStageWriteFence } from "../core/stage-admission.ts";
+import {
+  readLifecycleRevision,
+  selectedLifecycleRevision,
+  storeLifecycleRevision,
+  selectLifecycleRevision,
+} from "../shell/lifecycle-revisions.ts";
+import { approvedBytes, readHistoricalArtifactBytes } from "../shell/authority-bytes.ts";
+import { sha256Text } from "../shell/runtime.ts";
+import { withTransaction } from "../shell/sqlite.ts";
+import { prepareOutputContext, storeOutputDependencies } from "./authority.ts";
+import { drainSettledSaveProvider, settleLifecycleSave } from "./stage-save.ts";
 import { canonicalJson } from "../core/canonical.ts";
 import {
   type ArtifactRefId,
   type ArtifactRef,
-  ArtifactRefSchema,
-  type ExpectedHashArtifactWrite,
-  ExpectedHashArtifactWriteSchema,
-  MarkdownTextSchema,
-  type ExpectedHashWriteResult,
-  ExpectedHashWriteResultSchema,
   type WorkItem,
   type WorkItemId,
   type StageDocumentInitCommand,
   StageDocumentInitCommandSchema,
 } from "../core/contracts.ts";
-import { artifactDirectEditIsAllowed, artifactReturnOwner, transitionWorkItem } from "../core/lifecycle.ts";
-import { artifactRoleForStage, type PreSignoffStage } from "../core/governance.ts";
-import { stageTemplateForSchema, workItemDocumentPath } from "../core/work-item-source.ts";
-import { createRegularFileExclusive } from "../shell/file-write.ts";
-import { readArtifactBytes } from "../shell/authority-bytes.ts";
-import {
-  ensureInsideRoot,
-  isFilePublicationUncertain,
-  readWorkingTreeFile,
-  readWorkingTreeFileIfPresent,
-  replaceWorkingTreeMarkdown,
-} from "../shell/repository.ts";
-import { newArtifactRefId, sha256 } from "../shell/runtime.ts";
-import { loadWorkItemDecisions, storeArtifact, updateWorkItemLifecycle } from "../shell/sqlite.ts";
-import { currentFileArtifact, getArtifact, getWorkItem } from "./authority.ts";
+import { artifactDirectEditIsAllowed, transitionWorkItem } from "../core/lifecycle.ts";
+import type { PreSignoffStage } from "../core/governance.ts";
+import { newArtifactRefId } from "../shell/runtime.ts";
+import { loadApprovalsForWorkItem, loadWorkItemDecisions, updateWorkItemLifecycle } from "../shell/sqlite.ts";
+import { getArtifact, getWorkItem } from "./authority.ts";
+import { verifyDurableApprovalClosure } from "./approval-authority.ts";
+import { resolveSourceProject } from "./source-observation.ts";
 import { listRuns, listRunEvents } from "./run.ts";
-import {
-  settledStageWriteFenceIsAdmitted,
-  unsettledHumanStagePublications,
-  type StageSaveRequest,
-} from "../core/stage-admission.ts";
-import { abortStageSave, beginStageSave, commitStageSave, proveStageSaveReadback } from "./stage-save.ts";
-import {
-  type CoordinatorRuntime,
-  requireRuntimeInfrastructureSound,
-  withRepositoryMutation,
-  withWorkItemOperatorMutation,
-} from "./runtime.ts";
-import { requireSelectedRepositorySourcePaths } from "./source-observation.ts";
-import {
-  revalidateWorkItemSource,
-  settlePublishedSourceMutation,
-  sourceSettlementFailure,
-} from "./work-item-source.ts";
+import { unsettledHumanStagePublications } from "../core/stage-admission.ts";
+import { type CoordinatorRuntime, requireRuntimeInfrastructureSound, withWorkItemOperatorMutation } from "./runtime.ts";
+import { revalidateWorkItemSource } from "./work-item-source.ts";
 
 export const readArtifactContent = async (
   runtime: CoordinatorRuntime,
@@ -54,7 +39,25 @@ export const readArtifactContent = async (
 ): Promise<Uint8Array> => {
   const artifact = getArtifact(runtime, artifactRefId);
   const workItem = getWorkItem(runtime, artifact.workItemId);
-  return readArtifactBytes(runtime.stateRoot, workItem.repositoryRoot, artifact);
+  if (!runtime.config.repositoryRoots.includes(workItem.repositoryRoot))
+    throw new TypeError("WorkItem Project is unavailable");
+  if (artifact.role === "SOURCE" && artifact.id !== workItem.sourceRevisionId) {
+    const source = SourceContentSchema.parse(readLifecycleRevision(runtime.database, artifact.id).content);
+    // An IDEA correction may have moved the WorkItem. The original SOURCE
+    // still requires access to its own Project, independently of today's root.
+    if (source.projectId !== workItem.projectId) await resolveSourceProject(runtime, source);
+  }
+  if ("repositoryPath" in artifact && !artifact.orderSource) {
+    // The content route is keyed by immutable ArtifactRef ID. Only exact
+    // membership in a verified closure can supply a signed Project baseline.
+    const approvals = loadApprovalsForWorkItem(runtime.database, workItem.id);
+    for (const approval of approvals.toReversed()) {
+      const closure = verifyDurableApprovalClosure(runtime, approval);
+      if (closure.material.some((ref) => ref.id === artifact.id))
+        return approvedBytes(runtime, workItem, approval.baselineCommit, artifact, true);
+    }
+  }
+  return readHistoricalArtifactBytes(runtime.stateRoot, workItem, artifact, runtime.database);
 };
 
 /** Caller retains the human mutation guard; initialization never selects a phase. */
@@ -62,31 +65,25 @@ export const ensureHumanStageDocument = async (
   runtime: CoordinatorRuntime,
   workItemId: WorkItemId,
   expectedStage: PreSignoffStage,
+  content?: unknown,
 ): Promise<ArtifactRef> => {
   if (!runtime.operatorMutations.has(workItemId))
     throw new TypeError("human document creation requires its mutation owner");
   const item = getWorkItem(runtime, workItemId);
   if (item.stage !== expectedStage) throw new TypeError("selected human phase changed");
-  const selected = requireSelectedRepositorySourcePaths(runtime, item.repositoryRoot);
-  const path = workItemDocumentPath(selected.manifest.workItems.root, item.id, expectedStage);
-  const template = stageTemplateForSchema(item.schemaId, expectedStage);
-  if (template === null) throw new TypeError("selected phase has no document template");
-  return withRepositoryMutation(runtime, item.repositoryRoot, [path], async () => {
-    const validated = await revalidateWorkItemSource(runtime, item.id);
-    requireSelectedRepositorySourcePaths(runtime, item.repositoryRoot, selected.sha256);
-    if (canonicalJson(validated.workItem) !== canonicalJson(item)) throw new TypeError("human document owner changed");
-    if (readWorkingTreeFileIfPresent(item.repositoryRoot, path) === null)
-      createRegularFileExclusive(ensureInsideRoot(item.repositoryRoot, path, true), new TextEncoder().encode(template));
-    const artifact = await currentFileArtifact(runtime, item, path, artifactRoleForStage(expectedStage), null);
-    const readback = await revalidateWorkItemSource(runtime, item.id);
-    requireSelectedRepositorySourcePaths(runtime, item.repositoryRoot, selected.sha256);
-    if (
-      canonicalJson(readback.workItem) !== canonicalJson(item) ||
-      sha256(readWorkingTreeFile(item.repositoryRoot, path)) !== artifact.sha256
-    )
-      throw new TypeError("human document owner changed during readback");
-    return artifact;
-  });
+  const selected = selectedLifecycleRevision(runtime.database, item.id, expectedStage);
+  if (content !== undefined && selected)
+    throw new TypeError("A selected revision already exists. Reload before editing.");
+  if (selected) return selected.ref;
+  const { source } = await revalidateWorkItemSource(runtime, item.id);
+  if (expectedStage === "R3") throw new TypeError("Readiness requires an independent assessment");
+  if (content !== undefined) return publishDraft(runtime, item, expectedStage, null, content);
+  const body = source.content.body;
+  const narrative = "outcome" in body ? body.outcome : body.narrative;
+  if (expectedStage === "PLAN") throw new TypeError("PLAN requires explicit task and coverage decisions");
+  if (expectedStage === "R2") throw new TypeError("R2 requires explicit requirement dispositions");
+  const initial = { narrative };
+  return publishDraft(runtime, item, expectedStage, null, { formatVersion: 2, authorityRefs: [], body: initial });
 };
 
 export const createHumanStageDocument = (
@@ -101,7 +98,7 @@ export const createHumanStageDocument = (
     const runs = listRuns(runtime, item.id);
     if (
       item.stage !== command.expectedStage ||
-      item.sourceSha256 !== command.expectedSourceSha256 ||
+      item.sourceRevisionId !== command.expectedSourceRevisionId ||
       (decisions.at(-1)?.sequence ?? 0) !== command.expectedDecisionSequence
     )
       throw new TypeError("human document command identity changed");
@@ -121,185 +118,79 @@ export const createHumanStageDocument = (
       )
     )
       throw new TypeError("human document creation requires settled material effects");
-    return ensureHumanStageDocument(runtime, item.id, command.expectedStage);
+    return ensureHumanStageDocument(runtime, item.id, command.expectedStage, command.content);
   });
 
-const saveArtifactContentUnlocked = async (
-  runtime: CoordinatorRuntime,
-  artifactRefId: ArtifactRefId,
-  input: ExpectedHashArtifactWrite,
-): Promise<ExpectedHashWriteResult> => {
-  const command = ExpectedHashArtifactWriteSchema.parse(input);
-  const fence = "expectedStage" in command ? command : undefined;
-  const admitted = (item: WorkItem): boolean => {
-    const runs = listRuns(runtime, item.id);
-    return fence
-      ? settledStageWriteFenceIsAdmitted(
-          item,
-          runs,
-          runs.flatMap((run) => listRunEvents(runtime, run.id)),
-          fence,
-        )
-      : !runs.some((run) => run.status === "RUNNING" || run.status === "WAITING_FOR_INPUT");
-  };
-  const artifact = getArtifact(runtime, artifactRefId);
-  const validated = await revalidateWorkItemSource(runtime, artifact.workItemId);
-  const workItem = validated.workItem;
-
-  if (!admitted(workItem)) {
-    throw new TypeError("lifecycle Markdown cannot change while a Run is active");
-  }
-  if (artifact.role === "R3" || workItem.stage === "EXECUTION" || workItem.stage === "COMPLETE") {
-    throw new TypeError("lifecycle Markdown is read-only in readiness or signed delivery");
-  }
-  if (!artifactDirectEditIsAllowed(workItem, artifact)) {
-    throw new TypeError("ArtifactRef is not directly editable in the current WorkItem state");
-  }
-  const owner = artifactReturnOwner(artifact);
-  const manifest = requireSelectedRepositorySourcePaths(runtime, workItem.repositoryRoot);
-  const requireOwner = (): WorkItem => {
-    requireRuntimeInfrastructureSound(runtime);
-    requireSelectedRepositorySourcePaths(runtime, workItem.repositoryRoot, manifest.sha256);
-    const current = getWorkItem(runtime, workItem.id);
-    if (
-      canonicalJson(current) !== canonicalJson(workItem) ||
-      canonicalJson(getArtifact(runtime, artifact.id)) !== canonicalJson(artifact) ||
-      sha256(readWorkingTreeFile(workItem.repositoryRoot, workItem.sourcePath)) !== workItem.sourceSha256 ||
-      !artifactDirectEditIsAllowed(current, artifact) ||
-      !admitted(current)
-    )
-      throw new TypeError("lifecycle Markdown mutation owner changed");
-    return current;
-  };
-  requireOwner();
-  const currentHash = sha256(readWorkingTreeFile(workItem.repositoryRoot, artifact.repositoryPath));
-  if (command.expectedSha256 !== artifact.sha256 || currentHash !== artifact.sha256) {
-    return ExpectedHashWriteResultSchema.parse({
-      tag: "STALE",
-      currentSha256: currentHash,
-    });
-  }
-
-  const postimage = sha256(new TextEncoder().encode(command.markdown));
-  if (postimage === currentHash) return ExpectedHashWriteResultSchema.parse({ tag: "UPDATED", sha256: postimage });
-  const admission = await beginStageSave(
-    runtime,
-    workItem,
-    { tag: "ARTIFACT", artifactRefId: artifact.id },
-    currentHash,
-    postimage,
-    fence,
-  );
-  const request: StageSaveRequest | null = admission;
-  let result: ExpectedHashWriteResult;
-  const effect = `lifecycle Markdown ${artifact.repositoryPath}`;
-  try {
-    result = replaceWorkingTreeMarkdown(
-      workItem.repositoryRoot,
-      artifact.repositoryPath,
-      command.expectedSha256,
-      command.markdown,
-      request?.id,
-    );
-  } catch (error) {
-    if (request !== null || isFilePublicationUncertain(error))
-      throw sourceSettlementFailure(runtime, workItem.projectId, workItem.sourcePath, workItem.id, error, effect);
-    throw error;
-  }
-  if (result.tag === "STALE") {
-    if (request !== null) {
-      try {
-        abortStageSave(runtime, workItem, request);
-      } catch (error) {
-        throw sourceSettlementFailure(runtime, workItem.projectId, workItem.sourcePath, workItem.id, error, effect);
-      }
-    }
-    return result;
-  }
-
-  const nextArtifact = ArtifactRefSchema.parse({
-    ...artifact,
-    id: newArtifactRefId(),
-    sha256: result.sha256,
-    gitCommit: null,
-  });
-  settlePublishedSourceMutation(runtime, workItem, effect, () => {
-    const current = request === null ? requireOwner() : getWorkItem(runtime, workItem.id);
-    if (sha256(readWorkingTreeFile(workItem.repositoryRoot, artifact.repositoryPath)) !== nextArtifact.sha256)
-      throw new TypeError("lifecycle Markdown publication identity changed before settlement");
-    const transition = transitionWorkItem(current, {
-      tag: "LIFECYCLE_ARTIFACT_CHANGED",
-      owner,
-    });
-    if (request !== null)
-      commitStageSave(runtime, workItem, request, owner, {
-        tag: "ARTIFACT_CHANGED",
-        priorArtifactRefId: artifact.id,
-        artifactRefId: nextArtifact.id,
-        saveRequestEventId: request.id,
-      });
-    storeArtifact(runtime.database, nextArtifact);
-    updateWorkItemLifecycle(runtime.database, current.id, transition);
-  });
-  return result;
-};
-
-export const recoverArtifactSaveUnlocked = (
+async function publishDraft(
   runtime: CoordinatorRuntime,
   item: WorkItem,
-  request: StageSaveRequest,
-): void => {
-  if (request.event.target.tag !== "ARTIFACT") throw new TypeError("invalid artifact Save recovery target");
-  const artifact = getArtifact(runtime, request.event.target.artifactRefId);
-  if (
-    artifact.workItemId !== item.id ||
-    artifact.sha256 !== request.event.baseSha256 ||
-    !artifactDirectEditIsAllowed(item, artifact) ||
-    sha256(readWorkingTreeFile(item.repositoryRoot, item.sourcePath)) !== item.sourceSha256
-  )
-    throw new TypeError("artifact Save recovery owner changed");
-  if (proveStageSaveReadback(runtime, item, request) === "BASE") {
-    abortStageSave(runtime, item, request);
-    return;
-  }
-  MarkdownTextSchema.parse(
-    new TextDecoder("utf-8", { fatal: true }).decode(readWorkingTreeFile(item.repositoryRoot, artifact.repositoryPath)),
-  );
-  const owner = artifactReturnOwner(artifact);
-  const next = ArtifactRefSchema.parse({
-    ...artifact,
+  role: PreSignoffStage,
+  base: ArtifactRefId | null,
+  value: unknown,
+  fence?: SettledStageWriteFence,
+) {
+  const content = parseLifecycleContent(role, item.schemaId, value);
+  const encoded = canonicalJson(content);
+  const ref = LifecycleArtifactRefSchema.parse({
     id: newArtifactRefId(),
-    sha256: request.event.postimageSha256,
-    gitCommit: null,
+    workItemId: item.id,
+    role,
+    sha256: sha256Text(encoded),
   });
-  settlePublishedSourceMutation(runtime, item, "artifact Save recovery", () => {
-    commitStageSave(runtime, item, request, owner, {
-      tag: "ARTIFACT_CHANGED",
-      priorArtifactRefId: artifact.id,
-      artifactRefId: next.id,
-      saveRequestEventId: request.id,
-    });
-    storeArtifact(runtime.database, next);
-    updateWorkItemLifecycle(
-      runtime.database,
-      item.id,
-      transitionWorkItem(item, { tag: "LIFECYCLE_ARTIFACT_CHANGED", owner }),
-    );
+  const epoch = loadWorkItemDecisions(runtime.database, item.id).at(-1)?.id;
+  const context = await prepareOutputContext(runtime, item, role, ref, new TextEncoder().encode(encoded));
+  if (fence) {
+    if (selectedLifecycleRevision(runtime.database, item.id, role)?.ref.id !== base)
+      throw new TypeError("Stale lifecycle Save");
+    await drainSettledSaveProvider(runtime, item, fence);
+  }
+  return withTransaction(runtime.database, () => {
+    requireRuntimeInfrastructureSound(runtime);
+    if (
+      canonicalJson(getWorkItem(runtime, item.id)) !== canonicalJson(item) ||
+      epoch !== loadWorkItemDecisions(runtime.database, item.id).at(-1)?.id ||
+      (selectedLifecycleRevision(runtime.database, item.id, role)?.ref.id ?? null) !== base
+    )
+      throw new TypeError("Stale lifecycle Save");
+    if (base) settleLifecycleSave(runtime, item, { tag: "ARTIFACT", artifactRefId: base }, base, ref.id, fence);
+    else if (listRuns(runtime, item.id).some((run) => run.status === "RUNNING" || run.status === "WAITING_FOR_INPUT"))
+      throw new TypeError("Draft creation requires settled Runs");
+    const dependencies = storeOutputDependencies(runtime, item, ref, context);
+    storeLifecycleRevision(runtime.database, ref, base, content, dependencies);
+    selectLifecycleRevision(runtime.database, ref, base);
+    if (base)
+      updateWorkItemLifecycle(
+        runtime.database,
+        item.id,
+        transitionWorkItem(item, { tag: "LIFECYCLE_ARTIFACT_CHANGED", owner: role }),
+      );
+    return ref;
   });
-};
+}
 
-export const saveArtifactContent = (
-  runtime: CoordinatorRuntime,
-  artifactRefId: ArtifactRefId,
-  input: ExpectedHashArtifactWrite,
-): Promise<ExpectedHashWriteResult> => {
-  const artifact = getArtifact(runtime, artifactRefId);
-  return withWorkItemOperatorMutation(runtime, artifact.workItemId, () =>
-    withRepositoryMutation(
-      runtime,
-      getWorkItem(runtime, artifact.workItemId).repositoryRoot,
-      [artifact.repositoryPath],
-      () => saveArtifactContentUnlocked(runtime, artifactRefId, input),
-    ),
-  );
+export const saveArtifactContent = (runtime: CoordinatorRuntime, id: ArtifactRefId, input: unknown) => {
+  const command = SaveOutputSchema.parse(input);
+  const artifact = getArtifact(runtime, id);
+  if (
+    "repositoryPath" in artifact ||
+    artifact.role === "SOURCE" ||
+    artifact.role === "R3" ||
+    command.expectedBaseRevisionId !== id
+  )
+    throw new TypeError("Invalid lifecycle Save target");
+  const role = artifact.role;
+  return withWorkItemOperatorMutation(runtime, artifact.workItemId, async () => {
+    const { workItem: item } = await revalidateWorkItemSource(runtime, artifact.workItemId);
+    if (!artifactDirectEditIsAllowed(item, artifact)) throw new TypeError("Read-only lifecycle revision");
+    const fence =
+      "expectedRunId" in command
+        ? {
+            expectedStage: UpstreamReturnStageSchema.parse(item.stage),
+            expectedRunId: command.expectedRunId,
+            expectedRunEventSequence: command.expectedRunEventSequence,
+            discardProposalEventId: command.discardProposalEventId ?? null,
+          }
+        : undefined;
+    return publishDraft(runtime, item, role, id, command.content, fence);
+  });
 };

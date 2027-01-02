@@ -1,5 +1,7 @@
 import { createInterface } from "node:readline/promises";
-import { resolveDaemonBind, startOrderDaemon } from "./daemon/server.ts";
+import type { Database } from "bun:sqlite";
+import { backupOrder, restoreOrder } from "./shell/lifecycle-backup.ts";
+import { readOrderConfig } from "./shell/config.ts";
 import { loginOpenCodeProvider } from "./shell/opencode-account";
 
 import { processSettlementUnproved } from "./shell/process.ts";
@@ -33,6 +35,7 @@ const daemonRequest = async (
 ): Promise<Response> => {
   const stateRoot = resolveStateRoot(environment);
   const token = loadDaemonToken(stateRoot);
+  const { resolveDaemonBind } = await import("./daemon/server.ts");
   const bind = resolveDaemonBind(environment.PONTIVUS_ORDER_BIND);
   const headers = new Headers(init.headers);
   headers.set("Authorization", `Bearer ${token}`);
@@ -85,8 +88,14 @@ const withDirectStateRootCustody = async <T>(
   return result;
 };
 
+const verifyOfflineHistory = async (database: Database, stateRoot: string) => {
+  const { createCoordinatorRuntime } = await import("./daemon/runtime.ts");
+  const { verifyRecoveryHistory } = await import("./daemon/coordinator.ts");
+  await verifyRecoveryHistory(createCoordinatorRuntime(database, stateRoot, {}, readOrderConfig(stateRoot)));
+};
+
 const usage =
-  "usage: order --version | daemon | setup [--reconfigure] | open [--no-tunnel] | status | tick | provider login <provider>";
+  "usage: order --version | daemon | setup [--reconfigure] | open [--no-tunnel] | status | tick | provider login <provider> | backup --destination <directory> | restore --bundle <directory> --state-root <directory>";
 
 export const runCli = async (
   argv: readonly string[],
@@ -109,6 +118,17 @@ export const runCli = async (
     );
   }
 
+  if (argv.length === 3 && argv[0] === "backup" && argv[1] === "--destination") {
+    await backupOrder(environment, argv[2]!, verifyOfflineHistory);
+    writeStdout(`COMPLETE ${argv[2]}\n`);
+    return 0;
+  }
+  if (argv.length === 5 && argv[0] === "restore" && argv[1] === "--bundle" && argv[3] === "--state-root") {
+    await restoreOrder(environment, argv[2]!, argv[4]!, verifyOfflineHistory);
+    writeStdout(`COMPLETE ${argv[4]}\n`);
+    return 0;
+  }
+  const { resolveDaemonBind, startOrderDaemon } = await import("./daemon/server.ts");
   if (argv.length === 1 && argv[0] === "daemon") {
     const daemon = await startOrderDaemon(environment);
     try {

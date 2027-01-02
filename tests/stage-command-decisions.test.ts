@@ -1,3 +1,5 @@
+import {storeLifecycleRevision, selectedLifecycleRevision} from "../src/shell/lifecycle-revisions.ts";
+import {sha256Text} from "../src/shell/runtime.ts";
 import { afterEach, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
@@ -24,10 +26,10 @@ const outcome: RunEventPayload = { tag: "STAGE_OUTCOME_PROPOSED", completion: { 
 const accepted: RunEventPayload = { tag: "STAGE_DECISION_RECORDED", owningStage: "R1",
   decision: { tag: "ACCEPT", outcomeEventId: id(4), target: { tag: "PROPOSAL", proposalEventId: id(2) } } };
 const entry: RunEventPayload = { tag: "STAGE_ENTRY_RECORDED", previousEntryEventId: null, from: "R1", to: "R1",
-  cause: { tag: "SOURCE_CHANGED", priorSourceSha256: `sha256:${"b".repeat(64)}`, sourceSha256: hash, saveRequestEventId: null } };
+  cause: { tag: "SOURCE_CHANGED", priorSourceRevisionId: "artifact_00000000-0000-4000-8000-000000000082", sourceRevisionId: "artifact_00000000-0000-4000-8000-000000000081", saveRequestEventId: null } };
 const held = { tag: "STAGE_CONTINUATION_HELD", classification: "PRECONDITION_FAILED", detail: "Source unavailable", evidence: [] } as const;
 const save: RunEventPayload = { tag: "STAGE_SAVE_REQUESTED", entryEventId: null, owningStage: "R1", target: { tag: "SOURCE" },
-  baseSha256: hash, postimageSha256: `sha256:${"b".repeat(64)}`, expectedRunId: null, expectedRunEventSequence: 0, discardProposalEventId: null };
+  expectedBaseRevisionId:"artifact_00000000-0000-4000-8000-000000000081", postimageRevisionId:"artifact_00000000-0000-4000-8000-000000000082", expectedRunId: null, expectedRunEventSequence: 0, discardProposalEventId: null };
 
 const fixture = (extra: readonly RunEventPayload[], linkedHold = false, status: "ACTIVE" | "BLOCKED" = "ACTIVE", terminal = false) => {
   const root = mkdtempSync(join(tmpdir(), "order-cancel-command-"));
@@ -37,7 +39,7 @@ const fixture = (extra: readonly RunEventPayload[], linkedHold = false, status: 
   const workItemId = `work_${randomUUID()}`;
   const item = WorkItemSchema.parse({
     id: workItemId, projectId: "fixture", repositoryRoot: root, title: "Cancel fixture", origin: "CREATED",
-    schemaId: "change-v3", sourcePath: `docs/order/work-items/${workItemId}/work-request.md`, sourceSha256: hash, derivedFromWorkItemId: null,
+    schemaId: "change-v3", sourceRevisionId: "artifact_00000000-0000-4000-8000-000000000081", derivedFromWorkItemId: null,
     stage: "R1", status, outcome: null, concernIds: [], archived: false, createdAt: time,
   });
   const run = RunSchema.parse({
@@ -45,12 +47,14 @@ const fixture = (extra: readonly RunEventPayload[], linkedHold = false, status: 
     triggerEventId: null, status: terminal ? "FAILED" : "RUNNING", attempt: 1, baselineCommit: "a".repeat(40), contextHash: hash,
     providerSessionId: null, terminalClassification: terminal ? "PROVIDER_FAILURE" : null, startedAt: time, endedAt: terminal ? time : null,
   });
-  storeWorkItem(database, item);
+  database.transaction(() => storeWorkItem(database, item, { formatVersion: 2, projectId: "fixture", schemaId: "change-v3", title: "Cancel fixture", concernIds: [], body: { outcome: "Cancel fixture" } }))();
   storeRun(database, run);
+  const researchContent = {authorityRefs: [], body: {narrative: "Research"}, formatVersion: 2} as const;
+  const candidate = {id: "artifact_00000000-0000-4000-8000-000000000083", workItemId: item.id, role: "R1", sha256: sha256Text(JSON.stringify(researchContent))} as const;
+  database.transaction(() => { storeLifecycleRevision(database, candidate, null, researchContent, [item.sourceRevisionId]); })();
   const targetPath = `docs/order/work-items/${item.id}/research.md`;
   const draft: RunEventPayload = {
-    tag: "ARTIFACT_PROPOSAL_CREATED", role: "R1", authorityLayer: null, targetPath, baseSha256: null,
-    content: "Research\n", rationale: "Proposed research", supersedesProposalEventId: null,
+    tag: "ARTIFACT_PROPOSAL_CREATED", role: "R1", authorityLayer: null, target:{kind:"LIFECYCLE",expectedBaseRevisionId:null,candidateRevisionId:"artifact_00000000-0000-4000-8000-000000000083"}, rationale: "Proposed research", supersedesProposalEventId: null,
   };
   const prepared = extra.map((payload): RunEventPayload => payload.tag === "STAGE_SAVE_REQUESTED"
     ? { ...payload, expectedRunId: run.id, expectedRunEventSequence: 3, discardProposalEventId: id(2) } : payload);
@@ -84,6 +88,7 @@ test("LC-P08 Cancel preserves stage and refuses durable custody", async () => {
     expect(loadRun(runtime.database, run.id)).toEqual(run);
     expect(loadRunEvents(runtime.database, run.id)).toEqual(before);
     expect(loadWorkItem(runtime.database, item.id)).toEqual(item);
+    expect(selectedLifecycleRevision(runtime.database,item.id,"R1")).toBeNull();
     expect(existsSync(join(root, targetPath))).toBe(false);
   }
 });

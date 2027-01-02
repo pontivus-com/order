@@ -14,9 +14,8 @@ export const directlyEditableArtifactRoles = ["R1", "R2", "DESIGN", "PLAN"] as c
 
 export const artifactDirectEditIsAllowed = (
   workItem: Pick<WorkItem, "stage" | "status">,
-  artifact: Pick<ArtifactRef, "role" | "authorityLayer" | "orderSource">,
+  artifact: Pick<ArtifactRef, "role">,
 ): boolean => {
-  if (artifact.orderSource !== undefined) return false;
   if (workItem.stage === "EXECUTION" || workItem.stage === "AWAITING_ACCEPTANCE" || workItem.stage === "COMPLETE")
     return false;
   if (!directlyEditableArtifactRoles.includes(artifact.role as (typeof directlyEditableArtifactRoles)[number])) {
@@ -26,8 +25,10 @@ export const artifactDirectEditIsAllowed = (
   return owner !== "R3" && stageRank(owner) <= stageRank(workItem.stage);
 };
 
-export const artifactReturnOwner = (artifact: Pick<ArtifactRef, "role" | "authorityLayer">): UpstreamReturnStage => {
-  if (artifact.role === "PROJECT_MANIFEST" || artifact.role === "R1") return "R1";
+export const artifactReturnOwner = (
+  artifact: Pick<ArtifactRef, "role"> & { authorityLayer?: import("./contracts.ts").AuthorityLayer | null },
+): UpstreamReturnStage => {
+  if (artifact.role === "PROJECT_MANIFEST" || artifact.role === "SOURCE" || artifact.role === "R1") return "R1";
   if (
     artifact.role === "R2" ||
     artifact.authorityLayer === "P0" ||

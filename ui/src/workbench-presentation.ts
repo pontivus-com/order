@@ -21,7 +21,6 @@ import type {
   RunRole,
   Sha256,
   WorkItem,
-  WorkItemSourceDiagnostic,
   WorkStage,
 } from "../../src/core/contracts.ts";
 import { currentLifecycleOutput, type StageRunInteraction } from "../../src/core/stage-admission";
@@ -39,17 +38,6 @@ import type {
 
 type StageCompletionEvent = Extract<RunEvent["event"], { readonly tag: "STAGE_COMPLETED" }>;
 type ReadinessOutcome = Extract<StageCompletionEvent["completion"], { readonly stage: "R3" }>["outcome"];
-
-export const sourceDiagnosticsForWorkItem = (
-  item: Pick<WorkItem, "id" | "projectId" | "sourcePath">,
-  diagnostics: readonly WorkItemSourceDiagnostic[],
-): readonly WorkItemSourceDiagnostic[] =>
-  diagnostics.filter(
-    (diagnostic) =>
-      (diagnostic.projectId === item.projectId &&
-        (diagnostic.workItemId === item.id || diagnostic.path === item.sourcePath)) ||
-      (diagnostic.code === "DUPLICATE_WORK_ITEM_ID" && diagnostic.workItemId === item.id),
-  );
 
 export const workOutcomeProductLabel = (outcome: WorkItem["outcome"]): string => {
   switch (outcome) {
@@ -434,15 +422,7 @@ export const exactReadinessPackageDocuments = (
     root.role !== "R3" ||
     closure.some((artifact) => artifact.workItemId !== root.workItemId) ||
     new Set(closure.map((artifact) => artifact.id)).size !== closure.length ||
-    !closure.some(
-      (artifact) =>
-        artifact.id === root.id &&
-        artifact.role === "R3" &&
-        artifact.repositoryPath === root.repositoryPath &&
-        artifact.sha256 === root.sha256 &&
-        artifact.authorityLayer === root.authorityLayer &&
-        artifact.gitCommit === root.gitCommit,
-    )
+    !closure.some((artifact) => artifact.id === root.id && artifact.role === "R3" && artifact.sha256 === root.sha256)
   )
     return null;
   return closure.filter(
@@ -657,7 +637,7 @@ const selectedMaterialIsAvailable = (input: WorkflowMaterialResolutionInput, sel
         return false;
       return (
         stepState === "HISTORICAL" ||
-        artifact.authorityLayer !== null ||
+        "repositoryPath" in artifact ||
         artifact.id === currentLifecycleOutput(input.workItem.id, input.selectedStep, input.currentArtifacts)?.id ||
         !input.currentArtifacts.some((current) => current.id === artifact.id)
       );
@@ -1058,6 +1038,7 @@ export const verifiedCandidateProofEvents = (
 };
 
 const lifecycleArtifactRoleOrder: Readonly<Record<ArtifactRef["role"], number>> = {
+  SOURCE: -1,
   PROJECT_MANIFEST: 0,
   R1: 1,
   R2: 2,
@@ -1072,6 +1053,8 @@ export const lifecycleArtifactRoleRank = (role: ArtifactRef["role"]): number => 
 
 export const lifecycleArtifactLabel = (role: ArtifactRef["role"]): string => {
   switch (role) {
+    case "SOURCE":
+      return "Work request";
     case "PROJECT_MANIFEST":
       return "Project manifest";
     case "R1":

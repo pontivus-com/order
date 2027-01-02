@@ -21,7 +21,6 @@ import { deriveProposalDecision, publicationPaths, unresolvedStageSaveRequest } 
 import type { OpenCodeProviderProcess, OpenCodeServer } from "../shell/opencode.ts";
 import { processSettlementUnproved } from "../shell/process.ts";
 import {
-  loadArtifact,
   loadRunEvents,
   loadRunsForWorkItem,
   loadWorkItems,
@@ -281,13 +280,12 @@ export const requireRepositoryMutationAvailable = (
   repositoryRoot: string,
   paths: readonly RepositoryPath[],
   exactProposalEventId: RunEventId | null = null,
-  exactSaveRequestEventId: RunEventId | null = null,
 ): readonly RepositoryPath[] => {
   requireRuntimeInfrastructureSound(runtime);
   if (!runtime.config.repositoryRoots.includes(repositoryRoot))
     throw new TypeError("repository mutation root is not configured");
   const requested = [...new Set(paths.map((path) => RepositoryPathSchema.parse(path)))].sort();
-  if (requested.length === 0) throw new TypeError("repository mutation requires an exact nonempty path set");
+  if (!requested.length) return requested;
   const current = runtime.repositoryPathMutations.get(repositoryRoot);
   if (
     current !== undefined &&
@@ -296,17 +294,6 @@ export const requireRepositoryMutationAvailable = (
     throw new TypeError("REPOSITORY_MUTATION_IN_PROGRESS");
   if (overlappingDurableAdoption(runtime, repositoryRoot, requested, exactProposalEventId))
     throw new TypeError("REPOSITORY_ADOPTION_INTENT_IN_PROGRESS");
-  for (const item of loadWorkItems(runtime.database)) {
-    if (item.repositoryRoot !== repositoryRoot) continue;
-    const request = pendingStageSave(runtime, item.id);
-    if (!request || request.id === exactSaveRequestEventId) continue;
-    const target =
-      request.event.target.tag === "SOURCE"
-        ? item.sourcePath
-        : loadArtifact(runtime.database, request.event.target.artifactRefId).repositoryPath;
-    if (requested.some((path) => repositoryPathsOverlap(path, target)))
-      throw new TypeError("REPOSITORY_SAVE_INTENT_IN_PROGRESS");
-  }
   return requested;
 };
 
@@ -316,15 +303,9 @@ const withRepositoryPathClaim = async <T>(
   paths: readonly RepositoryPath[],
   operation: () => Promise<T> | T,
   exactProposalEventId: RunEventId | null,
-  exactSaveRequestEventId: RunEventId | null = null,
 ): Promise<T> => {
-  const requested = requireRepositoryMutationAvailable(
-    runtime,
-    repositoryRoot,
-    paths,
-    exactProposalEventId,
-    exactSaveRequestEventId,
-  );
+  const requested = requireRepositoryMutationAvailable(runtime, repositoryRoot, paths, exactProposalEventId);
+  if (!requested.length) return operation();
   // Check and acquire the whole path set before yielding. No partial claim,
   // wait queue, provider-lifetime reservation or persisted shadow state.
   const current = runtime.repositoryPathMutations.get(repositoryRoot);
@@ -348,29 +329,6 @@ export const withRepositoryMutation = async <T>(
 ): Promise<T> => {
   requireRepositorySourceAvailable(runtime, repositoryRoot);
   return withRepositoryPathClaim(runtime, repositoryRoot, paths, operation, exactProposalEventId);
-};
-
-// Exact source reconciliation may recover a coherent but nonproductive root.
-// It still takes the same root-wide claim and admits no overlapping source
-// effect, path mutation or durable adoption.
-export const withRepositorySourceReconciliation = async <T>(
-  runtime: CoordinatorRuntime,
-  repositoryRoot: string,
-  operation: () => Promise<T> | T,
-): Promise<T> => {
-  if (runtime.repositorySourceEffects.has(repositoryRoot)) throw new TypeError("repository source operation is active");
-  return withRepositoryPathClaim(runtime, repositoryRoot, ["."], operation, null);
-};
-
-export const withRepositorySaveRecovery = <T>(
-  runtime: CoordinatorRuntime,
-  repositoryRoot: string,
-  path: RepositoryPath,
-  requestId: RunEventId,
-  operation: () => Promise<T> | T,
-): Promise<T> => {
-  if (runtime.repositorySourceEffects.has(repositoryRoot)) throw new TypeError("repository source operation is active");
-  return withRepositoryPathClaim(runtime, repositoryRoot, [path], operation, null, requestId);
 };
 
 const requireWorkItemMutationRoot = (

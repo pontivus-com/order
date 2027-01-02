@@ -3,7 +3,6 @@ import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/Segme
 import { type FormEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import type { ExpectedHashWriteResult, Sha256 } from "../../src/core/contracts.ts";
-import { sourceSettlementDiagnostic } from "./http.ts";
 import { MarkdownSourceEditor, type MarkdownSourceEditorHandle } from "./MarkdownSourceEditor.tsx";
 import type { MarkdownFormatCommand } from "./markdown-source-formatting.ts";
 import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
@@ -18,6 +17,7 @@ export type MarkdownEditorProps = Readonly<{
   markdown: string;
   readOnly: boolean;
   saveDisabled?: boolean;
+  requiresDiscardConsent?: boolean;
   currentReadbackUnavailable?: boolean;
   onSave: (expectedSha256: Sha256, markdown: string) => Promise<ExpectedHashWriteResult>;
   onDirtyChange?: (dirty: boolean, loadedSha256?: Sha256) => void;
@@ -97,6 +97,7 @@ export const MarkdownEditor = ({
   markdown,
   readOnly,
   saveDisabled = false,
+  requiresDiscardConsent = false,
   currentReadbackUnavailable = false,
   onSave,
   onDirtyChange,
@@ -146,6 +147,7 @@ export const MarkdownEditor = ({
   const sourceVisible = editing && presentationMode !== "PREVIEW";
   const submitDisabled =
     readOnly ||
+    requiresDiscardConsent ||
     saveDisabled ||
     currentReadbackUnavailable ||
     !dirty ||
@@ -337,14 +339,8 @@ export const MarkdownEditor = ({
         );
       }
     } catch (error) {
-      // A custody response retains this submission through explicit recovery.
-      // Other failures remain gated by the document owner's pending readback.
-      const custodyPending = sourceSettlementDiagnostic(error) !== null;
-      if (custodyPending) setSettlementRequired(true);
-      else if (externalSubmit) setSubmittedMutation(null);
-      // Keep the submitted buffer and its exact identity for §34.5 custody so
-      // a pending settlement is never relabelled a final document-save failure.
-      setSaveError({ message: error instanceof Error ? error.message : String(error), custodyPending });
+      if (externalSubmit) setSubmittedMutation(null);
+      setSaveError({ message: error instanceof Error ? error.message : String(error), custodyPending: false });
     } finally {
       if (externalSubmit) releasePending.current = true;
       else inFlight.current = false;

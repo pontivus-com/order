@@ -1,3 +1,11 @@
+import {
+  selectLifecycleRevision,
+  selectedLifecycleRevision,
+  readLifecycleRevision,
+} from "../shell/lifecycle-revisions.ts";
+import { readLifecycleBytes } from "../shell/authority-bytes.ts";
+import { decodeLifecycleContent, lifecycleSchemas } from "../core/lifecycle-content.ts";
+import { requireReviewCoverage, requireReviewEvidence } from "../core/readiness-evidence.ts";
 import { isDeliverySchema } from "../core/work-item-source.ts";
 import { revalidateWorkItemSource } from "./work-item-source.ts";
 import { canonicalJson, canonicalUtf8 } from "../core/canonical.ts";
@@ -13,8 +21,6 @@ import {
   type RunEventPayload,
   type ReadinessRepairCommand,
   type ArtifactProposalCreatedContent,
-  type AdmittedArtifactProposalTuple,
-  type ReadinessGap,
   type ReadinessEdit,
   type WorkItem,
   type Sha256,
@@ -26,13 +32,13 @@ import {
   WorkItemDecisionSchema,
   type WorkItemId,
 } from "../core/contracts.ts";
+import { requireRequirementCoverage, isDeterministicTaskBlockFailure } from "../core/execution.ts";
 import {
-  parseSignedPlan,
-  requirementCoverageGaps,
-  requireRequirementCoverage,
-  isDeterministicTaskBlockFailure,
-} from "../core/execution.ts";
-import { evaluateStageConformance, isPreSignoffStage, type PreSignoffStage } from "../core/governance.ts";
+  changedApprovalMaterial,
+  evaluateStageConformance,
+  isPreSignoffStage,
+  type PreSignoffStage,
+} from "../core/governance.ts";
 import { stageRank, transitionWorkItem } from "../core/lifecycle.ts";
 import {
   currentLifecycleOutput,
@@ -45,7 +51,6 @@ import {
   proposalDecisionMatchesPhase,
   readinessAssessmentIsCurrent,
   requireScopeEvidence,
-  scopeEvidenceGaps,
   readinessReturnTargetIsAdmitted,
   unresolvedStageSaveRequest,
   stageDecisionIsAdmitted,
@@ -53,25 +58,18 @@ import {
   unsettledHumanStagePublications,
 } from "../core/stage-admission";
 import { deriveReachedStages } from "../core/workflow-observation.ts";
-import {
-  allowedR1CompletionsForSchema,
-  prospectiveR1CompletionsForSchema,
-  validateStageDocumentStructure,
-  workItemDocumentPath,
-} from "../core/work-item-source.ts";
+import { allowedR1CompletionsForSchema, prospectiveR1CompletionsForSchema } from "../core/work-item-source.ts";
 import { productiveInvocationFailure } from "../shell/opencode.ts";
-import { requireProposalIntentStagingAbsent, verifyProposalContentAdoption } from "../shell/proposal-patch.ts";
+import { requireProposalIntentStagingAbsent } from "../shell/proposal-patch.ts";
 import { loadValidatedProjectManifest, readProjectManifestSnapshot } from "../shell/project.ts";
-import { readWorkingTreeFile, readWorkingTreeFileIfPresent } from "../shell/repository.ts";
-import { newArtifactRefId, newRunEventId, nowIsoDateTime, sha256 } from "../shell/runtime.ts";
+import { readWorkingTreeFile } from "../shell/repository.ts";
+import { newRunEventId, nowIsoDateTime, sha256 } from "../shell/runtime.ts";
 import {
   blockExecutionTasksForApproval,
   loadCurrentApprovalForWorkItem,
   loadApprovalsForWorkItem,
   loadCandidateReviewEvents,
   loadWorkItemDecisions,
-  storeArtifact,
-  storeArtifactDependency,
   storeWorkItemDecision,
   updateWorkItemLifecycle,
   withTransaction,
@@ -80,13 +78,12 @@ import { checkRegistration, registrationIntent } from "./registration.ts";
 import { approvalClosure, validateTaskDefinitions } from "./approval-authority.ts";
 import {
   currentLifecycleArtifacts,
+  currentArtifactBytesMatch,
   currentStageCompletionArtifacts,
   getArtifact,
   getWorkItem,
   repairContexts,
   prepareOutputContext,
-  reviewedR3ArtifactId,
-  storeOutputDependencies,
   repairReceiptProof,
   requireCurrentR2Material,
   resolveCurrentStageAuthority,
@@ -99,7 +96,9 @@ import {
   requireCurrentProposalDecision,
   runLatestSequence,
   editArtifacts,
+  reviewBases,
   publishFindingsUnlocked,
+  settlePreparedFindings,
   settledFindings,
   hasUnresolvedArtifactProposal,
   proposalDisposition,
@@ -140,15 +139,16 @@ type StageRunWake = (
 // The human Advance and the provider's readiness completion both require
 // executable material. Neither may rely on an earlier document review.
 const validateDeliveryPlan = async (
+  runtime: CoordinatorRuntime,
   item: WorkItem,
   artifacts: readonly ArtifactRef[],
   manifest: Awaited<ReturnType<typeof loadValidatedProjectManifest>>,
 ) => {
   const plan = currentLifecycleOutput(item.id, "PLAN", artifacts);
   if (!plan) throw new TypeError("R3 READY_FOR_SIGNOFF requires exactly one current PLAN artifact");
-  const bytes = readWorkingTreeFile(item.repositoryRoot, plan.repositoryPath);
+  const bytes = readLifecycleBytes(runtime.database, plan);
   if (sha256(bytes) !== plan.sha256) throw new TypeError("R3 READY_FOR_SIGNOFF references stale PLAN bytes");
-  return validateTaskDefinitions(item, manifest, artifacts, bytes);
+  return validateTaskDefinitions(runtime.database, item, manifest, artifacts, bytes);
 };
 
 const resolveR2AuthorityProof = async (workItem: WorkItem) => {
@@ -179,7 +179,7 @@ const validateAuthoringMaterial = async (
   const current = (owner: "R2" | "DESIGN" | "PLAN") => {
     const output = currentLifecycleOutput(item.id, owner, artifacts);
     if (!output) throw new TypeError("missing " + owner + " coverage input");
-    const bytes = readWorkingTreeFile(item.repositoryRoot, output.repositoryPath);
+    const bytes = readLifecycleBytes(runtime.database, output);
     if (sha256(bytes) !== output.sha256) throw new TypeError("changed " + owner + " coverage input");
     return { output, bytes };
   };
@@ -187,17 +187,14 @@ const validateAuthoringMaterial = async (
   const bytes = saved?.bytes ?? postimage;
   if (!bytes) throw new TypeError("missing reviewed proposal bytes");
   if (stage === "PLAN") {
-    const output: ArtifactRef = saved?.output ?? {
-      id: newArtifactRefId(),
-      workItemId: item.id,
-      repositoryPath: proposal!.targetPath,
-      role: stage,
-      authorityLayer: null,
-      sha256: sha256(bytes),
-      gitCommit: null,
-    };
+    if (!saved && proposal?.target.kind !== "LIFECYCLE") throw new TypeError("Missing PLAN candidate");
+    const output =
+      saved?.output ??
+      (proposal?.target.kind === "LIFECYCLE" && getArtifact(runtime, proposal.target.candidateRevisionId));
+    if (!output || output.sha256 !== sha256(bytes)) throw new TypeError("PLAN candidate content changed");
     const context = await prepareOutputContext(runtime, item, stage, output, bytes, retainSources);
     await validateTaskDefinitions(
+      runtime.database,
       item,
       await loadValidatedProjectManifest(item.repositoryRoot),
       context.artifacts,
@@ -215,10 +212,11 @@ const validateAuthoringMaterial = async (
     return null;
   }
   const [authority, manifestSha256, proof] = await resolveR2AuthorityProof(item);
-  const manifest = checkRegistration(item, proposal ?? { role: "R2", content: decode.decode(bytes) }, authority);
-  const selected = proposal?.registration
-    ? (await resolveCurrentStageAuthority(item, stage, undefined, manifest))[1]
-    : authority;
+  const manifest = proposal && checkRegistration(item, proposal, authority);
+  const selected =
+    manifest && proposal?.registration
+      ? (await resolveCurrentStageAuthority(item, stage, undefined, manifest))[1]
+      : authority;
   requireCurrentR2Material(item.schemaId, bytes, selected);
   return { manifestSha256, proof };
 };
@@ -248,7 +246,7 @@ export const observeProposalAdoptionEligibility = async (
   } else if (isDeliverySchema(item.schemaId)) {
     if (p.role === "R3") {
       const state = await resolveStageContextState(runtime, item, "R3", false);
-      await validateDeliveryPlan(item, state.context.artifacts, admission.project);
+      await validateDeliveryPlan(runtime, item, state.context.artifacts, admission.project);
       requireScopeEvidence(state.context.source, p);
     } else if (p.role === "R2" || p.role === "DESIGN" || p.role === "PLAN") {
       await validateAuthoringMaterial(
@@ -303,10 +301,10 @@ export const persistStageCompletionBatch = async (
 
   const workItem = getWorkItem(runtime, run.workItemId);
   const manifest = await loadValidatedProjectManifest(workItem.repositoryRoot);
-  const expectedOutputPath = workItemDocumentPath(manifest.workItems.root, workItem.id, run.stage);
+  const selectedId = selectedLifecycleRevision(runtime.database, workItem.id, run.stage)?.ref.id ?? null;
   const outputArtifacts = completionPayload.artifactRefIds.map((id) => getArtifact(runtime, id));
   const offeredById = new Map(offeredArtifacts.map((artifact) => [artifact.id, artifact]));
-  const outputEvaluation = evaluateStageConformance(run.stage, workItem.id, expectedOutputPath, outputArtifacts);
+  const outputEvaluation = evaluateStageConformance(run.stage, workItem.id, selectedId, outputArtifacts);
   let outputConformanceFailure = outputEvaluation.tag === "FAIL" ? outputEvaluation.summary : null;
   let conformanceOwnerFailure: ConformanceOwnerFailure | null = null;
   if (
@@ -321,7 +319,7 @@ export const persistStageCompletionBatch = async (
   }
   let producingOutput: ArtifactRef | null = null;
   if (outputEvaluation.tag === "PASS") {
-    const bytes = readWorkingTreeFile(workItem.repositoryRoot, outputEvaluation.output.repositoryPath);
+    const bytes = readLifecycleBytes(runtime.database, outputEvaluation.output);
     if (sha256(bytes) !== outputEvaluation.output.sha256) {
       outputConformanceFailure = "stage completion references stale output bytes";
     } else {
@@ -333,7 +331,7 @@ export const persistStageCompletionBatch = async (
           requireCurrentR2Material(workItem.schemaId, bytes, authority);
         } else {
           const markdown = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-          validateStageDocumentStructure(workItem.schemaId, run.stage, markdown);
+          decodeLifecycleContent(run.stage, workItem.schemaId, markdown);
         }
         producingOutput = outputEvaluation.output;
       } catch (error) {
@@ -356,11 +354,12 @@ export const persistStageCompletionBatch = async (
   // future R3 artifact is not required here; R3 still re-proves the full closure.
   if (outputConformanceFailure === null && run.stage === "PLAN" && producingOutput !== null) {
     try {
-      const planBytes = readWorkingTreeFile(workItem.repositoryRoot, producingOutput.repositoryPath);
+      const planBytes = readLifecycleBytes(runtime.database, producingOutput);
       if (sha256(planBytes) !== producingOutput.sha256) {
         throw new TypeError("PLAN task-definition proof references stale PLAN bytes");
       }
       await validateTaskDefinitions(
+        runtime.database,
         workItem,
         manifest,
         [...current.context.artifacts, ...outputArtifacts],
@@ -387,7 +386,7 @@ export const persistStageCompletionBatch = async (
 
   if (outputConformanceFailure === null && run.stage === "R3" && completion.outcome === "READY_FOR_SIGNOFF") {
     try {
-      await validateDeliveryPlan(workItem, [...current.context.artifacts, ...outputArtifacts], manifest);
+      await validateDeliveryPlan(runtime, workItem, [...current.context.artifacts, ...outputArtifacts], manifest);
     } catch (error) {
       const summary = error instanceof Error ? error.message : String(error);
       if (isDeterministicTaskBlockFailure(error)) {
@@ -433,7 +432,7 @@ export const persistStageCompletionBatch = async (
       new TypeError("stage material changed before conformance settlement"),
     );
   }
-  const sourceCurrentBeforeSettlementBytes = readWorkingTreeFileIfPresent(workItem.repositoryRoot, workItem.sourcePath);
+  const beforeSettlement = getWorkItem(runtime, workItem.id).sourceRevisionId;
   return withTransaction(runtime.database, () => {
     const currentRun = getRun(runtime, run.id);
     if (currentRun.status === "CANCELLED") {
@@ -452,12 +451,7 @@ export const persistStageCompletionBatch = async (
     ) {
       throw new TypeError("stage completion owner changed during the productive turn");
     }
-    const sourceCurrentAtSettlementBytes = readWorkingTreeFileIfPresent(
-      currentWorkItem.repositoryRoot,
-      currentWorkItem.sourcePath,
-    );
-    const sourceCurrentAtSettlement =
-      sha256(sourceCurrentAtSettlementBytes ?? new Uint8Array()) === currentWorkItem.sourceSha256;
+    const sourceCurrentAtSettlement = currentWorkItem.sourceRevisionId === workItem.sourceRevisionId;
     const settlementReturnTo = sourceCurrentAtSettlement ? staleReturnTo : null;
     const sourceConflict = !sourceCurrentAtSettlement;
     if (outputConformanceFailure === null && producingOutput !== null) {
@@ -466,8 +460,7 @@ export const persistStageCompletionBatch = async (
       if (
         currentBinding === undefined ||
         canonicalJson(currentBinding) !== canonicalJson(producingOutput) ||
-        sha256(readWorkingTreeFile(currentWorkItem.repositoryRoot, producingOutput.repositoryPath)) !==
-          producingOutput.sha256
+        !currentArtifactBytesMatch(runtime, currentWorkItem, producingOutput)
       ) {
         outputConformanceFailure = "stage completion binding changed after the productive prompt";
       }
@@ -524,10 +517,9 @@ export const persistStageCompletionBatch = async (
         returnTo: settlementReturnTo,
         admittedContextHash: currentRun.contextHash,
         observedContextHash: current.context.contextHash,
-        admittedSourceSha256: currentWorkItem.sourceSha256,
-        observedSourceSha256: sourceCurrentAtSettlementBytes === null ? null : sha256(sourceCurrentAtSettlementBytes),
-        observedSourceBeforeSettlementSha256:
-          sourceCurrentBeforeSettlementBytes === null ? null : sha256(sourceCurrentBeforeSettlementBytes),
+        admittedSourceRevisionId: workItem.sourceRevisionId,
+        observedSourceRevisionId: currentWorkItem.sourceRevisionId,
+        observedSourceBeforeSettlementRevisionId: beforeSettlement,
       });
       const failure = appendRunEvent(runtime, run.id, {
         tag: "CONFORMANCE_FAILED",
@@ -617,10 +609,11 @@ export const persistStageCompletionBatch = async (
     }
 
     for (const output of outputArtifacts) {
-      for (const dependency of current.context.artifacts) {
-        if (output.id === dependency.id) continue;
-        storeArtifactDependency(runtime.database, output.id, dependency.id);
-      }
+      const sealed = readLifecycleRevision(runtime.database, output.id).dependencies.map((id) =>
+        getArtifact(runtime, id),
+      );
+      if (changedApprovalMaterial(sealed, current.context.artifacts).length)
+        throw new TypeError("Lifecycle input changed before conformance");
     }
     appendRunEvent(runtime, run.id, {
       tag: "CONFORMANCE_PASSED",
@@ -714,19 +707,19 @@ const stageReturnEffectsDrained = (
       (run.executionTaskId === null || !runtime.executionDrives.has(run.executionTaskId)),
   );
 
-type ReviewBase = Pick<ReadinessEdit, "owner" | "artifactRefId" | "targetPath" | "baseSha256">;
-const readReviewBases = (item: WorkItem, members: readonly ReviewBase[]) =>
+type ReviewBase = Pick<ReadinessEdit, "owner" | "baseArtifactRefId">;
+const readReviewBases = (runtime: CoordinatorRuntime, item: WorkItem, members: readonly ReviewBase[]) =>
   new Map(
-    members.map((e) => {
-      const bytes = readWorkingTreeFile(item.repositoryRoot, e.targetPath);
-      if (sha256(bytes) !== e.baseSha256) throw new TypeError("changed repair base");
-      return [e.artifactRefId, bytes] as const;
+    members.map(({ owner, baseArtifactRefId }) => {
+      const head = selectedLifecycleRevision(runtime.database, item.id, owner);
+      if (!head || head.ref.id !== baseArtifactRefId) throw new TypeError("changed repair base");
+      return [baseArtifactRefId, canonicalUtf8(head.content)] as const;
     }),
   );
 
 const reviewBaseText = (members: readonly ReviewBase[], bases: ReadonlyMap<ArtifactRefId, Uint8Array>) => {
   const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
-  return new Map(members.map((b) => [b.owner, decoder.decode(bases.get(b.artifactRefId)!)]));
+  return new Map(members.map((b) => [b.owner, decoder.decode(bases.get(b.baseArtifactRefId)!)]));
 };
 
 // Prove the proposed package before offering it, and again under the
@@ -736,40 +729,48 @@ export const validateReadinessEdits = async (
   item: WorkItem,
   run: Run,
   proposal: ArtifactProposalCreatedContent,
-  preview?: {
-    gaps: ReadinessGap[];
-    manifestHash: string;
-    registrationRequest?: ArtifactProposalCreatedContent["registrationRequest"];
-    editBases: NonNullable<AdmittedArtifactProposalTuple["editBases"]>;
-    authority: Awaited<ReturnType<typeof resolveCurrentStageAuthority>>[1];
-  },
 ) => {
-  const edits = proposal.assessment!.edits;
-  const authority = preview?.authority ?? (await resolveCurrentStageAuthority(item, "R3"))[1];
-  const manifest = checkRegistration(item, proposal, authority, preview);
-  const bases = readReviewBases(item, preview?.editBases ?? edits);
-  if (preview && isDeliverySchema(item.schemaId)) {
-    const before = reviewBaseText(preview.editBases, bases);
-    const material = (owner: "R2" | "DESIGN" | "PLAN") => {
-      const text = edits.find((e) => e.owner === owner)?.content ?? before.get(owner);
-      if (text === undefined) throw new TypeError("missing review material for " + owner);
-      return text;
-    };
-    const { gaps } = preview;
-    gaps.push(...scopeEvidenceGaps({ sha256: item.sourceSha256 }, proposal, [], before));
-    gaps.push(
-      ...requirementCoverageGaps(
-        item.schemaId,
-        material("R2"),
-        material("DESIGN"),
-        parseSignedPlan(new TextEncoder().encode(material("PLAN"))),
-        gaps.flatMap((g) => (g.code === "ROW_REQUIRED" && g.key ? [g.key] : [])),
-      ),
-    );
-    if (gaps.length) return edits;
-  }
-  const outputs = editArtifacts(item, edits);
-  const { contexts, plan, revalidations } = await repairContexts(
+  const { assessment, target } = proposal;
+  if (
+    assessment?.result !== "FINDINGS" ||
+    !assessment.edits.length ||
+    target.kind !== "LIFECYCLE" ||
+    target.candidateRevisionId !== assessment.reviewRevisionId
+  )
+    throw new TypeError("No whole-set correction available");
+  const { edits } = assessment;
+  const authority = (await resolveCurrentStageAuthority(item, "R3"))[1];
+  const manifest = checkRegistration(item, proposal, authority);
+  const bases = readReviewBases(runtime, item, edits);
+  const selected = reviewBases(runtime, item);
+  const review = lifecycleSchemas.R3.parse(
+    readLifecycleRevision(runtime.database, assessment.reviewRevisionId).content,
+  ).body;
+  requireReviewCoverage(
+    review,
+    lifecycleSchemas.R2.parse(selected.get("R2")!.content).body,
+    lifecycleSchemas.PLAN.parse(selected.get("PLAN")!.content).body,
+  );
+  const postimages = new Map(
+    edits
+      .filter((edit) => !edit.revalidate)
+      .map((edit) => [edit.owner, readLifecycleRevision(runtime.database, edit.postimageArtifactRefId).content]),
+  );
+  requireCurrentR2Material(
+    item.schemaId,
+    canonicalJson(postimages.get("R2") ?? selected.get("R2")!.content),
+    authority,
+    proposal.registration?.additions,
+  );
+  requireReviewEvidence(
+    review,
+    selected,
+    postimages,
+    new Set(proposal.registration?.additions.map((addition) => addition.key)),
+    proposal.scopeEvidence?.deviations,
+  );
+  const outputs = editArtifacts(runtime, item, edits);
+  const { contexts, plan } = await repairContexts(
     runtime,
     item,
     run,
@@ -778,14 +779,11 @@ export const validateReadinessEdits = async (
     bases,
     false,
     proposal.registration,
-    !!preview && proposal.assessment!.result === "FINDINGS",
   );
-  const planEdit = edits.find((e) => e.owner === "PLAN");
-  const planBytes = planEdit
-    ? new TextEncoder().encode(planEdit.content)
-    : readWorkingTreeFile(item.repositoryRoot, plan.repositoryPath);
+  const planBytes = readLifecycleBytes(runtime.database, plan);
   if (sha256(planBytes) !== plan.sha256) throw new TypeError("plan changed during review");
   await validateTaskDefinitions(
+    runtime.database,
     item,
     manifest,
     [...contexts.get(plan.id)!.artifacts, plan],
@@ -793,10 +791,10 @@ export const validateReadinessEdits = async (
     edits,
     "REVIEW",
   );
-  if (!preview && isDeliverySchema(item.schemaId)) {
+  if (isDeliverySchema(item.schemaId)) {
     requireScopeEvidence(contexts.get(plan.id)!.source, proposal, undefined, reviewBaseText(edits, bases));
   }
-  return [...edits, ...revalidations].sort((a, b) => stageRank(a.owner) - stageRank(b.owner));
+  return contexts;
 };
 
 export const submitReadinessRepair = (
@@ -812,7 +810,7 @@ export const submitReadinessRepair = (
     if (
       p.tag !== "ARTIFACT_PROPOSAL_CREATED" ||
       p.assessment?.result !== "FINDINGS" ||
-      sha256(canonicalUtf8(p)) !== command.revisionSha256
+      p.assessment.reviewRevisionId !== command.reviewRevisionId
     )
       throw new TypeError("reviewed revision differs");
     const edits = p.assessment.edits;
@@ -827,8 +825,12 @@ export const submitReadinessRepair = (
         const intent = history.find(
           (e) => e.event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" && e.event.proposalEventId === proposal.id,
         );
-        const { expectedStage, expectedRunId, ...facts } = command;
-        const payload = { tag: "READINESS_FINDINGS_ACCEPTED" as const, ...facts };
+        const { expectedStage, expectedRunId, reviewRevisionId: _, ...facts } = command;
+        const payload = {
+          tag: "READINESS_FINDINGS_ACCEPTED" as const,
+          ...facts,
+          revisionSha256: sha256(canonicalUtf8(p)),
+        };
         if (intent) {
           const consent = history.find((e) => e.sequence === intent.sequence - 1);
           if (canonicalJson(consent?.event) !== canonicalJson(payload)) throw new TypeError("different findings retry");
@@ -848,8 +850,7 @@ export const submitReadinessRepair = (
           if (
             current.stage !== expectedStage ||
             current.status !== "ACTIVE" ||
-            current.sourceSha256 !== command.expectedSourceSha256 ||
-            sha256(readWorkingTreeFile(item.repositoryRoot, item.sourcePath)) !== command.expectedSourceSha256 ||
+            current.sourceRevisionId !== command.expectedSourceRevisionId ||
             input.decisions.length !== command.expectedDecisionSequence ||
             listRunEvents(runtime, run.id).at(-1)?.sequence !== command.expectedRunEventSequence ||
             unsettledHumanStagePublications(input.decisions, events).length ||
@@ -867,21 +868,17 @@ export const submitReadinessRepair = (
           false,
         );
         const selectedRegistration = publicationRegistration(p, "REPAIR");
-        const inspect = () =>
-          edits.map((e) => {
-            const proof = verifyProposalContentAdoption(
-              item.repositoryRoot,
-              e.targetPath,
-              e.baseSha256,
-              e.content,
-              e.revalidate,
-            );
-            if (!proof.baseGitMode) throw new TypeError("missing upstream base");
-            return { owner: e.owner, baseGitMode: proof.baseGitMode, postimageSha256: proof.postimageSha256 };
-          });
+        const inspect = () => {
+          readReviewBases(runtime, item, edits);
+          return edits.map((e) => ({
+            owner: e.owner,
+            baseRevisionId: e.baseArtifactRefId,
+            postimageRevisionId: e.postimageArtifactRefId,
+          }));
+        };
         const members = inspect();
         const registration = registrationIntent(item, selectedRegistration);
-        await validateReadinessEdits(runtime, item, run, p);
+        const contexts = await validateReadinessEdits(runtime, item, run, p);
         check();
         await stopActiveProvider(runtime, run.id);
         const recorded = withTransaction(runtime.database, () => {
@@ -894,9 +891,9 @@ export const submitReadinessRepair = (
             throw new TypeError("member changed before consent");
           const id = newRunEventId();
           if (selectedRegistration) requireProposalIntentStagingAbsent(item.repositoryRoot, manifestPath, id);
-          for (const e of edits) requireProposalIntentStagingAbsent(item.repositoryRoot, e.targetPath, id);
+
           const consent = appendRunEvent(runtime, run.id, payload);
-          return appendRunEvent(
+          const intent = appendRunEvent(
             runtime,
             run.id,
             {
@@ -909,8 +906,9 @@ export const submitReadinessRepair = (
             },
             id,
           );
+          return selectedRegistration ? { intent } : { receipt: settlePreparedFindings(runtime, intent, contexts) };
         });
-        return publishFindingsUnlocked(runtime, recorded);
+        return recorded.intent ? publishFindingsUnlocked(runtime, recorded.intent) : recorded.receipt;
       },
       proposal.id,
     );
@@ -929,15 +927,10 @@ export const submitStageDecisionUnlocked = async (
   const decisions = loadWorkItemDecisions(runtime.database, workItemId);
   if (
     workItem.stage !== command.expectedStage ||
-    workItem.sourceSha256 !== command.expectedSourceSha256 ||
+    workItem.sourceRevisionId !== command.expectedSourceRevisionId ||
     decisions.length !== command.expectedDecisionSequence
   )
     throw new TypeError("human decision owner, source or sequence is stale");
-  if (
-    command.decision.tag !== "RETURN" &&
-    sha256(readWorkingTreeFile(workItem.repositoryRoot, workItem.sourcePath)) !== command.expectedSourceSha256
-  )
-    throw new TypeError("reviewed source bytes changed before human decision");
   const runs = listRuns(runtime, workItemId);
   const events = runs.flatMap((member) => listRunEvents(runtime, member.id));
   const run = command.expectedRunId === null ? null : getRun(runtime, command.expectedRunId);
@@ -1002,15 +995,8 @@ export const submitStageDecisionUnlocked = async (
   let reviewedR3: ArtifactRef | null = null;
   if (accepted !== null) {
     if (accepted.target.tag === "ARTIFACT") {
-      const manifest = await loadValidatedProjectManifest(workItem.repositoryRoot);
       const artifact = getArtifact(runtime, accepted.target.artifactRefId);
-      if (
-        artifact.workItemId !== workItemId ||
-        artifact.role !== workItem.stage ||
-        artifact.authorityLayer !== null ||
-        artifact.repositoryPath !== workItemDocumentPath(manifest.workItems.root, workItemId, stage) ||
-        sha256(readWorkingTreeFile(workItem.repositoryRoot, artifact.repositoryPath)) !== artifact.sha256
-      )
+      if (artifact.role !== workItem.stage || !currentArtifactBytesMatch(runtime, workItem, artifact))
         throw new TypeError("human Advance references changed or foreign artifact bytes");
       if (artifact.id !== currentArtifactRefId)
         throw new TypeError("human Advance requires the exact current lifecycle output");
@@ -1026,16 +1012,8 @@ export const submitStageDecisionUnlocked = async (
       reviewedPostimage = (
         await admitPendingArtifactProposal(runtime, proposal, producer, command.expectedRunEventSequence, "REVIEW")
       ).verification.postimage;
-      if (stage === "R3")
-        reviewedR3 = {
-          id: reviewedR3ArtifactId(decisionId),
-          workItemId,
-          repositoryPath: reviewedProposal.targetPath,
-          role: stage,
-          authorityLayer: null,
-          sha256: sha256(reviewedPostimage),
-          gitCommit: null,
-        };
+      if (reviewedProposal.target.kind !== "LIFECYCLE") throw new TypeError("Human Advance requires lifecycle content");
+      if (stage === "R3") reviewedR3 = getArtifact(runtime, reviewedProposal.target.candidateRevisionId);
     }
   }
   if (accepted && isDeliverySchema(workItem.schemaId) && (stage === "R2" || stage === "DESIGN" || stage === "PLAN")) {
@@ -1069,6 +1047,7 @@ export const submitStageDecisionUnlocked = async (
     reviewedR3 && (await prepareOutputContext(runtime, workItem, "R3", reviewedR3, reviewedPostimage ?? undefined));
   if (reviewedContext && isDeliverySchema(workItem.schemaId)) {
     await validateDeliveryPlan(
+      runtime,
       workItem,
       reviewedContext.artifacts,
       await loadValidatedProjectManifest(workItem.repositoryRoot),
@@ -1079,7 +1058,7 @@ export const submitStageDecisionUnlocked = async (
         reviewedContext.source,
         reviewedProposal,
         undefined,
-        reviewBaseText(edits, readReviewBases(workItem, edits)),
+        reviewBaseText(edits, readReviewBases(runtime, workItem, edits)),
       );
     }
   }
@@ -1117,20 +1096,18 @@ export const submitStageDecisionUnlocked = async (
       readProjectManifestSnapshot(workItem.repositoryRoot).sha256 !== acceptedR2ProjectSha
     )
       throw new TypeError("reviewed R2 project authority changed before human decision commit");
-    if (
-      command.decision.tag !== "RETURN" &&
-      sha256(readWorkingTreeFile(workItem.repositoryRoot, workItem.sourcePath)) !== command.expectedSourceSha256
-    )
-      throw new TypeError("reviewed source bytes changed before decision commit");
     if (accepted?.target.tag === "ARTIFACT") {
       const artifact = getArtifact(runtime, accepted.target.artifactRefId);
-      if (sha256(readWorkingTreeFile(workItem.repositoryRoot, artifact.repositoryPath)) !== artifact.sha256)
+      if (!currentArtifactBytesMatch(runtime, workItem, artifact))
         throw new TypeError("reviewed artifact bytes changed before decision commit");
     }
     if (reviewedProposal !== null) {
-      if (reviewedProposal.assessment) readReviewBases(workItem, reviewedProposal.assessment.edits);
-      const base = readWorkingTreeFileIfPresent(workItem.repositoryRoot, reviewedProposal.targetPath);
-      if ((base === null ? null : sha256(base)) !== reviewedProposal.baseSha256)
+      if (reviewedProposal.assessment) readReviewBases(runtime, workItem, reviewedProposal.assessment.edits);
+      if (
+        reviewedProposal.target.kind !== "LIFECYCLE" ||
+        (selectedLifecycleRevision(runtime.database, workItemId, stage)?.ref.id ?? null) !==
+          reviewedProposal.target.expectedBaseRevisionId
+      )
         throw new TypeError("reviewed proposal base changed before decision commit");
       requireRepositoryMutationAvailable(
         runtime,
@@ -1165,7 +1142,7 @@ export const submitStageDecisionUnlocked = async (
       workItemId,
       sequence: decisions.length + 1,
       occurredAt: nowIsoDateTime(),
-      sourceSha256: workItem.sourceSha256,
+      sourceRevisionId: workItem.sourceRevisionId,
       event: {
         tag: "STAGE_DECISION_RECORDED",
         owningStage: workItem.stage,
@@ -1190,11 +1167,31 @@ export const submitStageDecisionUnlocked = async (
         endedAt: nowIsoDateTime(),
         providerSessionId: null,
       });
-    if (reviewedR3 && reviewedContext) {
-      storeArtifact(runtime.database, reviewedR3);
-      storeOutputDependencies(runtime, workItem, reviewedR3, reviewedContext);
-    }
     storeWorkItemDecision(runtime.database, recorded);
+    if (
+      accepted?.target.tag === "PROPOSAL" &&
+      reviewedProposal?.target.kind === "LIFECYCLE" &&
+      !reviewedProposal.registration
+    ) {
+      const { proposalEventId } = accepted.target;
+      const producer = getRunEvent(runtime, proposalEventId).runId;
+      const { expectedBaseRevisionId, candidateRevisionId } = reviewedProposal.target;
+      const { ref } = readLifecycleRevision(runtime.database, candidateRevisionId);
+      appendRunEvent(runtime, producer, {
+        tag: "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED",
+        proposalEventId,
+        baseArtifactRefId: expectedBaseRevisionId,
+        adoptedArtifactRefId: ref.id,
+        stageDecisionEventId: recorded.id,
+      });
+      selectLifecycleRevision(runtime.database, ref, expectedBaseRevisionId);
+      appendRunEvent(runtime, producer, {
+        tag: "ARTIFACT_PROPOSAL_DISPOSITIONED",
+        proposalEventId,
+        disposition: "ADOPTED",
+        adoptedArtifactRefId: ref.id,
+      });
+    }
     if (approval !== null) blockExecutionTasksForApproval(runtime.database, approval.id);
     updateWorkItemLifecycle(runtime.database, workItemId, transition);
     return recorded;

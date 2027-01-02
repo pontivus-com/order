@@ -1,11 +1,15 @@
 import {
   type ArtifactRef,
+  type ArtifactRefId,
   type EvidencePath,
   EvidencePathSchema,
   type ExecutionTaskId,
+  type ExternalArtifactRef,
   type GitCommit,
   type IsoDateTime,
   IsoDateTimeSchema,
+  type LifecycleArtifactRef,
+  LifecycleRoleSchema,
   type RepositoryPath,
   RepositoryPathSchema,
   type RepositoryPattern,
@@ -112,59 +116,47 @@ export const uniqueSortedRepositoryPaths = (values: readonly RepositoryPath[]): 
   return sorted.filter((value, index) => index === 0 || sorted[index - 1] !== value);
 };
 
-type SemanticArtifact = Pick<ArtifactRef, "repositoryPath" | "role" | "authorityLayer" | "orderSource">;
-type MaterialArtifact = SemanticArtifact & Pick<ArtifactRef, "sha256">;
-
-export const compareArtifactSemanticIdentity = (left: SemanticArtifact, right: SemanticArtifact): number => {
-  const compare = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
-  if ((left.orderSource === undefined) !== (right.orderSource === undefined))
-    return left.orderSource === undefined ? -1 : 1;
-  const identity = compare(
-    left.orderSource?.ref ?? left.repositoryPath,
-    right.orderSource?.ref ?? right.repositoryPath,
+export const compareArtifactSemanticIdentity = (left: ArtifactRef, right: ArtifactRef): number => {
+  const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+  if (!("repositoryPath" in left))
+    return !("repositoryPath" in right)
+      ? LifecycleRoleSchema.options.indexOf(left.role) - LifecycleRoleSchema.options.indexOf(right.role)
+      : -1;
+  if (!("repositoryPath" in right)) return 1;
+  if (!!left.orderSource !== !!right.orderSource) return left.orderSource ? 1 : -1;
+  return (
+    compare(left.orderSource?.ref ?? left.repositoryPath, right.orderSource?.ref ?? right.repositoryPath) ||
+    compare(left.role, right.role) ||
+    compare(left.authorityLayer ?? "", right.authorityLayer ?? "")
   );
-  if (identity !== 0) return identity;
-  const role = compare(left.role, right.role);
-  if (role !== 0) return role;
-  return compare(left.authorityLayer ?? "", right.authorityLayer ?? "");
 };
 
-export type ArtifactIdentityProjection = Readonly<
-  Pick<ArtifactRef, "repositoryPath" | "role" | "authorityLayer" | "sha256">
->;
-
-export const projectArtifactIdentity = (artifact: MaterialArtifact): ArtifactIdentityProjection => ({
-  repositoryPath: artifact.repositoryPath,
-  role: artifact.role,
-  authorityLayer: artifact.authorityLayer,
-  sha256: artifact.sha256,
+export const projectArtifactIdentity = ({ repositoryPath, role, authorityLayer, sha256 }: ExternalArtifactRef) => ({
+  repositoryPath,
+  role,
+  authorityLayer,
+  sha256,
 });
 
-export const currentArtifactIdentity = (artifact: MaterialArtifact) =>
-  artifact.orderSource === undefined
-    ? projectArtifactIdentity(artifact)
-    : { ...projectArtifactIdentity(artifact), orderSource: artifact.orderSource };
+export const currentArtifactIdentity = (artifact: ArtifactRef) => {
+  if (!("repositoryPath" in artifact)) return { id: artifact.id, role: artifact.role, sha256: artifact.sha256 };
+  const projected = projectArtifactIdentity(artifact);
+  return artifact.orderSource ? { ...projected, orderSource: artifact.orderSource } : projected;
+};
 
 export const signedArtifactIdentity = (artifact: ArtifactRef) =>
-  artifact.orderSource === undefined
-    ? projectArtifactIdentity(artifact)
-    : { ...projectArtifactIdentity(artifact), orderSource: artifact.orderSource, gitCommit: artifact.gitCommit };
+  "repositoryPath" in artifact && artifact.orderSource
+    ? { ...currentArtifactIdentity(artifact), gitCommit: artifact.gitCommit }
+    : currentArtifactIdentity(artifact);
 
-export const artifactSemanticIdentityKey = (artifact: SemanticArtifact): string =>
+export const artifactSemanticIdentityKey = (artifact: ArtifactRef): string =>
   canonicalJson(
-    artifact.orderSource === undefined
-      ? [artifact.repositoryPath, artifact.role, artifact.authorityLayer]
-      : ["ORDER", artifact.orderSource.ref, artifact.role, artifact.authorityLayer],
+    !("repositoryPath" in artifact)
+      ? [artifact.workItemId, artifact.role]
+      : artifact.orderSource
+        ? ["ORDER", artifact.orderSource.ref, artifact.role, artifact.authorityLayer]
+        : [artifact.repositoryPath, artifact.role, artifact.authorityLayer],
   );
-
-export type ApprovalPackageProjection = Readonly<{
-  workItemId: WorkItemId;
-  baselineCommit: GitCommit;
-  sourceSha256: Sha256;
-  plan: ArtifactIdentityProjection;
-  r3: ArtifactIdentityProjection;
-  materialArtifacts: readonly ReturnType<typeof signedArtifactIdentity>[];
-}>;
 
 export const buildApprovalPackageProjection = (
   input: Readonly<{
@@ -174,27 +166,51 @@ export const buildApprovalPackageProjection = (
     plan: ArtifactRef;
     r3: ArtifactRef;
     materialArtifacts: readonly ArtifactRef[];
+    edges: readonly (readonly [ArtifactRefId, ArtifactRefId])[];
   }>,
-): ApprovalPackageProjection => {
-  if (input.plan.orderSource !== undefined || input.r3.orderSource !== undefined)
-    throw new TypeError("PLAN and R3 must belong to the project execution baseline");
-  const complete = [input.plan, input.r3, ...input.materialArtifacts];
-  const identities = complete.map(artifactSemanticIdentityKey);
-  if (new Set(identities).size !== identities.length) {
-    throw new TypeError("approval package contains duplicate semantic artifact identity");
+) => {
+  const members = [input.plan, input.r3, ...input.materialArtifacts].sort(compareArtifactSemanticIdentity);
+  const byId = new Map(members.map((member, index) => [member.id, index]));
+  const lifecycle = members.filter((member): member is LifecycleArtifactRef => !("repositoryPath" in member));
+  const external = members.filter((member): member is ExternalArtifactRef => "repositoryPath" in member);
+  if (
+    input.plan.role !== "PLAN" ||
+    input.r3.role !== "R3" ||
+    lifecycle.length !== LifecycleRoleSchema.options.length ||
+    lifecycle[0]?.sha256 !== input.sourceSha256 ||
+    byId.size !== members.length ||
+    members.some((member) => member.workItemId !== input.workItemId) ||
+    new Set(members.map(artifactSemanticIdentityKey)).size !== members.length
+  )
+    throw new TypeError("incomplete, duplicate or foreign Approval material");
+  const targets = lifecycle.map(() => new Set<number>());
+  for (const [from, to] of input.edges) {
+    const owner = byId.get(from),
+      target = byId.get(to);
+    if (
+      owner === undefined ||
+      target === undefined ||
+      !targets[owner] ||
+      targets[owner].has(target) ||
+      (target < lifecycle.length && target >= owner)
+    )
+      throw new TypeError("foreign, duplicate or cyclic Approval edge");
+    targets[owner].add(target);
   }
-
-  const materialArtifacts = [...input.materialArtifacts]
-    .sort(compareArtifactSemanticIdentity)
-    .map(signedArtifactIdentity);
-
+  const revisions = lifecycle.map((member, index) => {
+    const direct = targets[index]!;
+    if (lifecycle.slice(0, index).some((_, prior) => !direct.has(prior)))
+      throw new TypeError("incomplete lifecycle dependencies");
+    return {
+      ...currentArtifactIdentity(member),
+      dependencies: [...direct].sort((a, b) => a - b).map((i) => signedArtifactIdentity(members[i]!)),
+    };
+  });
   return {
     workItemId: input.workItemId,
     baselineCommit: input.baselineCommit,
-    sourceSha256: input.sourceSha256,
-    plan: projectArtifactIdentity(input.plan),
-    r3: projectArtifactIdentity(input.r3),
-    materialArtifacts,
+    lifecycle: revisions,
+    materialArtifacts: external.map(signedArtifactIdentity),
   };
 };
 

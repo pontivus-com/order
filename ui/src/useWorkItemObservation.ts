@@ -1,6 +1,5 @@
 import { keepPreviousData, useQueries, useQuery } from "@tanstack/react-query";
 
-import { canonicalUtf8 } from "../../src/core/canonical.ts";
 import {
   type Approval,
   type ArtifactRef,
@@ -9,8 +8,8 @@ import {
   Sha256Schema,
   type WorkItem,
 } from "../../src/core/contracts.ts";
-import { currentLifecycleOutput, proposalEligibilityMatchesCreated } from "../../src/core/stage-admission.ts";
 import { isPreSignoffStage } from "../../src/core/governance.ts";
+import { currentLifecycleOutput, proposalEligibilityMatchesCreated } from "../../src/core/stage-admission.ts";
 import * as api from "./http.ts";
 import { workbenchQueryKeys } from "./query-keys.ts";
 import { resolveAcceptanceSelection, runIsActive, type WorkflowMaterial } from "./workbench-presentation.ts";
@@ -135,10 +134,6 @@ export const useWorkItemCoreObservation = (workItem: WorkItem, selectedStep: Wor
     queryKey: workbenchQueryKeys.workItemSource(workItem.id),
     queryFn: () => api.getWorkItemSource(workItem.id),
   });
-  const diagnosticsQuery = useQuery({
-    queryKey: workbenchQueryKeys.workItemSourceDiagnostics,
-    queryFn: api.listWorkItemSourceDiagnostics,
-  });
   const signoffPackageQuery = useSignoffPackageObservation(workItem.id, workItem.stage === "AWAITING_SIGNOFF");
   // Keep the inspection identity across failed polls. Authorization separately
   // requires a successful package observation and its exact closure.
@@ -155,7 +150,6 @@ export const useWorkItemCoreObservation = (workItem: WorkItem, selectedStep: Wor
     approvalMembershipUnresolved,
     tasksQuery,
     sourceQuery,
-    diagnosticsQuery,
     signoffPackageQuery,
     packageHash,
   };
@@ -178,43 +172,31 @@ export const useReadinessRevision = (
   const proposal =
     revision?.event.tag === "ARTIFACT_PROPOSAL_CREATED" && revision.event.role === "R3" ? revision.event : null;
   const edits = proposal?.assessment?.edits ?? [];
-  const digest = useQuery({
-    queryKey: ["readinessRevision", workItemId, revision?.id],
-    enabled: proposal?.assessment?.result === "FINDINGS",
-    queryFn: () => reviewedDigest(canonicalUtf8(proposal)),
-    staleTime: Infinity,
-    retry: false,
-  });
-  const bases = useQueries({
-    queries: edits.map((edit) => ({
-      queryKey: [...workbenchQueryKeys.artifactContent(edit.artifactRefId), revision?.id, edit.baseSha256],
-      queryFn: async () => {
-        const bytes = await api.readArtifactContent(edit.artifactRefId);
-        if ((await reviewedDigest(bytes)) !== edit.baseSha256) throw new Error("The reviewed document has changed.");
-        return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
-      },
-      retry: false,
-    })),
+  const revisions = useQueries({
+    queries: edits
+      .flatMap((edit) => [edit.baseArtifactRefId, edit.postimageArtifactRefId])
+      .map((id) => ({
+        queryKey: workbenchQueryKeys.artifactContent(id),
+        queryFn: () => api.readArtifactContent(id),
+        select: (bytes: Uint8Array) => new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+        retry: false,
+      })),
   });
   const current =
-    !proposal?.registrationRequest &&
     (edits.length > 0 || proposal?.registration !== undefined) &&
-    edits.every((edit, index) => {
-      const member = currentLifecycleOutput(workItemId, edit.owner, currentArtifacts);
-      return (
-        member?.id === edit.artifactRefId &&
-        member.repositoryPath === edit.targetPath &&
-        member.sha256 === edit.baseSha256 &&
-        bases[index]?.isSuccess &&
-        bases[index]?.isFetchedAfterMount
-      );
-    });
+    edits.every(
+      (edit, index) =>
+        currentLifecycleOutput(workItemId, edit.owner, currentArtifacts)?.id === edit.baseArtifactRefId &&
+        revisions[2 * index]?.isSuccess &&
+        revisions[2 * index + 1]?.isSuccess,
+    );
   return {
     proposal,
-    bases,
-    revisionSha256: current && digest.isSuccess ? digest.data : null,
-    error: digest.error ?? bases.find((base) => base.isError)?.error,
-    pending: digest.isLoading || bases.some((base) => base.isLoading),
+    bases: revisions.filter((_, index) => index % 2 === 0),
+    postimages: revisions.filter((_, index) => index % 2 === 1),
+    reviewRevisionId: current ? (proposal?.assessment?.reviewRevisionId ?? null) : null,
+    error: revisions.find((row) => row.isError)?.error,
+    pending: revisions.some((row) => row.isLoading),
   };
 };
 

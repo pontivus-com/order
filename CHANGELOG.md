@@ -6,13 +6,13 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
-- Order 0.6.0 deploys a bundled CLI and daemon with a prebuilt UI. Build dependencies, Node, package caches and conversion tools stay outside the installed application.
+- Order 0.6.0 deploys a bundled CLI and daemon with a prebuilt UI. Build dependencies, Node and package caches stay outside the installed application.
 
 - Order 0.6.0 renders chat and Readiness findings as Markdown. **Accept findings** applies the displayed revision across affected documents and starts a fresh assessment in the same conversation. Advancement remains explicit.
 
-- Order accepts current formats only. Use the standalone `scripts/convert-work-items.ts` tool offline to preview and convert existing WorkItems before cutover.
+- Order 0.6.0 stores WorkItems and immutable lifecycle revisions in SQLite. Use `order backup --destination` and `order restore --bundle … --state-root` offline to preserve the database, evidence and historical Git objects. Keep predecessor roots separate. Automatic import and the standalone converter are retired.
 
-- Prefer the current committed document when identical drafts exist. Reuse exact recorded file identities during read-only approval checks so unchanged verification scripts remain in the sign-off package.
+- Distinguish selected revisions from proposed drafts. Reuse exact recorded file identities during read-only approval checks so unchanged verification scripts remain in the sign-off package.
 
 - Keep human Return available for a stale approval package. Distinguish rechecking authority from returning to an earlier step and show the provider-run consequence before confirmation.
 
@@ -30,7 +30,7 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 - Carry an advisory R3 readiness return as a typed exact defective-artifact target so the human-approved Return preselects the owning stage and names the artifact to correct, avoiding wholesale upstream re-runs. Harden sign-off artifact-identity resolution for resumed campaigns and durable stage feedback across attempts. Release impact: minor; target: `release/v0.6.0`.
 
-- Make authoring through readiness human-directed, with WorkItem-owned decisions, editable readiness and optional AI assistance. Preserve phases during edits/recovery, pause delivery for explicit human handback, and admit automation only after exact package approval. Add schema7 installer conversion preserving historical rows. Release impact: patch; target: `release/v0.6.0`.
+- Make authoring through readiness human-directed, with WorkItem-owned decisions, editable readiness and optional AI assistance. Preserve phases during edits/recovery, pause delivery for explicit human handback, and admit automation only after exact package approval. Target `release/v0.6.0`.
 
 - Include signed package artifacts when presenting reached authoring phases for explicit delivery Return. Align the three remaining named legacy cases with human-owned decisions and recoverable publication, restoring strict compilation. Release impact: patch; target: `release/v0.6.0`.
 

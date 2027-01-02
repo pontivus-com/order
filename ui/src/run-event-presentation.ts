@@ -216,7 +216,7 @@ export const runEventPresentation = (
   const proposalSubject = (id: RunEvent["id"]): string | undefined => {
     const original = events.find((candidate) => candidate.runId === event.runId && candidate.id === id);
     return original?.event.tag === "ARTIFACT_PROPOSAL_CREATED"
-      ? `${lifecycleArtifactLabel(original.event.role)} · ${activityBasename(original.event.targetPath)}`
+      ? `${lifecycleArtifactLabel(original.event.role)} · ${activityBasename(original.event.target.kind === "PROJECT" ? original.event.target.targetPath : original.event.target.candidateRevisionId)}`
       : undefined;
   };
   switch (payload.tag) {
@@ -286,9 +286,14 @@ export const runEventPresentation = (
       if (payload.assessment) return { label: "Readiness assessment", detail: payload.rationale, tone: "neutral" };
       return {
         label: "Document change proposed",
-        subject: `${lifecycleArtifactLabel(payload.role)} · ${activityBasename(payload.targetPath)}`,
+        subject: `${lifecycleArtifactLabel(payload.role)} · ${activityBasename(payload.target.kind === "PROJECT" ? payload.target.targetPath : payload.target.candidateRevisionId)}`,
         detail: [
-          payload.rationale.replaceAll(payload.targetPath, activityBasename(payload.targetPath)),
+          payload.rationale.replaceAll(
+            payload.target.kind === "PROJECT" ? payload.target.targetPath : payload.target.candidateRevisionId,
+            activityBasename(
+              payload.target.kind === "PROJECT" ? payload.target.targetPath : payload.target.candidateRevisionId,
+            ),
+          ),
           (() => {
             const disposition = proposalDispositionFor(
               events.filter((candidate) => candidate.runId === event.runId),

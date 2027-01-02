@@ -14,8 +14,8 @@ import type {
   WorkItemDecision,
   WorkStage,
 } from "../../src/core/contracts.ts";
-import { isPreSignoffStage } from "../../src/core/governance.ts";
 import { admitSignedTaskBlockForSchema, parseSignedTaskBlockFromPlan } from "../../src/core/execution.ts";
+import { isPreSignoffStage } from "../../src/core/governance.ts";
 import { stageOrder } from "../../src/core/lifecycle.ts";
 import {
   currentLifecycleOutput,
@@ -23,8 +23,8 @@ import {
   currentUnacceptedDraftHead,
   humanStageCompletionOptions,
   proposalEligibilityMatchesCreated,
-  type StageRunInteraction,
   type StageDecisionInput,
+  type StageRunInteraction,
   stageDecisionInputForCurrent,
   stageDecisionIsAdmitted,
   stageReturnIsAdmitted,
@@ -33,28 +33,28 @@ import {
 import type { CurrentAttentionTag } from "../../src/core/workflow-observation";
 import { ActivityComposer } from "./ActivityComposer.tsx";
 import { RegistrationChange } from "./DocumentChangeView.tsx";
+import { ProposalContent } from "./DocumentWorkspace.tsx";
 import * as api from "./http.ts";
 import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
 import {
   WorkbenchDialogue,
   WorkbenchDialogueMessage,
   WorkbenchDialogueMessages,
-  WorkbenchProse,
 } from "./primitives/WorkbenchDialogue.tsx";
 import { WorkbenchNotice } from "./primitives/WorkbenchNotice.tsx";
 import { WorkbenchSectionHeader } from "./primitives/WorkbenchSectionHeader.tsx";
 import { WorkbenchState } from "./primitives/WorkbenchState.tsx";
 import { WorkbenchStatus } from "./primitives/WorkbenchStatus.tsx";
 import { workbenchQueryKeys } from "./query-keys.ts";
-import { useProposalEligibility } from "./useWorkItemObservation.ts";
 import { RunEventTimeline } from "./RunEventTimeline.tsx";
 import { type ActivityTimelineViewState, conversationRunEvents } from "./run-event-presentation.ts";
-import type { SubmittedSaveIdentity } from "./useWorkItemCommands.ts";
+import { useProposalEligibility } from "./useWorkItemObservation.ts";
 import {
   type ActivityDraft,
   type ActivityDraftUpdate,
   activityDraftCanRebind,
   type EvidenceSelection,
+  lifecycleArtifactLabel,
   type ProposalSelection,
   type RunEventDetailSelection,
   runIsActive,
@@ -78,9 +78,7 @@ const actionFailureTitle = (error: unknown): string => {
     case "SOURCE_AUTHORITY_STALE":
       return "Work request source is stale";
     case "WORK_ITEM_SOURCE_CONFLICT":
-      return error.orderError.sourceDiagnostic?.code === "SOURCE_SETTLEMENT_REQUIRED"
-        ? "Source publication requires settlement"
-        : "Work request source conflicts with the current state";
+      return "Work request conflicts with current state";
     case "STALE_AUTHORITY":
       return "Workflow authority is stale";
     case "STAGE_AUTHORITY_PRECONDITION":
@@ -159,7 +157,7 @@ export const StageDecisionRegion = ({
   mutationsDisabled?: boolean;
   returnMutationsDisabled?: boolean;
   onMutationRefresh: () => Promise<void>;
-  onMutationError?: (error: unknown, settled?: boolean, submission?: SubmittedSaveIdentity) => void;
+  onMutationError?: (error: unknown, settled?: boolean) => void;
   onRevise?: () => void;
   /** Already-owned compact sibling controls (Cancel/local state action) shown in the same action row. */
   footerActions?: ReactNode;
@@ -321,7 +319,7 @@ export const StageDecisionRegion = ({
         expectedStage,
         expectedApprovalId: approvalId,
         expectedDecisionSequence: decisionSequence,
-        expectedSourceSha256: workItem.sourceSha256,
+        expectedSourceRevisionId: workItem.sourceRevisionId,
         expectedRunId: run?.id ?? null,
         expectedRunEventSequence: latestSequence,
         decision,
@@ -355,7 +353,7 @@ export const StageDecisionRegion = ({
               expectedStage,
               expectedApprovalId: approvalId,
               expectedDecisionSequence: decisionSequence,
-              expectedSourceSha256: workItem.sourceSha256,
+              expectedSourceRevisionId: workItem.sourceRevisionId,
               expectedRunId: run?.id ?? null,
               expectedRunEventSequence: latestSequence,
               decision,
@@ -584,7 +582,7 @@ export const StageRunMaterial = ({
   timelineView: ActivityTimelineViewState | null;
   onTimelineViewChange: (next: ActivityTimelineViewState) => void;
   onMutationRefresh: (acceptedEvent?: RunEvent) => Promise<void>;
-  onMutationError?: (error: unknown, settled?: boolean, submission?: SubmittedSaveIdentity) => void;
+  onMutationError?: (error: unknown, settled?: boolean) => void;
 }>) => {
   const [inputError, setInputError] = useState<unknown>(null);
   const [composerFocusToken, setComposerFocusToken] = useState(0);
@@ -696,7 +694,9 @@ export const StageRunMaterial = ({
           title="Working draft"
           description={
             "Proposed for " +
-            draftEvent.event.targetPath +
+            (draftEvent.event.target.kind === "PROJECT"
+              ? draftEvent.event.target.targetPath
+              : lifecycleArtifactLabel(draftEvent.event.role)) +
             (draftEvent.event.rationale.trim().length > 0 ? ` · ${draftEvent.event.rationale}` : "")
           }
           action={
@@ -708,10 +708,8 @@ export const StageRunMaterial = ({
             />
           }
         />
-        <WorkbenchProse>{draftEvent.event.content}</WorkbenchProse>
-        {draftEvent.event.registration ? (
-          <RegistrationChange key={draftEvent.id} eventId={draftEvent.id} proposal={draftEvent.event} />
-        ) : null}
+        {workItem && <ProposalContent proposal={draftEvent.event} workItem={workItem} />}
+        {draftEvent.event.registration ? <RegistrationChange key={draftEvent.id} proposal={draftEvent.event} /> : null}
       </div>
     );
 

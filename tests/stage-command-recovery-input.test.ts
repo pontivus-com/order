@@ -1,9 +1,9 @@
+import {storeLifecycleRevision, selectLifecycleRevision} from "../src/shell/lifecycle-revisions.ts";
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { stageTemplateForSchema } from "../src/core/work-item-source.ts";
 import { currentFileArtifact } from "../src/daemon/authority.ts";
 import { stopCoordinatorScheduler } from "../src/daemon/coordinator.ts";
 import { readInstructionBindingRoot } from "../src/daemon/instruction-binding.ts";
@@ -18,7 +18,6 @@ import { sha256Text } from "../src/shell/runtime.ts";
 import { initializeSchema, loadRun, loadRunEvents, loadWorkItem, updateStoredRun } from "../src/shell/sqlite.ts";
 
 const fixtures: { root: string; runtime: CoordinatorRuntime }[] = [];
-const research = `${stageTemplateForSchema("change-v3", "R1")!.trimEnd()}\n`;
 let restoreFetch = () => {};
 let providerTemp = "";
 afterEach(async () => {
@@ -65,7 +64,7 @@ const fixture = async () => {
   }] }) === null) throw new Error("fixture instruction CAS failed");
   const network = spyOn(globalThis, "fetch").mockImplementation(Object.assign(externalFetch, { preconnect: () => { throw new Error("Unexpected external preconnect"); } }));
   restoreFetch = () => network.mockRestore();
-  const item = await createWorkItemFromSource(runtime, { projectId: "fixture", schemaId: "change-v3", title: "Recovery", concernIds: [] });
+  const item = await createWorkItemFromSource(runtime, { projectId: "fixture", schemaId: "change-v3", title: "Recovery", concernIds: [], body: { outcome: "Recovery" } });
   const initial = await startStageRun(runtime, item.id, { mode: "INTERACTIVE" });
   await cancelRun(runtime, initial.id); await stopCoordinatorScheduler(runtime);
   const terminal = loadRun(database, initial.id)!;
@@ -77,11 +76,12 @@ test("LC-P02 linked Retry retains exact predecessor and binding", async () => {
   const { runtime, item, initial, terminal } = await fixture();
   const predecessor = { ...terminal, status: "FAILED" as const, terminalClassification: "PROVIDER_FAILURE" as const };
   updateStoredRun(runtime.database, predecessor);
-  const targetPath = `docs/order/work-items/${item.id}/research.md`; writeFileSync(join(item.repositoryRoot, targetPath), research);
-  const artifact = await currentFileArtifact(runtime, item, targetPath, "R1", null);
-  const proposal = appendRunEvent(runtime, initial.id, { tag: "ARTIFACT_PROPOSAL_CREATED", role: "R1", authorityLayer: null, targetPath,
-    baseSha256: null, content: research, rationale: "Research", supersedesProposalEventId: null });
-  appendRunEvent(runtime, initial.id, { tag: "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED", proposalEventId: proposal.id, baseGitMode: null, postimageSha256: sha256Text(research), stageDecisionEventId: null });
+  const database = runtime.database;
+  const researchContent = {authorityRefs: [], body: {narrative: "Research"}, formatVersion: 2} as const;
+  const artifact = {id: "artifact_00000000-0000-4000-8000-000000000083", workItemId: item.id, role: "R1", sha256: sha256Text(JSON.stringify(researchContent))} as const;
+  database.transaction(() => { storeLifecycleRevision(database, artifact, null, researchContent, [item.sourceRevisionId]); selectLifecycleRevision(database, artifact, null); })();
+  const proposal = appendRunEvent(runtime, initial.id, { tag: "ARTIFACT_PROPOSAL_CREATED", role: "R1", authorityLayer: null, target:{kind:"LIFECYCLE",expectedBaseRevisionId:null,candidateRevisionId:artifact.id}, rationale: "Research", supersedesProposalEventId: null });
+  appendRunEvent(runtime, initial.id, { tag: "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED", proposalEventId: proposal.id, baseArtifactRefId:null, adoptedArtifactRefId:artifact.id, stageDecisionEventId: null });
   appendRunEvent(runtime, initial.id, { tag: "ARTIFACT_PROPOSAL_DISPOSITIONED", proposalEventId: proposal.id, disposition: "ADOPTED", adoptedArtifactRefId: artifact.id });
   const binding = readInstructionBindingRoot(runtime, predecessor, null), settings = readAgentInstructionsState(runtime.stateRoot);
   expect(writeAgentInstructionsExpected(runtime.stateRoot, settings.sha256, { ...settings.configuration,

@@ -410,10 +410,6 @@ export const InstructionBindingReferenceSchema = z.union([
 export type InstructionBindingReference = Readonly<z.infer<typeof InstructionBindingReferenceSchema>>;
 export { InstructionBindingReferenceV1Schema };
 
-// Predecessor SQLite row projection, converter-only (never used by current reads).
-export const legacyArtifactSelect =
-  "SELECT id, workItemId, repositoryPath, role, authorityLayer, sha256, gitCommit FROM artifactRefs";
-
 // --- Verbatim historical pure functions ---
 
 export const parseAgentInstructionsConfig = (bytes: Uint8Array): AgentInstructionsConfig => {

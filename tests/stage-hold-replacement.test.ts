@@ -1,11 +1,10 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { readFileSync, mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { selectProjectEffectiveMethod } from "../src/core/agent-instructions.ts";
 import { RunEventSchema, RunSchema, WorkItemSchema, type RunEventPayload } from "../src/core/contracts.ts";
-import { renderWorkItemSourceMarkdown } from "../src/core/work-item-source.ts";
 import { stopCoordinatorScheduler } from "../src/daemon/coordinator.ts";
 import { recordInstructionBinding, toProjectMethod } from "../src/daemon/instruction-binding.ts";
 import { cancelRun } from "../src/daemon/run-control.ts";
@@ -62,16 +61,15 @@ const fixture = async (mode: "OPEN" | "QUESTION") => {
     projectId: "fixture", repositoryRoot, defaultModel: { providerID: "fixture", id: "fixture" }, assignmentOverrides: [], assignmentModels: [], promptOverrides: [], skillOverrides: [],
   }] });
   if (instructions === null) throw new Error("fixture instruction CAS failed");
-  const markdown = renderWorkItemSourceMarkdown({ formatVersion: 1, id: workId, projectId: "fixture", concernIds: [], schemaId: "change-v3" }, "Retained dialogue");
-  const sourcePath = `docs/order/work-items/${workId}/work-request.md`; mkdirSync(dirname(join(repositoryRoot, sourcePath)), { recursive: true }); writeFileSync(join(repositoryRoot, sourcePath), markdown);
-  const item = WorkItemSchema.parse({ id: workId, projectId: "fixture", repositoryRoot, title: "Retained dialogue", origin: "CREATED", schemaId: "change-v3", sourcePath, sourceSha256: sha256Text(markdown), derivedFromWorkItemId: null, stage: "R1", status: "ACTIVE", outcome: null, concernIds: [], archived: false, createdAt: time });
+  const source = join(repositoryRoot,"pontivus-order.toml"), markdown = readFileSync(source, "utf8");
+  const item = WorkItemSchema.parse({ id: workId, projectId: "fixture", repositoryRoot, title: "Retained dialogue", origin: "CREATED", schemaId: "change-v3", sourceRevisionId: "artifact_00000000-0000-4000-8000-000000000081", derivedFromWorkItemId: null, stage: "R1", status: "ACTIVE", outcome: null, concernIds: [], archived: false, createdAt: time });
   const run = RunSchema.parse({ id: runId, workItemId: workId, executionTaskId: null, stage: "R1", mode: "INTERACTIVE", role: "STAGE", triggerEventId: null, status: mode === "QUESTION" ? "WAITING_FOR_INPUT" : "RUNNING", attempt: 1, baselineCommit, contextHash: hash, providerSessionId: "retained-session", terminalClassification: null, startedAt: time, endedAt: null });
-  storeWorkItem(database, item); storeRun(database, run);
+  database.transaction(() => storeWorkItem(database, item, { formatVersion: 2, projectId: "fixture", schemaId: "change-v3", title: "Retained dialogue", concernIds: [], body: { outcome: "Retained dialogue" } }))(); storeRun(database, run);
   record(runtime, { tag: "STAGE_STARTED", stage: "R1", mode: "INTERACTIVE", contextHash: hash, entryEventId: "event_00000000-0000-4000-8000-000000000001", initialEntry: true });
   const selected = selectProjectEffectiveMethod({ config: instructions.configuration, kind: "CHANGE", stage: "R1", role: "STAGE", qa: false, projectId: "fixture", repositoryRoot, concernIds: [], sha256Text });
   recordInstructionBinding(runtime, run, { workItemId: workId, approvalId: null, executionTaskId: null, baselineCommit, configurationSha256: instructions.sha256, projectId: "fixture", repositoryRoot, origin: "NEW_STAGE", methods: [toProjectMethod(selected.method, item, [])] });
   record(runtime, mode === "OPEN" ? { tag: "AGENT_MESSAGE_FINAL", text: "Discuss the retained requirement.", evidence: [] } : { tag: "HUMAN_INPUT_REQUESTED", category: "INFORMATION", question: "Which requirement applies?" });
-  const source = join(repositoryRoot, sourcePath); unlinkSync(source);
+  unlinkSync(source);
   restoreFetch(); const network = spyOn(globalThis, "fetch").mockImplementation(Object.assign(externalFetch, { preconnect: () => { throw new Error("Unexpected external preconnect"); } })); restoreFetch = () => network.mockRestore();
   return { runtime, item, run, source, markdown };
 };

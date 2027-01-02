@@ -14,33 +14,19 @@ import {
   type AuthorityRef,
   type CandidateReviewEvent,
   CandidateReviewEventSchema,
-  type CommitWorkItemDocumentation,
-  CommitWorkItemDocumentationSchema,
   type ConnectedRepositoryState,
   ConnectedRepositoryStateSchema,
   type ConnectRepository,
   ConnectRepositorySchema,
-  type CreateWorkItemSource,
-  CreateWorkItemSourceSchema,
   type DisconnectRepository,
   DisconnectRepositorySchema,
   type ExecutionTask,
   type ExecutionTaskAction,
   type ExecutionTaskId,
   ExecutionTaskSchema,
-  type ExpectedHashArtifactWrite,
-  ExpectedHashArtifactWriteSchema,
-  type ExpectedHashMarkdownWrite,
-  ExpectedHashMarkdownWriteSchema,
-  type ExpectedHashWorkItemBodyWrite,
-  ExpectedHashWorkItemBodyWriteSchema,
-  type ExpectedHashWriteResult,
-  ExpectedHashWriteResultSchema,
   type InstallationReadiness,
   InstallationReadinessSchema,
   InstructionModelReadinessSchema,
-  type MigrateWorkItemDocumentRoot,
-  MigrateWorkItemDocumentRootSchema,
   type OpenCodeAccountId,
   OpenCodeAccountIdSchema,
   type OpenCodeAccountLoginAttempt,
@@ -59,14 +45,13 @@ import {
   ProjectManifestSchema,
   type ProjectReference,
   ProjectReferenceSchema,
-  type ReadinessRepairCommand,
-  ReadinessRepairCommandSchema,
   QaPrepareTestCopyCommandSchema,
   QaReanalysisCommandSchema,
   QaResumeCommandSchema,
+  type ReadinessRepairCommand,
+  ReadinessRepairCommandSchema,
   type ReconcileWorkItemAuthority,
   ReconcileWorkItemAuthoritySchema,
-  ReconcileWorkItemSourcesCommandSchema,
   type RemoveOpenCodeAccount,
   RemoveOpenCodeAccountSchema,
   type RenameOpenCodeAccount,
@@ -102,20 +87,10 @@ import {
   type WorkItem,
   type WorkItemDecision,
   WorkItemDecisionSchema,
-  type WorkItemDocumentationCommit,
-  WorkItemDocumentationCommitSchema,
-  type WorkItemDocumentationGitStatus,
-  WorkItemDocumentationGitStatusSchema,
   type WorkItemId,
   WorkItemSchema,
   type WorkItemSchemaCatalogEntry,
   WorkItemSchemaCatalogEntrySchema,
-  type WorkItemSourceDiagnostic,
-  WorkItemSourceDiagnosticsSchema,
-  type WorkItemSourceReconciliation,
-  WorkItemSourceReconciliationSchema,
-  type WorkItemSourceSnapshot,
-  WorkItemSourceSnapshotSchema,
 } from "../../src/core/contracts.ts";
 
 export type OrderHttpRequestFailure = Error &
@@ -133,11 +108,6 @@ export const isOrderHttpRequestFailure = (error: unknown): error is OrderHttpReq
 
 export const isCurrentStateConflict = (error: unknown): error is OrderHttpRequestFailure =>
   isOrderHttpRequestFailure(error) && error.orderError.code === "CURRENT_STATE_CONFLICT";
-
-export const sourceSettlementDiagnostic = (error: unknown): WorkItemSourceDiagnostic | null =>
-  isOrderHttpRequestFailure(error) && error.orderError.sourceDiagnostic?.code === "SOURCE_SETTLEMENT_REQUIRED"
-    ? error.orderError.sourceDiagnostic
-    : null;
 
 const requestFailure = (status: number, orderError: OrderHttpError): OrderHttpRequestFailure =>
   Object.assign(new Error(orderError.message), {
@@ -201,109 +171,35 @@ export const listWorkItemSchemas = async (): Promise<readonly WorkItemSchemaCata
 export const listProjects = async (): Promise<readonly ProjectManifest[]> =>
   ProjectManifestSchema.array().parse(await json("/api/projects"));
 
-export const listWorkItemSourceDiagnostics = async (): Promise<readonly WorkItemSourceDiagnostic[]> =>
-  WorkItemSourceDiagnosticsSchema.parse(await json("/api/work-item-sources/diagnostics"));
+import { LifecycleArtifactRefSchema } from "../../src/core/contracts.ts";
+import {
+  type CreateSource,
+  CreateSourceSchema,
+  SaveOutputSchema,
+  type SaveSource,
+  SaveSourceSchema,
+  SourceContentSchema,
+} from "../../src/core/lifecycle-content.ts";
 
-export const reconcileWorkItemSources = async (): Promise<WorkItemSourceReconciliation> =>
-  WorkItemSourceReconciliationSchema.parse(await json("/api/work-item-sources/reconcile", mutation("POST", {})));
-
-export const reconcileRepositorySources = async (
-  repositoryRoot: string,
-  expectedManifestSha256: ConnectedRepositoryState["manifestSha256"],
-): Promise<WorkItemSourceReconciliation> =>
-  WorkItemSourceReconciliationSchema.parse(
-    await json(
-      "/api/work-item-sources/reconcile",
-      mutation("POST", ReconcileWorkItemSourcesCommandSchema.parse({ repositoryRoot, expectedManifestSha256 })),
-    ),
-  );
-
-export const reconcileProjectSources = async (
-  projectId: string,
-  repositoryRoot?: string,
-): Promise<WorkItemSourceReconciliation> => {
-  const matches = (await getConnectedRepositories()).filter((row) => row.projectId === projectId);
-  const selected = matches.length === 1 ? matches[0]! : null;
-  if (
-    selected === null ||
-    (repositoryRoot !== undefined && selected.repositoryRoot !== repositoryRoot) ||
-    selected.workItemsRoot === null ||
-    selected.manifestSha256 === null ||
-    (selected.status !== "READY" &&
-      !(selected.attention.length === 1 && selected.attention[0] === "WORKITEM_ROOT_INVALID"))
-  ) {
-    throw new TypeError("No unique, currently identified repository root is available for source reconciliation");
-  }
-  return reconcileRepositorySources(selected.repositoryRoot, selected.manifestSha256);
+export const createWorkItem = async (input: CreateSource): Promise<WorkItem> =>
+  WorkItemSchema.parse(await json("/api/work-items", mutation("POST", CreateSourceSchema.parse(input))));
+const selectedSource = z.strictObject({ artifactRef: LifecycleArtifactRefSchema, content: SourceContentSchema });
+export const getWorkItemSource = async (workItemId: WorkItemId) => {
+  const source = selectedSource.parse(await json(`/api/work-items/${encodeURIComponent(workItemId)}/source`));
+  if (source.artifactRef.role !== "SOURCE" || source.artifactRef.workItemId !== workItemId)
+    throw new TypeError("Unexpected SOURCE identity");
+  return source;
 };
-
-export const readReconciledWorkItem = async (
-  projectId: string,
-  workItemId: WorkItemId,
-  sourcePath: string,
-  repositoryRoot?: string,
-): Promise<WorkItem | null> => {
-  const repositories = (await getConnectedRepositories()).filter((row) => row.projectId === projectId);
-  if (
-    repositories.length !== 1 ||
-    repositories[0]?.status !== "READY" ||
-    (repositoryRoot !== undefined && repositories[0]?.repositoryRoot !== repositoryRoot)
-  ) {
-    throw new TypeError("Current repository identity is not proved");
-  }
-  const root = repositories[0]?.repositoryRoot;
-  const rows = (await listWorkItemsIncludingArchived()).filter((item) => item.id === workItemId);
-  if (rows.length === 0) return null;
-  if (rows.length !== 1) throw new TypeError("WorkItem identity is ambiguous");
-  const [item, source] = await Promise.all([getWorkItem(workItemId), getWorkItemSource(workItemId)]);
-  if (
-    item.id !== workItemId ||
-    item.projectId !== projectId ||
-    item.repositoryRoot !== root ||
-    item.sourcePath !== sourcePath ||
-    source.path !== sourcePath ||
-    source.metadata.id !== workItemId ||
-    source.metadata.projectId !== projectId ||
-    source.sha256 !== item.sourceSha256
-  ) {
-    throw new TypeError("Current WorkItem source identity is not proved");
-  }
-  return item;
-};
-
-export const createWorkItem = async (input: CreateWorkItemSource): Promise<WorkItem> =>
-  WorkItemSchema.parse(await json("/api/work-items", mutation("POST", CreateWorkItemSourceSchema.parse(input))));
-
-export const getWorkItemSource = async (workItemId: WorkItemId): Promise<WorkItemSourceSnapshot> =>
-  WorkItemSourceSnapshotSchema.parse(await json(`/api/work-items/${encodeURIComponent(workItemId)}/source`));
-
-export const saveWorkItemSource = async (
-  workItemId: WorkItemId,
-  input: ExpectedHashMarkdownWrite,
-): Promise<ExpectedHashWriteResult> =>
-  ExpectedHashWriteResultSchema.parse(
+export const saveWorkItemSource = async (workItemId: WorkItemId, input: SaveSource) =>
+  LifecycleArtifactRefSchema.parse(
     await json(
       `/api/work-items/${encodeURIComponent(workItemId)}/source`,
-      mutation("PUT", ExpectedHashMarkdownWriteSchema.parse(input)),
+      mutation("PUT", SaveSourceSchema.parse(input)),
     ),
   );
 
-export const saveWorkItemSourceBody = async (
-  workItemId: WorkItemId,
-  input: ExpectedHashWorkItemBodyWrite,
-): Promise<ExpectedHashWriteResult> =>
-  ExpectedHashWriteResultSchema.parse(
-    await json(
-      `/api/work-items/${encodeURIComponent(workItemId)}/source/body`,
-      mutation("PUT", ExpectedHashWorkItemBodyWriteSchema.parse(input)),
-    ),
-  );
-
-export const updateWorkItemTitle = async (
-  workItemId: WorkItemId,
-  input: UpdateWorkItemTitle,
-): Promise<ExpectedHashWriteResult> =>
-  ExpectedHashWriteResultSchema.parse(
+export const updateWorkItemTitle = async (workItemId: WorkItemId, input: UpdateWorkItemTitle) =>
+  LifecycleArtifactRefSchema.parse(
     await json(
       `/api/work-items/${encodeURIComponent(workItemId)}/title`,
       mutation("PATCH", UpdateWorkItemTitleSchema.parse(input)),
@@ -315,24 +211,6 @@ export const setWorkItemArchived = async (workItemId: WorkItemId, input: SetWork
     await json(
       `/api/work-items/${encodeURIComponent(workItemId)}/archive`,
       mutation("PATCH", SetWorkItemArchivedSchema.parse(input)),
-    ),
-  );
-
-export const getWorkItemDocumentationGitStatus = async (
-  workItemId: WorkItemId,
-): Promise<WorkItemDocumentationGitStatus> =>
-  WorkItemDocumentationGitStatusSchema.parse(
-    await json(`/api/work-items/${encodeURIComponent(workItemId)}/documentation-git-status`),
-  );
-
-export const commitWorkItemDocumentation = async (
-  workItemId: WorkItemId,
-  input: CommitWorkItemDocumentation,
-): Promise<WorkItemDocumentationCommit> =>
-  WorkItemDocumentationCommitSchema.parse(
-    await json(
-      `/api/work-items/${encodeURIComponent(workItemId)}/documentation-commit`,
-      mutation("POST", CommitWorkItemDocumentationSchema.parse(input)),
     ),
   );
 
@@ -410,32 +288,6 @@ export const prepareCandidateTestCopy = async (
     await json(
       `${approvalQaPath(workItemId, approvalId)}/qa/prepare-test-copy`,
       mutation("POST", QaPrepareTestCopyCommandSchema.parse(command)),
-    ),
-  );
-
-export const reconcileStageSave = async (
-  workItemId: WorkItemId,
-  expectedSaveRequestEventId: RunEventId,
-): Promise<WorkItemSourceReconciliation> =>
-  WorkItemSourceReconciliationSchema.parse(
-    await json(
-      "/api/work-item-sources/reconcile",
-      mutation("POST", ReconcileWorkItemSourcesCommandSchema.parse({ workItemId, expectedSaveRequestEventId })),
-    ),
-  );
-
-export const reconcileAcceptanceSource = async (
-  workItemId: WorkItemId,
-  expectedApprovalId: Approval["id"],
-  expectedReviewSequence: number,
-): Promise<WorkItemSourceReconciliation> =>
-  WorkItemSourceReconciliationSchema.parse(
-    await json(
-      "/api/work-item-sources/reconcile",
-      mutation(
-        "POST",
-        ReconcileWorkItemSourcesCommandSchema.parse({ workItemId, expectedApprovalId, expectedReviewSequence }),
-      ),
     ),
   );
 
@@ -568,10 +420,9 @@ export const submitReadinessRepair = async (
   if (
     event.workItemId !== workItemId ||
     event.sequence !== command.expectedDecisionSequence + 1 ||
-    event.sourceSha256 !== command.expectedSourceSha256 ||
+    event.sourceRevisionId !== command.expectedSourceRevisionId ||
     event.event.tag !== "READINESS_REPAIR_RECORDED" ||
-    event.event.proposalEventId !== command.proposalEventId ||
-    event.event.revisionSha256 !== command.revisionSha256
+    event.event.proposalEventId !== command.proposalEventId
   ) {
     throw new TypeError("Readiness receipt does not match the accepted revision");
   }
@@ -697,14 +548,11 @@ export const rejectProposal = async (proposalEventId: RunEventId): Promise<RunEv
 export const readArtifactContent = async (artifactId: ArtifactRef["id"]): Promise<Uint8Array> =>
   new Uint8Array(await (await request(`/api/artifacts/${encodeURIComponent(artifactId)}/content`)).arrayBuffer());
 
-export const saveArtifactContent = async (
-  artifactId: ArtifactRef["id"],
-  input: ExpectedHashArtifactWrite,
-): Promise<ExpectedHashWriteResult> =>
-  ExpectedHashWriteResultSchema.parse(
+export const saveArtifactContent = async (artifactId: ArtifactRef["id"], input: unknown) =>
+  LifecycleArtifactRefSchema.parse(
     await json(
       `/api/artifacts/${encodeURIComponent(artifactId)}/content`,
-      mutation("PUT", ExpectedHashArtifactWriteSchema.parse(input)),
+      mutation("PUT", SaveOutputSchema.parse(input)),
     ),
   );
 
@@ -856,16 +704,6 @@ export const saveProjectReferences = async (input: ProjectReferenceSave): Promis
     ),
   );
 };
-
-export const migrateWorkItemDocumentRoot = async (
-  input: MigrateWorkItemDocumentRoot,
-): Promise<ConnectedRepositoryState> =>
-  ConnectedRepositoryStateSchema.parse(
-    await json(
-      "/api/settings/repositories/document-root",
-      mutation("PUT", MigrateWorkItemDocumentRootSchema.parse(input)),
-    ),
-  );
 
 export const getOpenCodeAccountState = async (): Promise<OpenCodeAccountState> =>
   OpenCodeAccountStateSchema.parse(await configurationRead("/api/opencode/accounts"));

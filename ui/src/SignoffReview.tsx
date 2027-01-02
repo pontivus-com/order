@@ -5,8 +5,8 @@ import { type ReactNode, type RefObject, useEffect, useState } from "react";
 import type {
   Approval,
   ArtifactRef,
-  ExecutionTask,
   CandidateMembers,
+  ExecutionTask,
   RunEvent,
   Sha256,
   SignedTaskDefinition,
@@ -25,7 +25,7 @@ import { WorkbenchResourceList } from "./primitives/WorkbenchResourceList.tsx";
 import { WorkbenchReview } from "./primitives/WorkbenchReview.tsx";
 import { WorkbenchErrorState, WorkbenchState } from "./primitives/WorkbenchState.tsx";
 import { invalidateWorkbenchMutation } from "./query-keys.ts";
-import type { SubmittedSaveIdentity } from "./useWorkItemCommands.ts";
+
 import {
   connectivityNoticeRequired,
   lifecycleArtifactLabel,
@@ -35,7 +35,7 @@ import {
 
 type ApprovalSelection = Extract<WorkflowMaterial, { kind: "APPROVAL_PACKAGE" }>;
 
-const packageDocumentRoles = new Set<ArtifactRef["role"]>(["R1", "R2", "DESIGN", "PLAN", "R3"]);
+const packageDocumentRoles = new Set<ArtifactRef["role"]>(["SOURCE", "R1", "R2", "DESIGN", "PLAN", "R3"]);
 
 const resourceItems = (prefix: string, label: string, values: readonly string[]) =>
   values.map((value, index) => ({
@@ -257,7 +257,7 @@ export const SignoffReview = ({
   returnAction?: ReactNode;
   onOpenArtifactEvidence: (artifactId: ArtifactRef["id"]) => void;
   onContextDocumentChange: (path: string | null, sha256: Sha256 | null) => void;
-  onMutationError?: (error: unknown, settled?: boolean, submission?: SubmittedSaveIdentity) => void;
+  onMutationError?: (error: unknown, settled?: boolean) => void;
 }>) => {
   const queryClient = useQueryClient();
   const selectDetail = (detail: { artifactId?: ArtifactRef["id"]; taskId?: string } = {}): void =>
@@ -283,8 +283,7 @@ export const SignoffReview = ({
     .filter((artifact) => packageDocumentRoles.has(artifact.role))
     .sort(
       (left, right) =>
-        lifecycleArtifactRoleRank(left.role) - lifecycleArtifactRoleRank(right.role) ||
-        left.repositoryPath.localeCompare(right.repositoryPath),
+        lifecycleArtifactRoleRank(left.role) - lifecycleArtifactRoleRank(right.role) || left.id.localeCompare(right.id),
     );
 
   const selectedArtifact =
@@ -361,8 +360,7 @@ export const SignoffReview = ({
     onError: async (error) => {
       const submission = submittedSignoff.current;
       let proven = false;
-      const refused =
-        api.isOrderHttpRequestFailure(error) && error.status === 409 && api.sourceSettlementDiagnostic(error) === null;
+      const refused = api.isOrderHttpRequestFailure(error) && error.status === 409;
       if (submission !== null && !refused) {
         try {
           const [history, owner] = await Promise.all([

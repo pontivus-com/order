@@ -484,7 +484,6 @@ export const verifyCandidateRoundHashes = (
 export type AcceptanceDecision =
   | Readonly<{ tag: "NONE" }>
   | Readonly<{ tag: "RECONCILE_AUTHORITY"; owner: UpstreamReturnStage }>
-  | Readonly<{ tag: "RECONCILE_SOURCE" }>
   | Readonly<{ tag: "REANALYSE_PROOF_UNAVAILABLE" }>
   | Readonly<{ tag: "PROCESSING" }>
   | Readonly<{ tag: "QUEUED"; submissionId: CandidateReviewEventId }>
@@ -1133,11 +1132,8 @@ export const deriveAcceptanceDecision = (input: AcceptanceDecisionInput): Accept
   if (!input.current || !input.coherent || input.mutationConflict || input.approval === null) return { tag: "NONE" };
   const error = input.diagnostic;
   if (error !== null) {
-    if (
-      error.code === "SOURCE_AUTHORITY_STALE" ||
-      (error.code === "WORK_ITEM_SOURCE_CONFLICT" && error.sourceDiagnostic !== null)
-    )
-      return { tag: "RECONCILE_SOURCE" };
+    if (error.code === "SOURCE_AUTHORITY_STALE" || error.code === "WORK_ITEM_SOURCE_CONFLICT")
+      return { tag: "RECONCILE_AUTHORITY", owner: "R1" };
     if (error.code === "STALE_AUTHORITY" && error.staleAuthorityOwner !== null)
       return { tag: "RECONCILE_AUTHORITY", owner: error.staleAuthorityOwner };
     if (error.code === "CANDIDATE_PROOF_UNAVAILABLE") return { tag: "REANALYSE_PROOF_UNAVAILABLE" };

@@ -1,3 +1,4 @@
+import {storeLifecycleRevision, selectLifecycleRevision} from "../src/shell/lifecycle-revisions.ts";
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -6,7 +7,6 @@ import { join } from "node:path";
 import { selectProjectEffectiveMethod } from "../src/core/agent-instructions.ts";
 import { ArtifactRefSchema, RunEventSchema, RunSchema, type RunEventPayload } from "../src/core/contracts.ts";
 import { unfinishedAcceptedStageCustody } from "../src/core/stage-admission.ts";
-import { stageTemplateForSchema } from "../src/core/work-item-source.ts";
 import { resolveStageContextState } from "../src/daemon/authority.ts";
 import { stopCoordinatorScheduler } from "../src/daemon/coordinator.ts";
 import { readInstructionBindingRoot, recordInstructionBinding, toProjectMethod } from "../src/daemon/instruction-binding.ts";
@@ -50,17 +50,18 @@ const fixture = async (mode: "BASE" | "PROVIDER_FAILURE" | "COMPLETE" = "BASE") 
   const runtime = createCoordinatorRuntime(database, state, { PATH: process.env.PATH, PONTIVUS_ORDER_OPENCODE_BIN: "/home/vagrant/.opencode/bin/opencode" }, writeOrderConfig(state, { version: 5, repositoryRoots: [project], projectReferences: [] })); fixtures.push({ root, runtime });
   const initial = readAgentInstructionsState(state);
   if (writeAgentInstructionsExpected(state, initial.sha256, { ...initial.configuration, projectSettings: [{ projectId: "fixture", repositoryRoot: project, defaultModel: { providerID: "fixture", id: "fixture" }, assignmentOverrides: [], assignmentModels: [], promptOverrides: [], skillOverrides: [] }] }) === null) throw new Error("fixture Project CAS failed");
-  const created = await createWorkItemFromSource(runtime, { projectId: "fixture", schemaId: "change-v3", title: "Retained recovery", concernIds: [] }); updateWorkItemLifecycle(database, created.id, { stage: "R1", status: "ACTIVE", outcome: null });
-  const item = loadWorkItem(database, created.id), research = stageTemplateForSchema("change-v3", "R1")!, hash = sha256Text(research), path = `docs/order/work-items/${item.id}/research.md`;
-  writeFileSync(join(project, path), research);
-  const artifact = ArtifactRefSchema.parse({ id: artifactId, workItemId: item.id, repositoryPath: path, role: "R1", authorityLayer: null, sha256: hash, gitCommit: null }); storeArtifact(database, artifact);
+  const created = await createWorkItemFromSource(runtime, { projectId: "fixture", schemaId: "change-v3", title: "Retained recovery", concernIds: [], body: { outcome: "Retained recovery" } }); updateWorkItemLifecycle(database, created.id, { stage: "R1", status: "ACTIVE", outcome: null });
+  const item = loadWorkItem(database, created.id);
+  const researchContent = {authorityRefs: [], body: {narrative: "Research"}, formatVersion: 2} as const;
+  const artifact = {id: artifactId, workItemId: item.id, role: "R1", sha256: sha256Text(JSON.stringify(researchContent))} as const;
+  database.transaction(() => { storeLifecycleRevision(database, artifact, null, researchContent, [item.sourceRevisionId]); selectLifecycleRevision(database, artifact, null); })();
   const contextHash = (await resolveStageContextState(runtime, item, "R1", false, artifact)).context.contextHash, instructions = readAgentInstructionsState(state);
   const method = toProjectMethod(selectProjectEffectiveMethod({ config: instructions.configuration, projectId: item.projectId, repositoryRoot: project, kind: "CHANGE", stage: "R1", role: "STAGE", qa: false, concernIds: [], sha256Text }).method, item, []);
   const histories: readonly (readonly RunEventPayload[])[] = [
     [{ tag: "STAGE_STARTED", stage: "R1", mode: "INTERACTIVE", contextHash, entryEventId: entry, initialEntry: true },
-      { tag: "ARTIFACT_PROPOSAL_CREATED", targetPath: path, baseSha256: null, role: "R1", authorityLayer: null, content: research, rationale: "Research", supersedesProposalEventId: null },
+      { tag: "ARTIFACT_PROPOSAL_CREATED", target: {kind:"LIFECYCLE",expectedBaseRevisionId:null,candidateRevisionId:artifactId}, role: "R1", authorityLayer: null, rationale: "Research", supersedesProposalEventId: null },
       { tag: "STAGE_OUTCOME_PROPOSED", completion: { stage: "R1", outcome: "CONFIRMED" } }, { tag: "STAGE_DECISION_RECORDED", owningStage: "R1", decision: { tag: "ACCEPT", outcomeEventId: outcome, target: { tag: "PROPOSAL", proposalEventId: proposal } } },
-      { tag: "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED", proposalEventId: proposal, baseGitMode: null, postimageSha256: hash, stageDecisionEventId: decision }, { tag: "ARTIFACT_PROPOSAL_DISPOSITIONED", proposalEventId: proposal, disposition: "ADOPTED", adoptedArtifactRefId: artifactId }],
+      { tag: "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED", proposalEventId: proposal, baseArtifactRefId:null, adoptedArtifactRefId:artifactId, stageDecisionEventId: decision }, { tag: "ARTIFACT_PROPOSAL_DISPOSITIONED", proposalEventId: proposal, disposition: "ADOPTED", adoptedArtifactRefId: artifactId }],
     [{ tag: "STAGE_STARTED", stage: "R1", mode: "INTERACTIVE", contextHash, entryEventId: entry, initialEntry: false, continuedFromRunId: ids[0], acceptedDecisionEventId: decision }],
     [{ tag: "STAGE_STARTED", stage: "R1", mode: "INTERACTIVE", contextHash, entryEventId: entry, initialEntry: false }, { tag: "STAGE_OUTCOME_PROPOSED", completion: { stage: "R1", outcome: "CONFIRMED" } }, { tag: "STAGE_DECISION_RECORDED", owningStage: "R1", decision: { tag: "ACCEPT", outcomeEventId: aliasOutcome, target: { tag: "ARTIFACT", artifactRefId: artifactId } } }],
     [{ tag: "STAGE_STARTED", stage: "R1", mode: "INTERACTIVE", contextHash, entryEventId: entry, initialEntry: false, continuedFromRunId: ids[2], acceptedDecisionEventId: aliasDecision }],

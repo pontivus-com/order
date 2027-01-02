@@ -7,7 +7,6 @@ import type {
   WorkItem,
   WorkItemId,
   WorkItemSchemaCatalogEntry,
-  WorkItemSourceDiagnostic,
 } from "../../src/core/contracts.ts";
 import { deriveExecutionTaskStates } from "../../src/core/workflow-observation";
 import * as api from "./http.ts";
@@ -20,11 +19,7 @@ import { WorkbenchStatus } from "./primitives/WorkbenchStatus.tsx";
 import { WorkbenchSurface } from "./primitives/WorkbenchSurface.tsx";
 import { WorkbenchTable } from "./primitives/WorkbenchTable.tsx";
 import { invalidateWorkbenchMutation, workbenchQueryKeys } from "./query-keys.ts";
-import {
-  sourceDiagnosticsForWorkItem,
-  workflowPresentation,
-  workOutcomeProductLabel,
-} from "./workbench-presentation.ts";
+import { workflowPresentation, workOutcomeProductLabel } from "./workbench-presentation.ts";
 
 const humanKindLabel = (kind: WorkItemSchemaCatalogEntry["kind"] | undefined): string =>
   kind === undefined ? "Work item" : kind.charAt(0) + kind.slice(1).toLowerCase();
@@ -37,20 +32,13 @@ const statusLabel = (workItem: WorkItem): string => {
 };
 
 const restoreSettlementRecoveryRequired = (error: unknown): boolean =>
-  error !== null &&
-  (api.sourceSettlementDiagnostic(error) !== null || !api.isOrderHttpRequestFailure(error) || error.status >= 500);
-
-const restoreDiagnosticMatchesTarget = (diagnostic: WorkItemSourceDiagnostic | null, target: WorkItem): boolean =>
-  diagnostic === null ||
-  (diagnostic.workItemId === target.id &&
-    diagnostic.projectId === target.projectId &&
-    diagnostic.path === target.sourcePath);
+  error !== null && (!api.isOrderHttpRequestFailure(error) || error.status >= 500);
 
 const restoredTargetMatches = (current: WorkItem | null, target: WorkItem): boolean =>
   current !== null &&
   current.id === target.id &&
   current.projectId === target.projectId &&
-  current.sourcePath === target.sourcePath &&
+  current.sourceRevisionId === target.sourceRevisionId &&
   current.repositoryRoot === target.repositoryRoot &&
   !current.archived;
 
@@ -61,7 +49,6 @@ export const WorkItemQueue = ({
   showArchived,
   emptyTitle,
   search,
-  sourceDiagnostics,
   refreshPending,
   loading,
   onShowArchivedChange,
@@ -76,7 +63,6 @@ export const WorkItemQueue = ({
   showArchived: boolean;
   emptyTitle: string;
   search: string;
-  sourceDiagnostics: readonly WorkItemSourceDiagnostic[];
   refreshPending: boolean;
   loading: boolean;
   onShowArchivedChange: (value: boolean) => void;
@@ -113,18 +99,7 @@ export const WorkItemQueue = ({
   const restoreNeedsRecovery = restoreSettlementRecoveryRequired(restore.error);
   const recoverRestore = useMutation({
     mutationFn: async (target: WorkItem): Promise<WorkItem> => {
-      const diagnostic = api.sourceSettlementDiagnostic(restore.error);
-      if (!restoreDiagnosticMatchesTarget(diagnostic, target))
-        throw new TypeError("Submitted restore identity is not proved");
-      const result = await api.reconcileProjectSources(target.projectId, target.repositoryRoot);
-      if (sourceDiagnosticsForWorkItem(target, result.diagnostics).length > 0)
-        throw new TypeError("Restore settlement remains unresolved");
-      const current = await api.readReconciledWorkItem(
-        target.projectId,
-        target.id,
-        target.sourcePath,
-        target.repositoryRoot,
-      );
+      const current = await api.getWorkItem(target.id);
       if (current === null || !restoredTargetMatches(current, target))
         throw new TypeError("Submitted WorkItem is absent or still archived after reconciliation");
       return current;
@@ -341,37 +316,6 @@ export const WorkItemQueue = ({
                 />
               </div>
             </div>
-            {sourceDiagnostics.length > 0 ? (
-              <div className="order-app-notice-stack" data-testid="source-diagnostics">
-                <WorkbenchNotice
-                  tone="danger"
-                  title="Source diagnostics require attention"
-                  description={
-                    <ul>
-                      {sourceDiagnostics.map((item, index) => (
-                        <li
-                          key={
-                            item.projectId +
-                            ":" +
-                            item.code +
-                            ":" +
-                            (item.workItemId ?? "project") +
-                            ":" +
-                            (item.path ?? "project") +
-                            ":" +
-                            index
-                          }
-                        >
-                          <strong>{`${item.projectId} · ${item.path ?? "project"}`}</strong>
-                          {" — "}
-                          {item.detail}
-                        </li>
-                      ))}
-                    </ul>
-                  }
-                />
-              </div>
-            ) : null}
             {restore.error ? (
               <WorkbenchNotice
                 tone="danger"

@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { canonicalJson } from "../src/core/canonical.ts";
+import { readLifecycleRevision, selectedLifecycleRevision } from "../src/shell/lifecycle-revisions.ts";
 import { submitRunInput } from "../src/daemon/stage.ts";
 import { readinessReply } from "./external-opencode-api.ts";
 import { repairFixture } from "./stage-readiness-repair.test.ts";
@@ -7,7 +8,22 @@ import { repairFixture } from "./stage-readiness-repair.test.ts";
 type Fixture = Awaited<ReturnType<typeof repairFixture>>;
 
 type Mode="complete" | "missing" | "invalid" | "drift" | "header";
-const response=(mode:Mode,id:string,turn:number,valid:string)=>{
+const response=(f:Fixture,mode:Mode,id:string,turn:number)=>{
+  const draft=f.events().findLast(e=>e.event.tag==="ARTIFACT_PROPOSAL_CREATED")!.event;
+  if(draft.tag!=="ARTIFACT_PROPOSAL_CREATED" || !draft.assessment) throw Error("Missing draft");
+  const db=f.runtime.database, prior=readLifecycleRevision(db,draft.assessment.reviewRevisionId);
+  const review=JSON.parse(canonicalJson(prior.content)), passage="Create uat-output.txt containing ready";
+  const edits=draft.assessment.edits.map(edit=>{
+    const original=readLifecycleRevision(db,edit.baseArtifactRefId), post=readLifecycleRevision(db,edit.postimageArtifactRefId);
+    const base={owner:edit.owner,artifactRefId:original.ref.id,baseSha256:original.ref.sha256};
+    if(edit.owner==="PLAN") review.body.findings[1].evidence={kind:"TEXT",locations:[{...base,start:0,end:passage.length,
+      path:[{field:"body"},{field:"taskBlock"},{field:"tasks"},{taskId:"uat-task"},{field:"objective"}]}]};
+    return {...base,content:canonicalJson(post.content).replace(passage,"Write the approved output")};
+  });
+  const selected=turn<3 && (mode==="missing"||mode==="invalid") ? edits.slice(0,1) : edits;
+  const proposal={tag:draft.tag,rationale:draft.rationale,content:canonicalJson(review),
+    assessment:{result:"FINDINGS",edits:selected},scopeEvidence:{deviations:[{owner:"PLAN",passage}]}};
+  const valid=readinessReply(id,[proposal,{tag:"AGENT_MESSAGE_FINAL",text:"Updated.",evidence:[]}]);
   if(turn===1){
     if(mode!=="complete" && mode!=="header")return "["+valid;
     const marker="\n@@"+id.slice(4,36)+" ";
@@ -15,15 +31,12 @@ const response=(mode:Mode,id:string,turn:number,valid:string)=>{
   }
   if(turn===3 && mode==="invalid")return "[";
   if(mode==="header")return valid.replace('"passage":"Create ', '"passage":"');
-  if(mode==="drift")return valid.replace("Description 1.","Changed.");
-  return valid;
+  return mode==="drift"?valid.replace("Description 1.","Changed."):valid;
 };
 
 const sequence = async (f: Fixture, mode: Mode) => {
-  const draft=f.events().findLast(e=>e.event.tag==="ARTIFACT_PROPOSAL_CREATED")!.event;
-  if(draft.tag!=="ARTIFACT_PROPOSAL_CREATED" || !draft.assessment) throw Error("Missing draft");
   const omitPlan=mode==="complete" || mode==="header";
-  const edits=draft.assessment.edits, transport=globalThis.fetch, ids:string[]=[], profiles:unknown[]=[];
+  const transport=globalThis.fetch, ids:string[]=[], profiles:unknown[]=[];
   globalThis.fetch=Object.assign(async(input:RequestInfo|URL,init?:RequestInit)=>{
     const req=new Request(input instanceof Request?input.clone():input,init), path=new URL(req.url).pathname;
     if(req.method==="POST" && path.endsWith("/prompt")){
@@ -32,10 +45,7 @@ const sequence = async (f: Fixture, mode: Mode) => {
       profiles.push((await (await transport(req.url.replace("/prompt",""))).json()).data.permissions);
     }
     if(!path.endsWith("/context")) return transport(input,init);
-    const id=ids.at(-1)!, selected=ids.length<3 && (mode==="missing"||mode==="invalid") ? edits.slice(0,1) : edits;
-    const proposal={...draft,assessment:{result:"FINDINGS",edits:selected},scopeEvidence:{deviations:[{owner:"PLAN",passage:"Create uat-output.txt containing ready"}]}};
-    const valid=readinessReply(id,[proposal,{tag:"AGENT_MESSAGE_FINAL",text:"Updated.",evidence:[]}]);
-    const text=response(mode,id,ids.length,valid);
+    const id=ids.at(-1)!, text=response(f,mode,id,ids.length);
     return Response.json({data:[{type:"user",id},{type:"assistant",id:"reply-"+ids.length,
       model:{providerID:"fixture",id:"old-model"},content:[{type:"text",text}]}]});
   },{preconnect:transport.preconnect});
@@ -52,6 +62,7 @@ test("R3-REPAIR-SEQUENCE", async () => {
   expect(drift.events().slice(start).map(e=>e.event.tag)).not.toContain("ARTIFACT_PROPOSAL_CREATED");
   }
   const f=await repairFixture(), deny=[{action:"*",resource:"*",effect:"deny"}];
+  const heads=()=>(["DESIGN","PLAN"] as const).map(role=>selectedLifecycleRevision(f.runtime.database,f.item.id,role)), original=heads();
   for(const mode of ["complete","missing","invalid"] as const){
     const before=f.events().length, {ids,profiles}=await sequence(f,mode);
     expect(ids).toHaveLength(mode==="complete"?2:3);
@@ -65,6 +76,6 @@ test("R3-REPAIR-SEQUENCE", async () => {
     const proposals=events.flatMap(e=>e.tag==="ARTIFACT_PROPOSAL_CREATED"?[e.assessment?.edits.map(edit=>edit.owner)]:[]);
     expect(proposals).toEqual(mode==="invalid"?[]:[["DESIGN","PLAN"]]);
     expect(events.some(e=>e.tag==="PROVIDER_FAILED")).toBe(mode==="invalid");
-    for(const {path,original} of f.targets) expect(readFileSync(path,"utf8")).toBe(original);
+    expect(heads()).toEqual(original);
   }
 }, 100_000);

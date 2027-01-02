@@ -3,7 +3,6 @@ import { Database } from "bun:sqlite";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { stageTemplateForSchema } from "../src/core/work-item-source.ts";
 import { stopCoordinatorScheduler } from "../src/daemon/coordinator.ts";
 import { cancelRun } from "../src/daemon/run-control.ts";
 import { createCoordinatorRuntime, type CoordinatorRuntime } from "../src/daemon/runtime.ts";
@@ -41,7 +40,7 @@ const fixture = async () => {
   if (writeAgentInstructionsExpected(state, instructions.sha256, { ...instructions.configuration, projectSettings: [{ projectId: "fixture", repositoryRoot: project,
     defaultModel: { providerID: "fixture", id: "fixture" }, assignmentOverrides: [], assignmentModels: [], promptOverrides: [], skillOverrides: [],
   }] }) === null) throw new Error("fixture instruction CAS failed");
-  let permissions: unknown[] = [], idle = 0, promptId = "", targetPath = "";
+  let permissions: unknown[] = [], idle = 0, promptId = "";
   const network = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const request = new Request(input, init), path = new URL(request.url).pathname, method = request.method;
     switch (`${method} ${path}`) {
@@ -59,9 +58,8 @@ const fixture = async () => {
       case "POST /api/session/fixture-session/prompt": promptId = (await request.json()).id; idle++; return Response.json({ data: { id: promptId } });
       case "GET /api/session/fixture-session/context": {
         context.entered.resolve(); await context.release.promise;
-        const template = stageTemplateForSchema("change-v3", "R1")!;
         return Response.json({ data: [{ type: "user", id: promptId }, { type: "assistant", id: `reply-${idle}`, model: { providerID: "fixture", id: "fixture" }, content: [{ type: "text", text: JSON.stringify([
-        { tag: "ARTIFACT_PROPOSAL_CREATED", role: "R1", authorityLayer: null, targetPath, baseSha256: sha256Text(template), content: template + "\nLate Research draft.\n", rationale: "Late Research draft", supersedesProposalEventId: null },
+        { tag: "ARTIFACT_PROPOSAL_CREATED", role: "R1", authorityLayer: null, expectedBaseRevisionId:null, baseSha256:null, content:JSON.stringify({formatVersion:2, authorityRefs:[], body:{narrative:"Late Research draft."}}), rationale: "Late Research draft", supersedesProposalEventId: null },
         { tag: "AGENT_MESSAGE_FINAL", text: "Late provider result", evidence: [] },
       ]) }] }] });
       }
@@ -70,9 +68,8 @@ const fixture = async () => {
     }
   }, { preconnect: () => { throw new Error("Unexpected external preconnect"); } }));
   fixtures.push({ root, runtime, restore: () => network.mockRestore() });
-  const item = await createWorkItemFromSource(runtime, { projectId: "fixture", schemaId: "change-v3", title: "Input", concernIds: [] });
-  targetPath = `docs/order/work-items/${item.id}/research.md`;
-  await submitStageDecision(runtime, item.id, { expectedStage: "IDEA", expectedApprovalId: null, expectedDecisionSequence: 0, expectedSourceSha256: item.sourceSha256, expectedRunId: null, expectedRunEventSequence: 0, decision: { tag: "START_RESEARCH" } });
+  const item = await createWorkItemFromSource(runtime, { projectId: "fixture", schemaId: "change-v3", title: "Input", concernIds: [], body: { outcome: "Input" } });
+  await submitStageDecision(runtime, item.id, { expectedStage: "IDEA", expectedApprovalId: null, expectedDecisionSequence: 0, expectedSourceRevisionId: item.sourceRevisionId, expectedRunId: null, expectedRunEventSequence: 0, decision: { tag: "START_RESEARCH" } });
   const run = loadRunsForWorkItem(database, item.id)[0]!;
   return { runtime, run, item };
 };

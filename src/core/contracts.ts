@@ -238,7 +238,6 @@ export const ConnectedRepositoryStateSchema = z.strictObject({
   repositoryRoot: AbsoluteDirectoryPathSchema,
   status: z.enum(["READY", "ATTENTION"]),
   projectId: ProjectIdSchema.nullable(),
-  workItemsRoot: RepositoryPathSchema.nullable(),
   manifestSha256: Sha256Schema.nullable(),
   gitIdentity: RepositoryGitIdentitySchema.nullable(),
   bootstrapManifestSha256: Sha256Schema.nullable(),
@@ -249,7 +248,6 @@ export const ConnectedRepositoryStateSchema = z.strictObject({
         "REPOSITORY_IDENTITY_INVALID",
         "PROJECT_MANIFEST_MISSING",
         "PROJECT_MANIFEST_INVALID",
-        "WORKITEM_ROOT_INVALID",
       ]),
     )
     .readonly(),
@@ -339,11 +337,6 @@ export const UpdateReferenceRootsSchema = z.strictObject({
   referenceRoots: z.array(AbsoluteDirectoryPathSchema).refine(unique, "referenceRoots must be unique").readonly(),
 });
 
-export const MigrateWorkItemDocumentRootSchema = z.strictObject({
-  repositoryRoot: AbsoluteDirectoryPathSchema,
-  expectedManifestSha256: Sha256Schema,
-  targetWorkItemsRoot: RepositoryPathSchema,
-});
 // Current proposals carry the complete desired document text. Its exact UTF-8
 // bytes are the postimage against the pinned base/absence: no terminal-LF rule
 // and no trim, BOM or line-ending normalization. TextEncoder maps lone
@@ -431,7 +424,6 @@ export type ConnectRepository = Readonly<z.infer<typeof ConnectRepositorySchema>
 export type DisconnectRepository = Readonly<z.infer<typeof DisconnectRepositorySchema>>;
 export type UpdateConfiguredModel = Readonly<z.infer<typeof UpdateConfiguredModelSchema>>;
 export type UpdateReferenceRoots = Readonly<z.infer<typeof UpdateReferenceRootsSchema>>;
-export type MigrateWorkItemDocumentRoot = Readonly<z.infer<typeof MigrateWorkItemDocumentRootSchema>>;
 export type WorkItemId = z.infer<typeof WorkItemIdSchema>;
 export type ArtifactRefId = z.infer<typeof ArtifactRefIdSchema>;
 export type ApprovalId = z.infer<typeof ApprovalIdSchema>;
@@ -442,23 +434,6 @@ export type CandidateReviewEventId = z.infer<typeof CandidateReviewEventIdSchema
 
 export const WorkItemKindSchema = z.enum(["CHANGE", "DEFECT", "INVESTIGATION", "AUDIT"]);
 export const WorkItemSchemaIdSchema = z.enum(["change-v3", "defect-v3", "investigation-v2", "audit-v2"]);
-
-export const isWorkItemSourcePath = (value: string): boolean => {
-  if (
-    value.length === 0 ||
-    value.startsWith("/") ||
-    value.startsWith("./") ||
-    value.endsWith("/") ||
-    value.includes("\\") ||
-    value.includes("\0") ||
-    !value.endsWith(".md")
-  ) {
-    return false;
-  }
-  return !value.split("/").some((segment) => segment === "" || segment === "." || segment === "..");
-};
-
-export const WorkItemSourcePathSchema = z.string().refine(isWorkItemSourcePath, "invalid WorkItemSourcePath");
 
 export const WorkItemTitleSchema = z
   .string()
@@ -473,42 +448,13 @@ export const MarkdownTextSchema = z
   .refine((value) => !value.startsWith("\uFEFF"), "Markdown must not contain a BOM")
   .refine((value) => !value.includes("\r"), "Markdown must use LF line endings");
 
-export const WorkItemSourceMetadataSchema = z.strictObject({
-  formatVersion: z.literal(1),
-  id: WorkItemIdSchema,
-  projectId: ProjectIdSchema,
-  concernIds: z
-    .array(ConcernIdSchema)
-    .refine(unique, "duplicate concernIds")
-    .refine(
-      (values) => values.every((value, index) => index === 0 || values[index - 1]! < value),
-      "concernIds must be sorted",
-    )
-    .readonly(),
-  schemaId: WorkItemSchemaIdSchema,
-  derivedFromWorkItemId: WorkItemIdSchema.optional(),
-});
-
-export const WorkItemSourceSnapshotSchema = z.strictObject({
-  path: WorkItemSourcePathSchema,
-  sha256: Sha256Schema,
-  metadata: WorkItemSourceMetadataSchema,
-  markdown: MarkdownTextSchema,
-  bodyMarkdown: MarkdownTextSchema,
-});
-
 export const ExpectedHashWriteResultSchema = z.discriminatedUnion("tag", [
   z.strictObject({ tag: z.literal("UPDATED"), sha256: Sha256Schema }),
   z.strictObject({ tag: z.literal("STALE"), currentSha256: Sha256Schema }),
 ]);
 
-export const ExpectedHashMarkdownWriteSchema = z.strictObject({
-  expectedSha256: Sha256Schema,
-  markdown: MarkdownTextSchema,
-});
-
 export const UpdateWorkItemTitleSchema = z.strictObject({
-  expectedSourceSha256: Sha256Schema,
+  expectedSourceRevisionId: ArtifactRefIdSchema,
   title: WorkItemTitleSchema,
 });
 
@@ -517,130 +463,20 @@ export const SetWorkItemArchivedSchema = z.strictObject({
   archived: z.boolean(),
 });
 
-export const WorkItemDocumentGitStateSchema = z.enum([
-  "MATCHES_HEAD",
-  "MODIFIED",
-  "UNTRACKED",
-  "DELETED",
-  "MISSING",
-  "IGNORED",
-  "UNMERGED",
-]);
-
-export const WorkItemDocumentGitPathStatusSchema = z.strictObject({
-  repositoryPath: RepositoryPathSchema,
-  workingTreeSha256: Sha256Schema.nullable(),
-  headSha256: Sha256Schema.nullable(),
-  state: WorkItemDocumentGitStateSchema,
-});
-
-export const WorkItemDocumentationGitBlockerSchema = z.enum([
-  "LIFECYCLE_INELIGIBLE",
-  "ACTIVE_RUN",
-  "DETACHED_HEAD",
-  "GIT_OPERATION_ACTIVE",
-  "MISSING_GIT_IDENTITY",
-  "MISSING_DOCUMENT",
-  "IGNORED_DOCUMENT",
-  "UNMERGED_DOCUMENT",
-]);
-
-export const WorkItemDocumentationGitStatusSchema = z.strictObject({
-  workItemId: WorkItemIdSchema,
-  headCommit: GitCommitSchema,
-  branch: z.string().min(1).nullable(),
-  authorName: z.string().min(1).nullable(),
-  authorEmail: z.string().min(1).nullable(),
-  blockers: z.array(WorkItemDocumentationGitBlockerSchema).readonly(),
-  paths: z.array(WorkItemDocumentGitPathStatusSchema).min(1).readonly(),
-});
-
-export const WorkItemDocumentationExpectedPathSchema = z.strictObject({
-  repositoryPath: RepositoryPathSchema,
-  sha256: Sha256Schema.nullable(),
-});
-
-export const CommitWorkItemDocumentationSchema = z.strictObject({
-  expectedHeadCommit: GitCommitSchema,
-  expectedPaths: z.array(WorkItemDocumentationExpectedPathSchema).min(1).readonly(),
-});
-
-export const WorkItemDocumentationCommitSchema = z.strictObject({
-  workItemId: WorkItemIdSchema,
-  gitCommit: GitCommitSchema,
-  repositoryPaths: z.array(RepositoryPathSchema).min(1).readonly(),
-});
-
-export const CreateWorkItemSourceSchema = z.strictObject({
-  projectId: ProjectIdSchema,
-  schemaId: WorkItemSchemaIdSchema,
-  title: WorkItemTitleSchema,
-  concernIds: z.array(ConcernIdSchema).refine(unique, "duplicate concernIds").readonly(),
-  derivedFromWorkItemId: WorkItemIdSchema.nullable().optional(),
-});
-
 export const WorkItemSchemaCatalogEntrySchema = z.strictObject({
   schemaId: WorkItemSchemaIdSchema,
   kind: WorkItemKindSchema,
   authoringDefault: z.boolean(),
 });
 
-export const WorkItemSourceDiagnosticCodeSchema = z.enum([
-  "INVALID_SOURCE",
-  "DUPLICATE_WORK_ITEM_ID",
-  "UNSUPPORTED_SCHEMA",
-  "UNRESOLVED_PROJECT",
-  "UNRESOLVED_CONCERN",
-  "SOURCE_RECLASSIFICATION_BLOCKED",
-  "MISSING_SOURCE",
-  "COMPLETED_SOURCE_CHANGED",
-  "COMPLETED_SOURCE_MISSING",
-  "SOURCE_SETTLEMENT_REQUIRED",
-]);
-
-export const WorkItemSourceDiagnosticSchema = z
-  .strictObject({
-    projectId: ProjectIdSchema,
-    path: WorkItemSourcePathSchema.nullable(),
-    workItemId: WorkItemIdSchema.nullable(),
-    code: WorkItemSourceDiagnosticCodeSchema,
-    detail: z.string().min(1),
-  })
-  .superRefine((value, ctx) => {
-    if (value.code === "SOURCE_SETTLEMENT_REQUIRED" && (value.path === null || value.workItemId === null)) {
-      ctx.addIssue({
-        code: "custom",
-        message: "source settlement requires exact path and WorkItem identity",
-      });
-    }
-  });
-
 export const UpstreamReturnStageSchema = z.enum(["R1", "R2", "DESIGN", "PLAN", "R3"]);
 
-// P6 §§18/35.8: the settled authoring-turn fence travels with the body-only
-// source write as one whole strict branch, never as optional keys.
 export const settledStageWriteFenceFields = {
   expectedStage: UpstreamReturnStageSchema,
   expectedRunId: RunIdSchema,
   expectedRunEventSequence: z.number().int().nonnegative(),
   discardProposalEventId: RunEventIdSchema.nullable(),
 } as const;
-
-const sourceBodyWriteFields = {
-  expectedSha256: Sha256Schema,
-  bodyMarkdown: MarkdownTextSchema,
-} as const;
-
-export const ExpectedHashWorkItemBodyWriteSchema = z.union([
-  z.strictObject(sourceBodyWriteFields),
-  z.strictObject({ ...sourceBodyWriteFields, ...settledStageWriteFenceFields }),
-]);
-
-export const ExpectedHashArtifactWriteSchema = z.union([
-  ExpectedHashMarkdownWriteSchema,
-  ExpectedHashMarkdownWriteSchema.extend(settledStageWriteFenceFields),
-]);
-export type ExpectedHashArtifactWrite = Readonly<z.infer<typeof ExpectedHashArtifactWriteSchema>>;
 
 export const ExecutionTaskActionSchema = z.enum(["CONTINUE", "RESUME", "START", "CANCEL", "RETURN_EXHAUSTED"]);
 export type ExecutionTaskAction = z.infer<typeof ExecutionTaskActionSchema>;
@@ -669,32 +505,12 @@ export const ReconcileWorkItemAuthoritySchema = z.union([
   }),
 ]);
 
-export const ReconcileWorkItemSourcesCommandSchema = z.union([
-  z.strictObject({}),
-  z.strictObject({
-    workItemId: WorkItemIdSchema,
-    expectedSaveRequestEventId: RunEventIdSchema,
-  }),
-  z.strictObject({
-    repositoryRoot: AbsoluteDirectoryPathSchema,
-    expectedManifestSha256: Sha256Schema,
-  }),
-  z.strictObject({
-    workItemId: WorkItemIdSchema,
-    expectedApprovalId: ApprovalIdSchema,
-    expectedReviewSequence: z.number().int().nonnegative(),
-  }),
-]);
-
-export type ReconcileWorkItemSourcesCommand = Readonly<z.infer<typeof ReconcileWorkItemSourcesCommandSchema>>;
-
 export const StableHttpErrorCodeSchema = z.string().regex(/^[A-Z][A-Z0-9_]*$/);
 
 export const OrderHttpErrorSchema = z
   .strictObject({
     code: StableHttpErrorCodeSchema,
     message: z.string().min(1),
-    sourceDiagnostic: WorkItemSourceDiagnosticSchema.nullable(),
     staleAuthorityOwner: UpstreamReturnStageSchema.nullable(),
   })
   .superRefine((value, ctx) => {
@@ -704,58 +520,13 @@ export const OrderHttpErrorSchema = z
         message: "STALE_AUTHORITY requires staleAuthorityOwner and other errors forbid it",
       });
     }
-    if (value.staleAuthorityOwner !== null && value.sourceDiagnostic !== null) {
-      ctx.addIssue({
-        code: "custom",
-        message: "stale authority and source diagnostic recovery owners are mutually exclusive",
-      });
-    }
-    if ((value.code === "WORK_ITEM_SOURCE_CONFLICT") !== (value.sourceDiagnostic !== null)) {
-      ctx.addIssue({
-        code: "custom",
-        message: "source diagnostics require and only belong to the source-conflict error boundary",
-      });
-    }
-    if (
-      value.sourceDiagnostic?.code === "SOURCE_SETTLEMENT_REQUIRED" &&
-      (value.code !== "WORK_ITEM_SOURCE_CONFLICT" || value.staleAuthorityOwner !== null)
-    ) {
-      ctx.addIssue({
-        code: "custom",
-        message: "source settlement requires the source-conflict error boundary",
-      });
-    }
   });
-
-export const WorkItemSourceDiagnosticsSchema = z
-  .array(WorkItemSourceDiagnosticSchema)
-  .readonly()
-  .superRefine((values, ctx) => {
-    if (values.some((value) => value.code === "SOURCE_SETTLEMENT_REQUIRED")) {
-      ctx.addIssue({
-        code: "custom",
-        message: "source settlement is a command-only diagnostic",
-      });
-    }
-  });
-
-export const WorkItemSourceReconciliationSchema = z.strictObject({
-  registered: z.array(WorkItemIdSchema).readonly(),
-  updated: z.array(WorkItemIdSchema).readonly(),
-  unchanged: z.array(WorkItemIdSchema).readonly(),
-  diagnostics: WorkItemSourceDiagnosticsSchema,
-});
 
 export type WorkItemKind = z.infer<typeof WorkItemKindSchema>;
 export type WorkItemSchemaId = z.infer<typeof WorkItemSchemaIdSchema>;
-export type WorkItemSourcePath = z.infer<typeof WorkItemSourcePathSchema>;
 export type WorkItemTitle = z.infer<typeof WorkItemTitleSchema>;
 export type MarkdownText = z.infer<typeof MarkdownTextSchema>;
-export type WorkItemSourceMetadata = Readonly<z.infer<typeof WorkItemSourceMetadataSchema>>;
-export type WorkItemSourceSnapshot = Readonly<z.infer<typeof WorkItemSourceSnapshotSchema>>;
 export type ExpectedHashWriteResult = Readonly<z.infer<typeof ExpectedHashWriteResultSchema>>;
-export type ExpectedHashMarkdownWrite = Readonly<z.infer<typeof ExpectedHashMarkdownWriteSchema>>;
-export type ExpectedHashWorkItemBodyWrite = Readonly<z.infer<typeof ExpectedHashWorkItemBodyWriteSchema>>;
 export type UpdateWorkItemTitle = Readonly<z.infer<typeof UpdateWorkItemTitleSchema>>;
 export type SetWorkItemArchived = Readonly<z.infer<typeof SetWorkItemArchivedSchema>>;
 export type UpstreamReturnStage = z.infer<typeof UpstreamReturnStageSchema>;
@@ -764,20 +535,7 @@ export type StartWorkItemRun = Readonly<z.infer<typeof StartWorkItemRunSchema>>;
 export type ResumeWorkItem = Readonly<z.infer<typeof ResumeWorkItemSchema>>;
 export type StableHttpErrorCode = z.infer<typeof StableHttpErrorCodeSchema>;
 export type OrderHttpError = Readonly<z.infer<typeof OrderHttpErrorSchema>>;
-export type WorkItemDocumentGitState = z.infer<typeof WorkItemDocumentGitStateSchema>;
-export type WorkItemDocumentGitPathStatus = Readonly<z.infer<typeof WorkItemDocumentGitPathStatusSchema>>;
-export type WorkItemDocumentationGitBlocker = z.infer<typeof WorkItemDocumentationGitBlockerSchema>;
-export type WorkItemDocumentationGitStatus = Readonly<z.infer<typeof WorkItemDocumentationGitStatusSchema>>;
-export type WorkItemDocumentationExpectedPath = Readonly<z.infer<typeof WorkItemDocumentationExpectedPathSchema>>;
-export type CommitWorkItemDocumentation = Readonly<z.infer<typeof CommitWorkItemDocumentationSchema>>;
-export type WorkItemDocumentationCommit = Readonly<z.infer<typeof WorkItemDocumentationCommitSchema>>;
-export type CreateWorkItemSource = Readonly<z.infer<typeof CreateWorkItemSourceSchema>>;
 export type WorkItemSchemaCatalogEntry = Readonly<z.infer<typeof WorkItemSchemaCatalogEntrySchema>>;
-export type WorkItemSourceDiagnosticCode = z.infer<typeof WorkItemSourceDiagnosticCodeSchema>;
-export type WorkItemSourceDiagnostic = Readonly<z.infer<typeof WorkItemSourceDiagnosticSchema>>;
-export type WorkItemSourceDiagnostics = Readonly<z.infer<typeof WorkItemSourceDiagnosticsSchema>>;
-export type WorkItemSourceReconciliation = Readonly<z.infer<typeof WorkItemSourceReconciliationSchema>>;
-
 export const WorkStageSchema = z.enum([
   "IDEA",
   "R1",
@@ -804,12 +562,11 @@ export const WorkItemSchema = z
   .strictObject({
     id: WorkItemIdSchema,
     projectId: ProjectIdSchema,
-    repositoryRoot: z.string(),
-    title: z.string(),
+    repositoryRoot: AbsoluteDirectoryPathSchema,
+    title: WorkItemTitleSchema,
     origin: z.string(),
     schemaId: WorkItemSchemaIdSchema,
-    sourcePath: WorkItemSourcePathSchema,
-    sourceSha256: Sha256Schema,
+    sourceRevisionId: ArtifactRefIdSchema,
     derivedFromWorkItemId: WorkItemIdSchema.nullable(),
     stage: WorkStageSchema,
     status: WorkStatusSchema,
@@ -833,16 +590,10 @@ export type WorkOutcome = z.infer<typeof WorkOutcomeSchema>;
 export type WorkItem = Readonly<z.infer<typeof WorkItemSchema>>;
 
 export const AuthorityLayerSchema = z.enum(["P0", "P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8"]);
-export const ArtifactRoleSchema = z.enum([
-  "R1",
-  "R2",
-  "DESIGN",
-  "PLAN",
-  "R3",
-  "GOVERNANCE",
-  "PROJECT_MANIFEST",
-  "VERIFICATION_MATERIAL",
-]);
+export const LifecycleRoleSchema = z.enum(["SOURCE", "R1", "R2", "DESIGN", "PLAN", "R3"]);
+export type LifecycleRole = z.infer<typeof LifecycleRoleSchema>;
+export const ExternalArtifactRoleSchema = z.enum(["GOVERNANCE", "PROJECT_MANIFEST", "VERIFICATION_MATERIAL"]);
+export const ArtifactRoleSchema = z.enum([...LifecycleRoleSchema.options, ...ExternalArtifactRoleSchema.options]);
 
 // Immutable installed Order material has a distinct semantic origin but
 // remains part of the existing ArtifactRef contract.
@@ -897,14 +648,14 @@ export const OrderAuthorityCatalogSchema = z
   );
 export type OrderAuthorityCatalog = Readonly<z.infer<typeof OrderAuthorityCatalogSchema>>;
 
-export const ArtifactRefSchema = z
+const artifactIdentity = { id: ArtifactRefIdSchema, workItemId: WorkItemIdSchema, sha256: Sha256Schema };
+export const LifecycleArtifactRefSchema = z.strictObject({ ...artifactIdentity, role: LifecycleRoleSchema });
+export const ExternalArtifactRefSchema = z
   .strictObject({
-    id: ArtifactRefIdSchema,
-    workItemId: WorkItemIdSchema,
+    ...artifactIdentity,
     repositoryPath: RepositoryPathSchema,
-    role: ArtifactRoleSchema,
+    role: ExternalArtifactRoleSchema,
     authorityLayer: AuthorityLayerSchema.nullable(),
-    sha256: Sha256Schema,
     gitCommit: GitCommitSchema.nullable(),
     orderSource: OrderAuthoritySourceSchema.optional(),
   })
@@ -927,6 +678,9 @@ export const ArtifactRefSchema = z
   });
 
 export type AuthorityLayer = z.infer<typeof AuthorityLayerSchema>;
+export const ArtifactRefSchema = z.union([LifecycleArtifactRefSchema, ExternalArtifactRefSchema]);
+export type LifecycleArtifactRef = Readonly<z.infer<typeof LifecycleArtifactRefSchema>>;
+export type ExternalArtifactRef = Readonly<z.infer<typeof ExternalArtifactRefSchema>>;
 export type ArtifactRole = z.infer<typeof ArtifactRoleSchema>;
 export type ArtifactRef = Readonly<z.infer<typeof ArtifactRefSchema>>;
 
@@ -940,7 +694,6 @@ export const AdmittedArtifactProposalTupleSchema = z.strictObject({
       z.strictObject({
         owner: UpstreamReturnStageSchema.exclude(["R3"]),
         artifactRefId: ArtifactRefIdSchema,
-        targetPath: RepositoryPathSchema,
         baseSha256: Sha256Schema,
       }),
     )
@@ -948,7 +701,8 @@ export const AdmittedArtifactProposalTupleSchema = z.strictObject({
     .optional(),
   role: ArtifactRoleSchema,
   authorityLayer: AuthorityLayerSchema.nullable(),
-  targetPath: RepositoryPathSchema,
+  targetPath: RepositoryPathSchema.optional(),
+  expectedBaseRevisionId: ArtifactRefIdSchema.nullable().optional(),
   baseSha256: Sha256Schema.nullable(),
 });
 export type AdmittedArtifactProposalTuple = Readonly<z.infer<typeof AdmittedArtifactProposalTupleSchema>>;
@@ -970,21 +724,25 @@ const registrationSchema = z.strictObject({
 export type Registration = z.infer<typeof registrationSchema>;
 const registrationIntent = z.strictObject({ baseGitMode: z.enum(["100644", "100755"]), postimageSha256: Sha256Schema });
 const readinessEdit = z.strictObject({
+  owner: editOwner,
+  baseArtifactRefId: ArtifactRefIdSchema,
+  postimageArtifactRefId: ArtifactRefIdSchema,
   revalidate: z.literal(true).optional(),
+});
+export type ReadinessEdit = z.infer<typeof readinessEdit>;
+const providerEdit = z.strictObject({
   owner: editOwner,
   artifactRefId: ArtifactRefIdSchema,
-  targetPath: RepositoryPathSchema,
   baseSha256: Sha256Schema,
   content: ProposalContentSchema,
 });
-export type ReadinessEdit = z.infer<typeof readinessEdit>;
 export type ReadinessGap = Readonly<{
   owner: ReadinessEdit["owner"];
   code: "REPLACEMENT_REQUIRED" | "ROW_REQUIRED" | "BINDING_REQUIRED" | "COVERAGE_REQUIRED";
   key?: string;
 }>;
 const scopeEvidence = z.strictObject({
-  sourceSha256: Sha256Schema,
+  sourceRevisionId: ArtifactRefIdSchema,
   deviations: z
     .array(
       z.strictObject({
@@ -998,48 +756,78 @@ const scopeEvidence = z.strictObject({
 });
 export const readinessAssessmentSchema = z.strictObject({
   result: z.enum(["CLEAR", "FINDINGS"]),
+  reviewRevisionId: ArtifactRefIdSchema,
   edits: z.array(readinessEdit).max(4).readonly(),
 });
-export const ArtifactProposalCreatedContentSchema = z.strictObject({
+const proposalFields = {
   tag: z.literal("ARTIFACT_PROPOSAL_CREATED"),
-  targetPath: RepositoryPathSchema,
-  baseSha256: Sha256Schema.nullable(),
   role: ArtifactRoleSchema,
   authorityLayer: AuthorityLayerSchema.nullable(),
-  content: ProposalContentSchema,
-  registrationRequest: additions.optional(),
-  registration: registrationSchema.optional(),
   scopeEvidence: scopeEvidence.optional(),
-  assessment: readinessAssessmentSchema.optional(),
   rationale: z.string(),
   supersedesProposalEventId: RunEventIdSchema.nullable(),
+};
+export const ProviderProposalSchema = z.strictObject({
+  ...proposalFields,
+  targetPath: RepositoryPathSchema.optional(),
+  baseSha256: Sha256Schema.nullable(),
+  expectedBaseRevisionId: ArtifactRefIdSchema.nullable().optional(),
+  content: ProposalContentSchema,
+  registrationRequest: additions.optional(),
+  assessment: z
+    .strictObject({ result: readinessAssessmentSchema.shape.result, edits: z.array(providerEdit).max(4).readonly() })
+    .optional(),
+});
+export type ProviderProposal = z.infer<typeof ProviderProposalSchema>;
+export const ArtifactProposalCreatedContentSchema = z.strictObject({
+  ...proposalFields,
+  target: z.discriminatedUnion("kind", [
+    z.strictObject({
+      kind: z.literal("LIFECYCLE"),
+      expectedBaseRevisionId: ArtifactRefIdSchema.nullable(),
+      candidateRevisionId: ArtifactRefIdSchema,
+    }),
+    z.strictObject({
+      kind: z.literal("PROJECT"),
+      targetPath: RepositoryPathSchema,
+      baseSha256: Sha256Schema.nullable(),
+      content: ProposalContentSchema,
+    }),
+  ]),
+  registration: registrationSchema.optional(),
+  assessment: readinessAssessmentSchema.optional(),
 });
 export type ArtifactProposalCreatedContent = Readonly<z.infer<typeof ArtifactProposalCreatedContentSchema>>;
-
-/** True only when a proposal's identity is exactly one admitted correlated tuple. */
 export const artifactProposalMatchesAdmittedTuple = (
-  proposal: ArtifactProposalCreated,
+  proposal: ArtifactProposalCreated | ProviderProposal,
   admitted: readonly AdmittedArtifactProposalTuple[],
 ): boolean =>
-  admitted.some(
-    (tuple) =>
-      proposal.role === tuple.role &&
-      proposal.authorityLayer === tuple.authorityLayer &&
+  admitted.some((tuple) => {
+    if (proposal.role !== tuple.role || proposal.authorityLayer !== tuple.authorityLayer) return false;
+    if ("target" in proposal) {
+      const target = proposal.target;
+      if (target.kind === "PROJECT")
+        return target.targetPath === tuple.targetPath && target.baseSha256 === tuple.baseSha256;
+      return (
+        target.expectedBaseRevisionId === tuple.expectedBaseRevisionId &&
+        (proposal.assessment?.edits.every((edit) =>
+          tuple.editBases?.some((b) => b.owner === edit.owner && b.artifactRefId === edit.baseArtifactRefId),
+        ) ??
+          true)
+      );
+    }
+    return (
       proposal.targetPath === tuple.targetPath &&
+      proposal.expectedBaseRevisionId === tuple.expectedBaseRevisionId &&
       proposal.baseSha256 === tuple.baseSha256 &&
-      (proposal.role === "R3"
-        ? !!proposal.assessment &&
-          proposal.assessment.edits.every((edit) =>
-            tuple.editBases?.some(
-              (b) =>
-                b.owner === edit.owner &&
-                b.artifactRefId === edit.artifactRefId &&
-                b.baseSha256 === edit.baseSha256 &&
-                b.targetPath === edit.targetPath,
-            ),
-          )
-        : !proposal.assessment),
-  );
+      (proposal.assessment?.edits.every((edit) =>
+        tuple.editBases?.some(
+          (b) => b.owner === edit.owner && b.artifactRefId === edit.artifactRefId && b.baseSha256 === edit.baseSha256,
+        ),
+      ) ??
+        true)
+    );
+  });
 
 export const ApprovalSchema = z.strictObject({
   id: ApprovalIdSchema,
@@ -1684,7 +1472,7 @@ export const StageDecisionCommandBodySchema = z
     ]),
     expectedApprovalId: ApprovalIdSchema.nullable().default(null),
     expectedDecisionSequence: z.number().int().nonnegative(),
-    expectedSourceSha256: Sha256Schema,
+    expectedSourceRevisionId: ArtifactRefIdSchema,
     expectedRunId: RunIdSchema.nullable(),
     expectedRunEventSequence: z.number().int().nonnegative(),
     decision: HumanStageDecisionSchema,
@@ -1705,11 +1493,11 @@ export type StageDecisionCommand = Readonly<z.infer<typeof StageDecisionCommandB
 export const ReadinessRepairCommandSchema = z.strictObject({
   expectedStage: z.literal("R3"),
   expectedDecisionSequence: z.number().int().nonnegative(),
-  expectedSourceSha256: Sha256Schema,
+  expectedSourceRevisionId: ArtifactRefIdSchema,
   expectedRunId: RunIdSchema,
   expectedRunEventSequence: z.number().int().positive(),
   proposalEventId: RunEventIdSchema,
-  revisionSha256: Sha256Schema,
+  reviewRevisionId: ArtifactRefIdSchema,
 });
 export type ReadinessRepairCommand = Readonly<z.infer<typeof ReadinessRepairCommandSchema>>;
 
@@ -1718,7 +1506,7 @@ export const WorkItemDecisionSchema = z.strictObject({
   workItemId: WorkItemIdSchema,
   sequence: z.number().int().positive(),
   occurredAt: IsoDateTimeSchema,
-  sourceSha256: Sha256Schema,
+  sourceRevisionId: ArtifactRefIdSchema,
   event: z.discriminatedUnion("tag", [
     z.strictObject({
       tag: z.literal("STAGE_DECISION_RECORDED"),
@@ -1765,8 +1553,9 @@ export type WorkItemDecision = Readonly<z.infer<typeof WorkItemDecisionSchema>>;
 
 export const StageDocumentInitCommandSchema = z.strictObject({
   expectedStage: z.enum(["R1", "R2", "DESIGN", "PLAN", "R3"]),
-  expectedSourceSha256: Sha256Schema,
+  expectedSourceRevisionId: ArtifactRefIdSchema,
   expectedDecisionSequence: z.number().int().nonnegative(),
+  content: z.unknown().optional(),
 });
 export type StageDocumentInitCommand = Readonly<z.infer<typeof StageDocumentInitCommandSchema>>;
 
@@ -1792,8 +1581,8 @@ const StageEntryCauseSchema = z.discriminatedUnion("tag", [
   z.strictObject({ tag: z.literal("RETURN"), decisionEventId: RunEventIdSchema }),
   z.strictObject({
     tag: z.literal("SOURCE_CHANGED"),
-    priorSourceSha256: Sha256Schema,
-    sourceSha256: Sha256Schema,
+    priorSourceRevisionId: ArtifactRefIdSchema,
+    sourceRevisionId: ArtifactRefIdSchema,
     saveRequestEventId: RunEventIdSchema.nullable(),
   }),
   z.strictObject({
@@ -1901,8 +1690,8 @@ const RunEventPayloadBaseSchema = z.union([
       z.strictObject({ tag: z.literal("SOURCE") }),
       z.strictObject({ tag: z.literal("ARTIFACT"), artifactRefId: ArtifactRefIdSchema }),
     ]),
-    baseSha256: Sha256Schema,
-    postimageSha256: Sha256Schema,
+    expectedBaseRevisionId: ArtifactRefIdSchema.nullable(),
+    postimageRevisionId: ArtifactRefIdSchema,
     expectedRunId: RunIdSchema.nullable(),
     expectedRunEventSequence: z.number().int().nonnegative(),
     discardProposalEventId: RunEventIdSchema.nullable(),
@@ -1955,7 +1744,7 @@ const RunEventPayloadBaseSchema = z.union([
     revisionSha256: Sha256Schema,
     expectedRunEventSequence: z.number().int().positive(),
     expectedDecisionSequence: z.number().int().nonnegative(),
-    expectedSourceSha256: Sha256Schema,
+    expectedSourceRevisionId: ArtifactRefIdSchema,
   }),
   z.strictObject({
     tag: z.literal("ARTIFACT_PROPOSAL_ADOPTION_REQUESTED"),
@@ -1965,7 +1754,11 @@ const RunEventPayloadBaseSchema = z.union([
     stageDecisionEventId: z.null(),
     members: z
       .array(
-        z.strictObject({ owner: editOwner, baseGitMode: z.enum(["100644", "100755"]), postimageSha256: Sha256Schema }),
+        z.strictObject({
+          owner: editOwner,
+          baseRevisionId: ArtifactRefIdSchema,
+          postimageRevisionId: ArtifactRefIdSchema,
+        }),
       )
       .min(1)
       .max(4)
@@ -1977,6 +1770,13 @@ const RunEventPayloadBaseSchema = z.union([
     tag: z.literal("ARTIFACT_PROPOSAL_ADOPTION_REQUESTED"),
     proposalEventId: RunEventIdSchema,
     registration: registrationIntent.optional(),
+    baseArtifactRefId: ArtifactRefIdSchema.nullable(),
+    adoptedArtifactRefId: ArtifactRefIdSchema,
+    stageDecisionEventId: RunEventIdSchema.nullable(),
+  }),
+  z.strictObject({
+    tag: z.literal("ARTIFACT_PROPOSAL_ADOPTION_REQUESTED"),
+    proposalEventId: RunEventIdSchema,
     baseGitMode: z.enum(["100644", "100755"]).nullable(),
     postimageSha256: Sha256Schema,
     stageDecisionEventId: RunEventIdSchema.nullable(),
@@ -2195,14 +1995,17 @@ export const RunEventPayloadSchema = RunEventPayloadBaseSchema.superRefine((valu
   if (value.tag === "ARTIFACT_PROPOSAL_CREATED") {
     const a = value.assessment;
     if (
-      ((value.registration || value.registrationRequest) && value.role !== "R2" && value.role !== "R3") ||
-      (value.registration && value.registrationRequest) ||
+      (value.registration && value.role !== "R2" && value.role !== "R3") ||
+      (value.target.kind === "PROJECT"
+        ? value.role !== "GOVERNANCE" || !value.authorityLayer
+        : value.authorityLayer !== null ||
+          !UpstreamReturnStageSchema.safeParse(value.role).success ||
+          value.target.expectedBaseRevisionId === value.target.candidateRevisionId) ||
       (value.role === "R3") !== !!a ||
       (a &&
-        ((a.result === "CLEAR" && a.edits.length > 0) ||
-          (a.result === "CLEAR") !==
-            (!a.edits.some((e) => !e.revalidate) && !value.registration && !value.registrationRequest) ||
-          new Set(a.edits.map((e) => e.targetPath)).size !== a.edits.length ||
+        (value.target.kind !== "LIFECYCLE" ||
+          a.reviewRevisionId !== value.target.candidateRevisionId ||
+          (a.result === "CLEAR" && (a.edits.length > 0 || !!value.registration)) ||
           a.edits.some(
             (edit, n) =>
               n > 0 && editOwner.options.indexOf(edit.owner) <= editOwner.options.indexOf(a.edits[n - 1].owner),
@@ -2234,14 +2037,14 @@ export const RunEventPayloadSchema = RunEventPayloadBaseSchema.superRefine((valu
   }
   if (
     value.tag === "STAGE_SAVE_REQUESTED" &&
-    (value.baseSha256 === value.postimageSha256 ||
+    (value.expectedBaseRevisionId === value.postimageRevisionId ||
       (value.expectedRunId === null && (value.expectedRunEventSequence !== 0 || value.discardProposalEventId !== null)))
   )
     ctx.addIssue({ code: "custom", message: "invalid stage Save custody" });
   if (value.tag === "STAGE_ENTRY_RECORDED") {
     const cause = value.cause;
     if (
-      (cause.tag === "SOURCE_CHANGED" && cause.priorSourceSha256 === cause.sourceSha256) ||
+      (cause.tag === "SOURCE_CHANGED" && cause.priorSourceRevisionId === cause.sourceRevisionId) ||
       (cause.tag === "ARTIFACT_CHANGED" && cause.priorArtifactRefId === cause.artifactRefId) ||
       ((cause.tag === "AUTHORITY_CHANGED" || cause.tag === "CONFORMANCE_RETURN") && cause.evidence.length === 0) ||
       (cause.tag === "SIGNED_RETURN" &&
@@ -2260,9 +2063,21 @@ export const RunEventPayloadSchema = RunEventPayloadBaseSchema.superRefine((valu
   }
 });
 
+// Provider content is admitted before revision IDs are allocated. All non-proposal
+// payloads retain the same cross-field admission as the durable event stream.
+const otherEvents = RunEventPayloadBaseSchema.options.filter(
+  (option): option is Exclude<typeof option, typeof ArtifactProposalCreatedContentSchema> =>
+    option !== ArtifactProposalCreatedContentSchema,
+);
+export const ProviderPayloadSchema = z.union([ProviderProposalSchema, ...otherEvents]).superRefine((value, ctx) => {
+  if (value.tag === "ARTIFACT_PROPOSAL_CREATED") return;
+  const check = RunEventPayloadSchema.safeParse(value);
+  if (!check.success) ctx.addIssue({ code: "custom", message: check.error.message });
+});
+export type ProviderPayload = Exclude<RunEventPayload, { tag: "ARTIFACT_PROPOSAL_CREATED" }> | ProviderProposal;
 export type RunEventPayloadTag = RunEventPayload["tag"];
 
-export const evidenceRefsInPayload = (event: RunEventPayload): readonly EvidenceRef[] => {
+export const evidenceRefsInPayload = (event: RunEventPayload | ProviderProposal): readonly EvidenceRef[] => {
   if (event.tag === "REVIEW_PASSED" || event.tag === "REVIEW_FAILED") {
     return [...event.evidence, ...(event.qaAssessments ?? []).flatMap((assessment) => assessment.evidence)];
   }
@@ -2362,10 +2177,6 @@ export const SignedTaskBlockSchema = z
       }
     }
   });
-
-export const SignedTaskBlockJsonSchemaText = JSON.stringify(
-  z.toJSONSchema(SignedTaskBlockSchema, { unrepresentable: "any" }),
-);
 
 export type SignedTaskDefinition = Readonly<z.infer<typeof SignedTaskDefinitionSchema>>;
 export type SignedTaskBlock = Readonly<z.infer<typeof SignedTaskBlockSchema>>;
@@ -2468,15 +2279,6 @@ const OperationSchema = z
   });
 export type Operation = Readonly<z.infer<typeof OperationSchema>>;
 
-const ProjectWorkItemsRootSchema = RepositoryPathSchema.refine(
-  (value) => value !== "." && value !== ".git" && !value.startsWith(".git/"),
-  "workItems.root must be a repository-contained non-Git directory",
-);
-
-export const ProjectWorkItemsSchema = z.strictObject({
-  root: ProjectWorkItemsRootSchema.default("docs/order/work-items"),
-});
-
 const AuthorityRefListSchema = z.array(AuthorityRefSchema).refine(unique, "duplicate authority refs").readonly();
 
 export const ProjectManifestSchema = z
@@ -2510,7 +2312,6 @@ export const ProjectManifestSchema = z
     // §40 additive operation registry; record keys are inherently unique and
     // the empty default keeps every historical manifest byte-compatible.
     operations: z.record(OperationIdSchema, OperationSchema).optional().default({}),
-    workItems: ProjectWorkItemsSchema.optional().default({ root: "docs/order/work-items" }),
   })
   .superRefine((value, ctx) => {
     // Existence of stage/dependency refs is resolved against the admitted
@@ -2526,7 +2327,6 @@ export const ProjectManifestSchema = z
     }
   });
 
-export type ProjectWorkItems = Readonly<z.infer<typeof ProjectWorkItemsSchema>>;
 export type ProjectManifest = Readonly<z.infer<typeof ProjectManifestSchema>>;
 export type GovernanceRule = Readonly<z.infer<typeof GovernanceRuleSchema>>;
 export type Concern = Readonly<z.infer<typeof ConcernSchema>>;

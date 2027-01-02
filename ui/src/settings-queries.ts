@@ -5,7 +5,6 @@ import {
   type OrderConfigV5,
   type ProjectId,
   ProjectIdSchema,
-  type RepositoryPath,
   type Sha256,
 } from "../../src/core/contracts.ts";
 
@@ -94,7 +93,6 @@ export type InstalledProject = Readonly<{
   projectId: ProjectId;
   repositoryRoot: AbsoluteDirectoryPath;
   status: InstalledProjectStatus;
-  workItemsRoot: RepositoryPath | null;
   manifestSha256: Sha256 | null;
 }>;
 
@@ -109,7 +107,6 @@ export const installedProjects = (
       projectId: row.projectId!,
       repositoryRoot: row.repositoryRoot,
       status: row.status,
-      workItemsRoot: row.workItemsRoot,
       manifestSha256: row.manifestSha256,
     }));
   // A retained grant whose repository has disconnected stays visible for
@@ -126,7 +123,6 @@ export const installedProjects = (
       projectId: row.projectId,
       repositoryRoot: row.repositoryRoot,
       status: "DISCONNECTED" as const,
-      workItemsRoot: null,
       manifestSha256: null,
     }));
   return [...connected, ...disconnected];
@@ -145,7 +141,6 @@ export const exactInstalledProject = (
 
 export const invalidateSettings = async (queryClient: ReturnType<typeof useQueryClient>): Promise<void> => {
   await Promise.all([
-    queryClient.invalidateQueries({ queryKey: workbenchQueryKeys.workItemDocumentationGitStatusRoot }),
     queryClient.invalidateQueries({ queryKey: workbenchQueryKeys.workItemRoot }),
     queryClient.invalidateQueries({ queryKey: workbenchQueryKeys.workItemSourceRoot }),
     queryClient.invalidateQueries({ queryKey: workbenchQueryKeys.lifecycleArtifactsRoot }),
@@ -171,9 +166,6 @@ export const invalidateSettings = async (queryClient: ReturnType<typeof useQuery
     }),
     queryClient.invalidateQueries({
       queryKey: workbenchQueryKeys.workItems,
-    }),
-    queryClient.invalidateQueries({
-      queryKey: workbenchQueryKeys.workItemSourceDiagnostics,
     }),
   ]);
 };

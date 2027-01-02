@@ -1,3 +1,5 @@
+import {storeLifecycleRevision, selectLifecycleRevision} from "../src/shell/lifecycle-revisions.ts";
+import {sha256Text} from "../src/shell/runtime.ts";
 import { afterEach, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
@@ -30,11 +32,11 @@ const fixture = () => {
   const root = mkdtempSync(join(tmpdir(), "order-recovery-evidence-")), database = new Database(":memory:");
   fixtures.push({ root, database }); initializeSchema(database);
   const runtime = createCoordinatorRuntime(database, root, {}, { version: 5, repositoryRoots: [root], projectReferences: [] });
-  storeWorkItem(database, WorkItemSchema.parse({
+  database.transaction(() => storeWorkItem(database, WorkItemSchema.parse({
     id: workId, projectId: "fixture", repositoryRoot: root, title: "Retained conformance", origin: "CREATED", schemaId: "change-v3",
-    sourcePath: `docs/order/work-items/${workId}/work-request.md`, sourceSha256: hash, derivedFromWorkItemId: null,
+    sourceRevisionId: "artifact_00000000-0000-4000-8000-000000000081", derivedFromWorkItemId: null,
     stage: "R1", status: "ACTIVE", outcome: null, concernIds: [], archived: false, createdAt: time,
-  }));
+  }), { formatVersion: 2, projectId: "fixture", schemaId: "change-v3", title: "Retained conformance", concernIds: [], body: { outcome: "Retained conformance" } }))();
   const original = RunSchema.parse({
     id: rootRunId, workItemId: workId, executionTaskId: null, stage: "R1", mode: "INTERACTIVE", role: "STAGE", triggerEventId: null,
     status: "CANCELLED", attempt: 1, baselineCommit: "0".repeat(40), contextHash: hash, providerSessionId: null,
@@ -42,7 +44,9 @@ const fixture = () => {
   });
   const leaf = RunSchema.parse({ ...original, id: leafRunId, attempt: 2, status: "RUNNING", endedAt: null, providerSessionId: "retained-session" });
   storeRun(database, original); storeRun(database, leaf);
-  storeArtifact(database, ArtifactRefSchema.parse({ id: artifactId, workItemId: workId, repositoryPath: "research.md", role: "R1", authorityLayer: null, sha256: hash, gitCommit: null }));
+  const researchContent = {authorityRefs: [], body: {narrative: "Research"}, formatVersion: 2} as const;
+  const r1 = {id: artifactId, workItemId: workId, role: "R1", sha256: sha256Text(JSON.stringify(researchContent))} as const;
+  database.transaction(() => { storeLifecycleRevision(database, r1, null, researchContent, ["artifact_00000000-0000-4000-8000-000000000081"]); selectLifecycleRevision(database, r1, null); })();
   const originalPayloads: readonly RunEventPayload[] = [
     { tag: "STAGE_STARTED", stage: "R1", mode: "INTERACTIVE", contextHash: hash, entryEventId: startId, initialEntry: true },
     { tag: "STAGE_OUTCOME_PROPOSED", completion: { stage: "R1", outcome: "CONFIRMED" } },

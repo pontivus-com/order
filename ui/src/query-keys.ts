@@ -74,7 +74,6 @@ export const workbenchQueryKeys = {
   workItemRoot: ["workItem"] as const,
   projects: ["projects"] as const,
   workItemSchemas: ["workItemSchemas"] as const,
-  workItemSourceDiagnostics: ["workItemSourceDiagnostics"] as const,
   settingsConfig: ["settings", "config"] as const,
   settingsAgentInstructions: ["settings", "agentInstructions"] as const,
   /**
@@ -91,7 +90,6 @@ export const workbenchQueryKeys = {
   settingsRepositories: ["settings", "repositories"] as const,
   settingsModels: ["settings", "models"] as const,
   workItemSourceRoot: ["workItemSource"] as const,
-  workItemDocumentationGitStatusRoot: ["workItemDocumentationGitStatus"] as const,
   openCodeAccountState: ["openCodeAccountState"] as const,
   lifecycleArtifactsRoot: ["lifecycleArtifacts"] as const,
   signoffPackageRoot: ["signoffPackage"] as const,
@@ -111,7 +109,6 @@ export const workbenchQueryKeys = {
   authorityCurrentness: (workItemId: WorkItemId, stage: WorkItem["stage"], identity: string | null) =>
     ["workItem", workItemId, "authority-currentness", stage, identity] as const,
   workItemSource: (workItemId: WorkItemId) => ["workItemSource", workItemId] as const,
-  workItemDocumentationGitStatus: (workItemId: WorkItemId) => ["workItemDocumentationGitStatus", workItemId] as const,
   workItemsIncludingArchived: ["workItems", "includeArchived"] as const,
   openCodeAccountLogin: (attemptId: OpenCodeAccountLoginAttemptId | null) =>
     ["openCodeAccountLogin", attemptId] as const,
@@ -207,8 +204,6 @@ export const workbenchMutationInvalidationKeys = (workItemId: WorkItemId) =>
     workbenchQueryKeys.lifecycleArtifacts(workItemId),
     workbenchQueryKeys.artifacts(workItemId),
     workbenchQueryKeys.workItemSource(workItemId),
-    workbenchQueryKeys.workItemSourceDiagnostics,
-    workbenchQueryKeys.workItemDocumentationGitStatus(workItemId),
     workbenchQueryKeys.signoffPackage(workItemId),
   ] as const;
 

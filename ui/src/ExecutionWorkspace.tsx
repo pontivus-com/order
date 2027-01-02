@@ -1,4 +1,4 @@
-import { type UseQueryResult, keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, type UseQueryResult, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { executionTaskRuns } from "../../src/core/canonical";
 import type {
@@ -41,7 +41,7 @@ import { WorkbenchTable } from "./primitives/WorkbenchTable.tsx";
 import { invalidateWorkbenchMutation, workbenchQueryKeys } from "./query-keys.ts";
 import { RunEventTimeline } from "./RunEventTimeline.tsx";
 import { type ActivityTimelineViewState, runEventDisposition, runEventPresentation } from "./run-event-presentation.ts";
-import type { SubmittedSaveIdentity } from "./useWorkItemCommands.ts";
+
 import {
   connectivityNoticeRequired,
   type EvidenceSelection,
@@ -308,7 +308,7 @@ export const ExecutionWorkspace = ({
   onReturnToAcceptance?: () => void;
   reviewEvents?: readonly CandidateReviewEvent[];
   onOpenFinding?: (entry: CandidateReviewEvent) => void;
-  onMutationError?: (error: unknown, settled?: boolean, submission?: SubmittedSaveIdentity) => void;
+  onMutationError?: (error: unknown, settled?: boolean) => void;
 }>) => {
   const queryClient = useQueryClient();
 
@@ -947,7 +947,7 @@ export const ExecutionWorkspace = ({
                           onOpenEvidence({
                             kind: "ARTIFACT",
                             artifactId: artifact.id,
-                            label: `${label}: ${artifact.repositoryPath}`,
+                            label: `${label}: ${"repositoryPath" in artifact ? artifact.repositoryPath : artifact.id}`,
                           })
                         }
                       />

@@ -8,6 +8,8 @@ import {
   type ArtifactRef,
   type ArtifactRefId,
   type AuthorityRef,
+  type ExternalArtifactRef,
+  type ProviderProposal,
   type ConcernId,
   type DefaultRuleId,
   defaultRuleIds,
@@ -24,11 +26,11 @@ import {
   type WorkItem,
   type WorkItemDecision,
   type WorkItemId,
-  WorkItemIdSchema,
   type WorkStage,
 } from "./contracts.ts";
 import { stageOrder } from "./lifecycle.ts";
-import { declaredRequirementKeys, projectRequirementOwners, stageTemplateForSchema } from "./work-item-source.ts";
+import { pinnedMarkdownBlocks } from "./markdown-blocks.ts";
+import { decodeLifecycleContent, type R2Body } from "./lifecycle-content.ts";
 
 export type PreSignoffStage = Extract<WorkStage, "R1" | "R2" | "DESIGN" | "PLAN" | "R3">;
 
@@ -52,6 +54,7 @@ export const artifactRoleByStage: Readonly<Record<PreSignoffStage, ArtifactRef["
 };
 
 export const artifactRoleRank: Readonly<Record<ArtifactRef["role"], number>> = {
+  SOURCE: 0,
   R1: 1,
   R2: 2,
   DESIGN: 3,
@@ -71,7 +74,7 @@ export const outputRankByStage: Readonly<Record<PreSignoffStage, number>> = {
 };
 
 export const authorityLayerByManifestLayer: Readonly<
-  Record<ManifestAuthorityLayer, NonNullable<ArtifactRef["authorityLayer"]>>
+  Record<ManifestAuthorityLayer, NonNullable<ExternalArtifactRef["authorityLayer"]>>
 > = {
   p1: "P1",
   p2: "P2",
@@ -89,7 +92,7 @@ export const authorityLayersForStage = (stage: PreSignoffStage): readonly Manife
 
 export const authorityLayerForManifestLayer = (
   layer: ManifestAuthorityLayer,
-): NonNullable<ArtifactRef["authorityLayer"]> => authorityLayerByManifestLayer[layer];
+): NonNullable<ExternalArtifactRef["authorityLayer"]> => authorityLayerByManifestLayer[layer];
 
 export type ExpandedAuthoritySources = Readonly<Record<ManifestAuthorityLayer, readonly RepositoryPath[]>>;
 
@@ -107,6 +110,7 @@ export type ResolvedProjectAuthority = Readonly<{
   fitnessGateIdsByDefaultRuleId: readonly (readonly [DefaultRuleId, readonly GateId[]])[];
   fitnessGateIds: readonly GateId[];
   authorityRefs: readonly (readonly [AuthorityRef, RepositoryPath])[];
+  p3Declarations: readonly Readonly<{ source: RepositoryPath; sha256: Sha256; keys: readonly AuthorityRef[] }>[];
 }>;
 
 const compareGovernanceRules = (left: GovernanceRule, right: GovernanceRule): number =>
@@ -173,10 +177,12 @@ export const explicitAuthorityOrigin = (
 export const selectSignedAuthorityMember = (
   ref: AuthorityRef,
   projectPath: RepositoryPath | undefined,
-  projectLayers: readonly NonNullable<ArtifactRef["authorityLayer"]>[],
+  projectLayers: readonly NonNullable<ExternalArtifactRef["authorityLayer"]>[],
   signed: readonly ArtifactRef[],
 ): ArtifactRef => {
-  const governance = signed.filter((member) => member.role === "GOVERNANCE" && member.authorityLayer !== null);
+  const governance = signed.filter(
+    (member): member is ExternalArtifactRef => member.role === "GOVERNANCE" && member.authorityLayer !== null,
+  );
   const orderRefs = governance.flatMap((member) => (member.orderSource === undefined ? [] : [member.orderSource.ref]));
   const origin = explicitAuthorityOrigin(ref, projectPath, orderRefs);
   const matches = governance.filter((member) =>
@@ -231,6 +237,7 @@ export const resolveProjectAuthority = (
   manifest: ProjectManifest,
   expandedSources: ExpandedAuthoritySources,
   admittedOrderRefs: readonly AuthorityRef[] = [],
+  p3Sources: ReadonlyMap<RepositoryPath, { content: string; sha256: Sha256 }> = new Map(),
 ): ResolvedProjectAuthority => {
   const layers: ResolvedAuthorityLayer[] = projectAuthorityLayers.map((layer) => {
     const supplied = expandedSources[layer];
@@ -312,6 +319,10 @@ export const resolveProjectAuthority = (
     fitnessGateIdsByDefaultRuleId,
     fitnessGateIds: uniqueSorted(fitnessGateIdsByDefaultRuleId.flatMap(([, gateIds]) => gateIds)),
     authorityRefs,
+    p3Declarations: expandedSources.p3.flatMap((source) => {
+      const material = p3Sources.get(source);
+      return material ? [{ source, sha256: material.sha256, keys: provisionKeys(material.content) }] : [];
+    }),
   };
 };
 
@@ -330,6 +341,7 @@ export const projectAuthorityForLayers = (
     extensions: includesP1 ? authority.extensions : [],
     fitnessGateIdsByDefaultRuleId: includesP1 ? authority.fitnessGateIdsByDefaultRuleId : [],
     fitnessGateIds: includesP1 ? authority.fitnessGateIds : [],
+    p3Declarations: included.has("p3") ? authority.p3Declarations : [],
     authorityRefs: authority.authorityRefs.filter(([, path]) => sourcePaths.has(path)),
   };
 };
@@ -357,6 +369,7 @@ export const projectAuthorityForSources = (
     extensions: authority.extensions,
     fitnessGateIdsByDefaultRuleId: authority.fitnessGateIdsByDefaultRuleId,
     fitnessGateIds: authority.fitnessGateIds,
+    p3Declarations: authority.p3Declarations.filter(({ source }) => included.has(source)),
     authorityRefs: authority.authorityRefs.filter(([, path]) => sourcePaths.has(path)),
   };
 };
@@ -366,29 +379,62 @@ export const resolvedAuthoritySourcePaths = (
   layer: ManifestAuthorityLayer,
 ): readonly RepositoryPath[] => authority.layers.find((entry) => entry.layer === layer)?.sources ?? [];
 
-// R2 references identify the exact selected project P3 authority, not any
-// reachable P1-P6 source. Other consumers keep the general resolver.
-export const requireProjectP3AuthorityRefs = (
-  authority: ResolvedProjectAuthority,
-  refs: readonly AuthorityRef[],
-): void => {
-  const selectedP3 = new Set(resolvedAuthoritySourcePaths(authority, "p3"));
+const provisionKeys = (text: string): readonly AuthorityRef[] => {
+  if (!text.includes("order-requirement:")) return [];
+  const blocks = pinnedMarkdownBlocks(text);
+  const keys: AuthorityRef[] = [];
+  for (const [index, block] of blocks.entries()) {
+    if (block.type !== "CommentBlock") continue;
+    const line = text.slice(block.from, block.to);
+    if (!/^<!--\s*order-requirement:/.test(line)) continue;
+    const key = /^<!-- order-requirement:([A-Za-z][A-Za-z0-9._:-]*) -->$/.exec(line)?.[1];
+    const heading = blocks[index - 1];
+    const paragraph = blocks[index + 1];
+    if (
+      !key ||
+      !heading ||
+      !/^ATXHeading[1-6]$/.test(heading.type) ||
+      text.slice(heading.to, block.from) !== "\n" ||
+      paragraph?.type !== "Paragraph" ||
+      !/^\n\n?$/.test(text.slice(block.to, paragraph.from)) ||
+      !text.slice(paragraph.from, paragraph.to).trim()
+    )
+      throw new TypeError("Malformed P3 provision declaration");
+    keys.push(key);
+  }
+  return keys;
+};
+
+const selectedProvision = (authority: ResolvedProjectAuthority, key: AuthorityRef) => {
+  const selected = resolvedAuthoritySourcePaths(authority, "p3");
+  const declarations = authority.p3Declarations.filter(({ keys }) => keys.includes(key));
+  const owner = declarations[0];
+  if (
+    authority.p3Declarations.length !== selected.length ||
+    !owner ||
+    declarations.length !== 1 ||
+    owner.keys.indexOf(key) !== owner.keys.lastIndexOf(key) ||
+    !selected.includes(owner.source)
+  )
+    throw new TypeError("No unique selected P3 declaration for " + key);
+  return owner;
+};
+
+const requireProjectP3AuthorityRefs = (authority: ResolvedProjectAuthority, refs: readonly AuthorityRef[]): void => {
   for (const ref of refs) {
     if (!ref.trim() || ref.startsWith("WF-FR-")) throw new TypeError(`R2 canonical P3 owner is invalid: ${ref}`);
     const declarations = authority.authorityRefs.filter(([id]) => id === ref);
-    if (declarations.length !== 1 || !selectedP3.has(declarations[0]![1]))
+    if (declarations.length !== 1 || declarations[0]![1] !== selectedProvision(authority, ref).source)
       throw new TypeError(`R2 canonical P3 owner is not selected or uniquely resolved: ${ref}`);
   }
 };
 
-const isRequirementSource = (source: string) =>
-  source.endsWith("/requirements.md") && WorkItemIdSchema.safeParse(source.split("/").at(-2)).success;
 const isRegistrationKey = (key: string) => key.length > 0 && !/\s/.test(key) && !key.startsWith("WF-FR-");
 
-const declarationCounts = (content: string, source: RepositoryPath, requirementsPath: RepositoryPath) => {
+const declarationCounts = (content: string) => {
   const counts = new Map<AuthorityRef, number>();
   try {
-    for (const key of declaredRequirementKeys(content, source === requirementsPath || isRequirementSource(source))) {
+    for (const key of provisionKeys(content)) {
       if (isRegistrationKey(key)) counts.set(key, (counts.get(key) ?? 0) + 1);
     }
   } catch (error) {
@@ -398,19 +444,16 @@ const declarationCounts = (content: string, source: RepositoryPath, requirements
   return { counts, error: null };
 };
 
-// The publishing ledger already holds its declaration. A consuming ledger
-// must explicitly name the owner even when the project binding exists.
 const requirementComparison = (
   key: AuthorityRef,
   source: RepositoryPath,
-  requirementsPath: RepositoryPath,
   owners: ReadonlySet<AuthorityRef>,
   bindings: ReadonlyMap<AuthorityRef, RepositoryPath>,
 ) => {
   const bound = bindings.get(key);
   return {
     key,
-    missingRow: source !== requirementsPath && !owners.has(key),
+    missingRow: !owners.has(key),
     missingBinding: bound === undefined,
     ...(bound !== undefined && bound !== source ? { boundElsewhere: bound } : {}),
   };
@@ -421,19 +464,18 @@ const requirementComparison = (
 export const requirementGaps = (
   schemaId: WorkItem["schemaId"],
   stage: "R2" | "R3",
-  requirementsPath: RepositoryPath,
   requirements: string | undefined,
   sources: ReadonlyMap<RepositoryPath, { content: string; sha256: Sha256 }>,
   refs: ProjectManifest["refs"],
 ) => {
-  const template = stageTemplateForSchema(schemaId, "R2");
-  const initial = requirements === undefined || requirements === template;
-  if (initial && stage === "R3") return { error: "R3 requires a populated R2 document" };
+  if (requirements === undefined && stage === "R3") return { error: "R3 requires a selected R2 revision" };
   let owners: Set<AuthorityRef>;
   try {
-    owners = new Set(initial ? [] : projectRequirementOwners(requirements));
+    owners = new Set(
+      requirements === undefined ? [] : requirementOwners(decodeLifecycleContent("R2", schemaId, requirements).body),
+    );
   } catch (error) {
-    if (!(error instanceof TypeError)) throw error;
+    if (!(error instanceof Error)) throw error;
     return { error: error.message };
   }
   const gaps = [];
@@ -441,14 +483,14 @@ export const requirementGaps = (
   const bindings = new Map(Object.entries(refs));
   for (const [source, { content, sha256 }] of sources) {
     if (!source.endsWith(".md")) continue;
-    const { counts, error } = declarationCounts(content, source, requirementsPath);
+    const { counts, error } = declarationCounts(content);
     if (error !== null) {
       sourceErrors.push({ source, sourceSha256: sha256, error });
       continue;
     }
     const candidates = [];
     for (const [key, count] of counts) {
-      const facts = requirementComparison(key, source, requirementsPath, owners, bindings);
+      const facts = requirementComparison(key, source, owners, bindings);
       if (facts.missingRow || facts.missingBinding || facts.boundElsewhere || count > 1)
         candidates.push({ ...facts, ...(count > 1 ? { duplicate: true } : {}) });
     }
@@ -457,89 +499,53 @@ export const requirementGaps = (
   return { gaps, sourceErrors };
 };
 
-// Missing bindings are correctable only when one selected declaration can
-// supply the key. Never guess among conflicting or malformed candidates.
-const missingOwnerBindings = (
-  owners: ReadonlySet<AuthorityRef>,
-  bindings: ReadonlyMap<AuthorityRef, RepositoryPath>,
-  selected: ReadonlySet<RepositoryPath>,
-  declarations?: (source: RepositoryPath) => ReturnType<typeof declarationCounts>,
-) => {
-  const missing = new Map([...owners].filter((key) => !bindings.has(key)).map((key) => [key, 0]));
-  if (!missing.size) return [];
-  if (!declarations) throw new TypeError("Unbound R2 owners: " + [...missing.keys()].join(", "));
-  for (const source of selected) {
-    if (!source.endsWith(".md")) continue;
-    for (const [key, count] of declarations(source).counts) {
-      const prior = missing.get(key);
-      if (prior !== undefined) missing.set(key, prior + count);
-    }
-  }
-  return Array.from(missing, ([key, count]): ReadinessGap => {
-    if (count !== 1) throw new TypeError("No unique selected P3 declaration for " + key);
-    return { owner: "R2", code: "BINDING_REQUIRED", key };
-  });
-};
+export const requirementOwners = (body: R2Body) =>
+  body.requirements.flatMap(({ disposition }) => (disposition.kind === "LOCAL" ? [] : [disposition.authorityRef]));
 
-/** Validate reviewed bindings against the selected authority before adding
- * keys. The shell supplies hashes of the resulting source bytes. */
-export const requireEligibleRegistration = (
+/** Validate proposed and selected R2 with the same policy. Registration can
+ * bind an existing project declaration, never an R2 row. */
+export const admitRequirements = (
   authority: ResolvedProjectAuthority,
-  additions: Registration["additions"],
-  sources: ReadonlyMap<RepositoryPath, { content: string; sha256: Sha256 }>,
-  requirements: string,
-  requirementsPath: RepositoryPath,
+  requirements: R2Body,
+  additions: Registration["additions"] = [],
   collectGaps = false,
-): readonly ReadinessGap[] => {
-  const selected = new Set(resolvedAuthoritySourcePaths(authority, "p3"));
+) => {
   const existing = new Map(authority.authorityRefs);
-  const owners = new Set(projectRequirementOwners(requirements));
+  const owners = new Set(requirementOwners(requirements));
+  for (const { id, disposition } of requirements.requirements)
+    if (
+      disposition.kind === "LOCAL" &&
+      (existing.has(id) || authority.p3Declarations.some(({ keys }) => keys.includes(id)))
+    )
+      throw new TypeError("LOCAL obligation shadows a governed owner: " + id);
   requireProjectP3AuthorityRefs(
     authority,
     [...owners].filter((key) => existing.has(key)),
   );
-  const declarations = new Map<RepositoryPath, ReturnType<typeof declarationCounts>>();
   const missing: ReadinessGap[] = [];
-  const inspect = (source: RepositoryPath) => {
-    const cached = declarations.get(source);
-    if (cached) return cached;
-    const material = sources.get(source);
-    if (!material) throw new TypeError("Missing selected P3 material: " + source);
-    const result = declarationCounts(material.content, source, requirementsPath);
-    declarations.set(source, result);
-    return result;
-  };
-  const requireDeclaration = (key: string, source: RepositoryPath) => {
-    const material = sources.get(source);
-    if (!selected.has(source) || !material) throw new TypeError(`Unselected P3 source for ${key}: ${source}`);
-    if (source === requirementsPath && material.content !== requirements)
-      throw new TypeError(`P3 declaration differs from proposed R2 for ${key}`);
-    const { counts, error } = inspect(source);
-    if (error !== null) throw new TypeError(error);
-    if (counts.get(key) !== 1) throw new TypeError(`Expected one exact declaration of ${key} in ${source}`);
-    return material;
-  };
-  // A publishing R2 may not drop or duplicate a previously registered key.
-  if (selected.has(requirementsPath))
-    for (const [key, source] of existing) if (source === requirementsPath) requireDeclaration(key, source);
   const seen = new Set<string>();
   for (const { key, source, sourceSha256 } of additions) {
     if (seen.has(key) || !isRegistrationKey(key)) throw new TypeError("Invalid or duplicate registration key: " + key);
     seen.add(key);
-    const facts = requirementComparison(key, source, requirementsPath, owners, existing);
+    const facts = requirementComparison(key, source, owners, existing);
     if (facts.boundElsewhere) throw new TypeError("Registration would remap " + key);
-    if (requireDeclaration(key, source).sha256 !== sourceSha256)
+    const declaration = selectedProvision(authority, key);
+    if (declaration.source !== source || declaration.sha256 !== sourceSha256)
       throw new TypeError(`Registration source changed for ${key}: ${source}`);
     if (facts.missingRow) missing.push({ owner: "R2", code: "ROW_REQUIRED", key });
     existing.set(key, source);
   }
-  missing.push(...missingOwnerBindings(owners, existing, selected, collectGaps ? inspect : undefined));
+  for (const key of owners) {
+    if (existing.has(key)) continue;
+    selectedProvision(authority, key);
+    missing.push({ owner: "R2", code: "BINDING_REQUIRED", key });
+  }
   if (!collectGaps && missing.length) throw new TypeError(missing.map(({ code, key }) => code + ": " + key).join(", "));
-  return missing;
+  return { owners: [...owners], gaps: missing };
 };
 
 const manifestLayerForAuthorityLayer = (
-  authorityLayer: ArtifactRef["authorityLayer"],
+  authorityLayer: ExternalArtifactRef["authorityLayer"],
 ): ManifestAuthorityLayer | null => {
   switch (authorityLayer) {
     case "P1":
@@ -575,15 +581,36 @@ export const permanentAuthorityProposalLayerIsAdmitted = (
 
 export const permanentAuthorityProposalIsAdmitted = (
   stage: PreSignoffStage,
-  proposal: Pick<
-    Extract<RunEventPayload, { tag: "ARTIFACT_PROPOSAL_CREATED" }>,
-    "role" | "authorityLayer" | "targetPath"
-  >,
+  proposal:
+    | Pick<Extract<RunEventPayload, { tag: "ARTIFACT_PROPOSAL_CREATED" }>, "role" | "authorityLayer" | "target">
+    | ProviderProposal,
   authority: ResolvedProjectAuthority,
 ): boolean => {
   if (!permanentAuthorityProposalLayerIsAdmitted(stage, proposal)) return false;
   const layer = manifestLayerForAuthorityLayer(proposal.authorityLayer);
-  return layer !== null && resolvedAuthoritySourcePaths(authority, layer).includes(proposal.targetPath);
+  const target = "target" in proposal ? proposal.target : proposal;
+  if (
+    !("targetPath" in target) ||
+    !target.targetPath ||
+    layer === null ||
+    !resolvedAuthoritySourcePaths(authority, layer).includes(target.targetPath)
+  )
+    return false;
+  if (layer !== "p3") return true;
+  const prior = authority.p3Declarations.find(({ source }) => source === target.targetPath);
+  if (!prior) return false;
+  try {
+    const keys = provisionKeys(target.content);
+    if (keys.length !== new Set(keys).size || prior.keys.some((key) => !keys.includes(key))) return false;
+    return (
+      !authority.p3Declarations.some(
+        ({ source, keys: other }) => source !== prior.source && other.some((key) => keys.includes(key)),
+      ) && !authority.authorityRefs.some(([key, source]) => source !== prior.source && keys.includes(key))
+    );
+  } catch (error) {
+    if (error instanceof TypeError) return false;
+    throw error;
+  }
 };
 
 export const artifactRoleForStage = (stage: PreSignoffStage): ArtifactRef["role"] => artifactRoleByStage[stage];
@@ -595,7 +622,7 @@ export type StageConformanceEvaluation =
 export const evaluateStageConformance = (
   stage: PreSignoffStage,
   workItemId: WorkItemId,
-  expectedRepositoryPath: RepositoryPath,
+  selectedId: ArtifactRefId | null,
   outputs: readonly ArtifactRef[],
 ): StageConformanceEvaluation => {
   if (outputs.length !== 1) {
@@ -614,12 +641,8 @@ export const evaluateStageConformance = (
       summary: `stage output role ${output.role} does not match ${stage}`,
     };
   }
-  if (output.repositoryPath !== expectedRepositoryPath) {
-    return {
-      tag: "FAIL",
-      summary: `stage output path ${output.repositoryPath} is not the canonical path ${expectedRepositoryPath}`,
-    };
-  }
+  if (output.id !== selectedId || "repositoryPath" in output)
+    return { tag: "FAIL", summary: "Stage output revision is no longer selected" };
   return { tag: "PASS", output };
 };
 
@@ -631,7 +654,8 @@ export const priorStagesForStage = (stage: PreSignoffStage): readonly PreSignoff
 };
 
 export const stageContextIncludesArtifact = (stage: PreSignoffStage, artifact: Pick<ArtifactRef, "role">): boolean =>
-  artifactRoleRank[artifact.role] > 0 && artifactRoleRank[artifact.role] <= outputRankByStage[stage];
+  artifact.role === "SOURCE" ||
+  (artifactRoleRank[artifact.role] > 0 && artifactRoleRank[artifact.role] <= outputRankByStage[stage]);
 
 export const deduplicateArtifacts = (
   artifacts: readonly ArtifactRef[],
@@ -735,9 +759,7 @@ export const resolveApplicableArtifactIds = (
     ...repositoryEvidenceArtifactIds,
   ]);
 
-export const materialIdentity = (
-  value: Pick<ArtifactRef, "repositoryPath" | "role" | "authorityLayer" | "sha256" | "orderSource">,
-): string => canonicalJson(currentArtifactIdentity(value));
+export const materialIdentity = (value: ArtifactRef): string => canonicalJson(currentArtifactIdentity(value));
 
 // A fresh closure has no differences. Duplicate identities on either side
 // remain invalid even if their bytes match. Keep removed members for routing.

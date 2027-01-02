@@ -120,7 +120,7 @@ A verified candidate means the exact authorized task was still valid against the
 | **Investigation / audit complete** | The requested analysis completed without manufacturing remediation work. |
 | **Blocked / returned upstream** | A material requirement, design, authority, readiness, or validation issue must be resolved at its owning stage. |
 
-Order stops at the verified result boundary. It does not automatically commit implementation or candidate changes, push, merge, deploy, or mutate production as part of v1. Explicit operator-triggered WorkItem documentation Git commits remain a governed documentation capability, not delivery automation.
+Order stops at the verified result boundary. It does not automatically commit implementation or candidate changes, push, merge, deploy, or mutate production as part of v1. Order stores WorkItems and immutable lifecycle revisions in SQLite. Project Git retains code, project authority and the baseline for each approved package.
 
 ## Quick start
 
@@ -152,7 +152,7 @@ To deliberately change the selected model or filesystem roots later:
 order setup --reconfigure
 ```
 
-`install.sh` starts the installer from a checkout or release. It installs the bundled application, private Bun and the selected OpenCode executable under `~/.local/share/pontivus-order` and exposes `~/.local/bin/order`. Set `PONTIVUS_ORDER_STATE_ROOT` to override the state root. Keep the release archive for offline conversion. Its standalone converter is `tools/bin/convert-work-items.js`.
+`install.sh` starts the installer from a checkout or release. It installs the bundled application, private Bun and the selected OpenCode executable under `~/.local/share/pontivus-order` and exposes `~/.local/bin/order`. Set `PONTIVUS_ORDER_STATE_ROOT` to override the state root.
 
 Useful operator commands include:
 
@@ -165,6 +165,19 @@ order provider login <provider>
 The guided installation manages the user-level `pontivus-order.service`; `order status` remains the supported health check.
 
 Normal installation and update consume the certified Order-owned release bundle rather than arbitrary `master`. See the [public repository delivery and release standard](docs/governance/repository-delivery.md).
+
+### Offline recovery in 0.6.0
+
+Keep predecessor state roots separate. Order 0.6.0 requires a current SQLite database and does not import repository WorkItem files or convert earlier databases.
+
+Stop the Order service and any foreground daemon before either command. Choose new absolute paths outside the state root and project repositories. Keep the bundle private because it contains account state, evidence and historical Git objects.
+
+```bash
+order backup --destination "$HOME/order-backup"
+order restore --bundle "$HOME/order-backup" --state-root "$HOME/order-restored"
+```
+
+Use a bundle only after backup reports `COMPLETE`. Restore verifies the bundle and creates an isolated state root. It leaves the service stopped and its configuration unchanged. After restore reports `COMPLETE`, explicitly select the restored root before starting Order against it.
 
 ## Work from one place
 

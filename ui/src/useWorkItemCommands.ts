@@ -1,30 +1,19 @@
 import type { QueryClient } from "@tanstack/react-query";
 
 import type {
-  ArtifactRef,
-  ProjectId,
   ReconcileWorkItemAuthority,
-  ReconcileWorkItemSourcesCommand,
   ResumeWorkItem,
   RunEvent,
-  Sha256,
   StartWorkItemRun,
   WorkItem,
-  WorkItemId,
-  WorkItemSourceDiagnostic,
 } from "../../src/core/contracts.ts";
-import type { SettledStageWriteFence } from "../../src/core/stage-admission";
 import {
   InstallationReadinessBlockerSchema,
   ProjectProductiveReadinessBlockerSchema,
 } from "../../src/core/contracts.ts";
 import * as api from "./http.ts";
 import { invalidateWorkbenchMutation, mergeRunEvents, workbenchQueryKeys } from "./query-keys.ts";
-import {
-  installationReadinessBlockerText,
-  readinessRecoveryDestination,
-  sourceDiagnosticsForWorkItem,
-} from "./workbench-presentation.ts";
+import { installationReadinessBlockerText, readinessRecoveryDestination } from "./workbench-presentation.ts";
 
 export const workItemReadinessRecovery = (workItem: WorkItem, error: unknown) => {
   if (!api.isOrderHttpRequestFailure(error)) return null;
@@ -72,79 +61,22 @@ export const createWorkItemRefreshCommand = ({
   return { refreshWorkbenchMutation, invalidate };
 };
 
-/**
- * Internal (non-wire) identity of one exact document-save submission, captured
- * by the submitting caller at submit time and retained through the readback.
- * It is never sent to or returned by the daemon; no request contract changes.
- *
- * Object identity distinguishes two attempts with identical fields.
- */
-export type SubmittedSaveIdentity = Readonly<{
-  projectId: ProjectId;
-  workItemId: WorkItemId;
-  repositoryRoot: WorkItem["repositoryRoot"];
-  target: Readonly<{
-    role: "SOURCE" | ArtifactRef["role"];
-    path: string;
-    artifactId: ArtifactRef["id"] | null;
-  }>;
-  baseSha256: Sha256;
-  markdown: string;
-  sourceMarkdown: string | null;
-  writeFence: SettledStageWriteFence | null;
-  sourcePath: WorkItem["sourcePath"];
-}>;
-
 export const createWorkItemMutationReporter =
   ({
-    workItem,
     selectedWorkItemUpdatedAt,
     observationVersion,
     mutationConflictObservation,
     mutationConflictWorkItemUpdatedAt,
-    setSourceSettlement,
     setMutationConflict,
   }: Readonly<{
-    workItem: WorkItem;
     selectedWorkItemUpdatedAt: number;
     observationVersion: string;
     mutationConflictObservation: { current: string | null };
     mutationConflictWorkItemUpdatedAt: { current: number | null };
-    setSourceSettlement: (diagnostic: WorkItemSourceDiagnostic | null) => void;
     setMutationConflict: (conflict: boolean) => void;
   }>) =>
-  /**
-   * `settled` may be true only when a caller has proved the exact submitted
-   * request's canonical readback — never from invalidation completion. It
-   * defaults to false, so an unproved/unreported settlement (including a §34.5
-   * SOURCE_SETTLEMENT_REQUIRED, which is PENDING custody) is never interpreted
-   * into workflow-authority state by P3.
-   *
-   * `submission` is the caller-captured submit-time identity. When supplied it
-   * fences the interpretation against the exact request; when absent (the
-   * non-document mutation configs) the diagnostic is matched against the
-   * current WorkItem as before. The reporter never decides settlement itself.
-   */
-  (error: unknown, settled = false, submission?: SubmittedSaveIdentity): void => {
-    // An unproved readback is never interpreted into workflow-authority state.
+  (error: unknown, settled = false): void => {
     if (!settled) return;
-    if (
-      submission !== undefined &&
-      (submission.projectId !== workItem.projectId ||
-        submission.workItemId !== workItem.id ||
-        submission.repositoryRoot !== workItem.repositoryRoot ||
-        submission.sourcePath !== workItem.sourcePath)
-    )
-      return;
-    const diagnostic = api.sourceSettlementDiagnostic(error);
-    if (
-      diagnostic !== null &&
-      diagnostic.projectId === workItem.projectId &&
-      diagnostic.workItemId === workItem.id &&
-      diagnostic.path === workItem.sourcePath
-    ) {
-      setSourceSettlement(diagnostic);
-    }
     if (!api.isCurrentStateConflict(error)) return;
     mutationConflictObservation.current = observationVersion;
     mutationConflictWorkItemUpdatedAt.current = selectedWorkItemUpdatedAt;
@@ -170,16 +102,11 @@ export const createTitleMutationConfig = ({
   reportMutationError: (error: unknown, settled?: boolean) => void;
 }>) => ({
   mutationFn: (command: import("../../src/core/contracts.ts").UpdateWorkItemTitle) => {
-    if (documentMutationsDisabled || command.expectedSourceSha256 !== workItem.sourceSha256)
+    if (documentMutationsDisabled || command.expectedSourceRevisionId !== workItem.sourceRevisionId)
       throw new TypeError("work item title authoring is not currently admitted against the loaded source");
     return api.updateWorkItemTitle(workItem.id, command);
   },
-  onSuccess: async (result: { tag: string }) => {
-    if (result.tag === "STALE") {
-      setTitleError("The WorkItem source changed. Reload the current title before editing again.");
-      await invalidate();
-      return;
-    }
+  onSuccess: async () => {
     setTitleEditing(false);
     setTitleError(null);
     await invalidate();
@@ -194,7 +121,6 @@ export const createTitleMutationConfig = ({
 export const createArchiveMutationConfig = ({
   workItem,
   mutationsDisabled,
-  sourceSettlement,
   setConfirmArchive,
   invalidate,
   reportMutationError,
@@ -202,14 +128,13 @@ export const createArchiveMutationConfig = ({
 }: Readonly<{
   workItem: WorkItem;
   mutationsDisabled: boolean;
-  sourceSettlement: import("../../src/core/contracts.ts").WorkItemSourceDiagnostic | null;
   setConfirmArchive: (confirm: import("../../src/core/contracts.ts").SetWorkItemArchived | null) => void;
   invalidate: () => Promise<void>;
   reportMutationError: (error: unknown, settled?: boolean) => void;
   onBack: () => void;
 }>) => ({
   mutationFn: (command: import("../../src/core/contracts.ts").SetWorkItemArchived) => {
-    if (mutationsDisabled || sourceSettlement !== null || command.expectedArchived !== workItem.archived)
+    if (mutationsDisabled || command.expectedArchived !== workItem.archived)
       throw new TypeError("workflow observation, archive identity or source settlement is unresolved");
     return api.setWorkItemArchived(workItem.id, command);
   },
@@ -222,7 +147,6 @@ export const createArchiveMutationConfig = ({
     // Interpret the classified failure only after canonical re-read settles.
     await invalidate();
     reportMutationError(error, true);
-    if (api.sourceSettlementDiagnostic(error) !== null) setConfirmArchive(null);
   },
 });
 
@@ -307,109 +231,21 @@ export const createResumeMutationConfig = ({
 export const createReconcileAuthorityMutationConfig = ({
   workItem,
   canReconcile,
-  sourceCommand,
-  sourceSettlement,
   authorityCommand,
-  titleMutation,
-  archiveMutation,
-  setTitleEditing,
-  setTitleError,
-  setConfirmArchive,
-  setSourceSettlement,
   invalidate,
   reportMutationError,
 }: Readonly<{
   workItem: WorkItem;
   canReconcile: boolean;
-  sourceCommand: ReconcileWorkItemSourcesCommand | null;
-  sourceSettlement: import("../../src/core/contracts.ts").WorkItemSourceDiagnostic | null;
   authorityCommand: ReconcileWorkItemAuthority | null;
-  titleMutation: {
-    error: unknown;
-    variables: import("../../src/core/contracts.ts").UpdateWorkItemTitle | undefined;
-    reset: () => void;
-  };
-  archiveMutation: {
-    error: unknown;
-    variables: import("../../src/core/contracts.ts").SetWorkItemArchived | undefined;
-    reset: () => void;
-  };
-  setTitleEditing: (editing: boolean) => void;
-  setTitleError: (error: string | null) => void;
-  setConfirmArchive: (confirm: import("../../src/core/contracts.ts").SetWorkItemArchived | null) => void;
-  setSourceSettlement: (diagnostic: import("../../src/core/contracts.ts").WorkItemSourceDiagnostic | null) => void;
   invalidate: () => Promise<void>;
   reportMutationError: (error: unknown, settled?: boolean) => void;
 }>) => ({
-  mutationFn: async (): Promise<WorkItemSourceDiagnostic | null> => {
-    if (!canReconcile) {
-      throw new TypeError("workflow observation is not ready for reconciliation");
-    }
-    if (sourceCommand !== null) {
-      const result =
-        "expectedSaveRequestEventId" in sourceCommand
-          ? await api.reconcileStageSave(sourceCommand.workItemId, sourceCommand.expectedSaveRequestEventId)
-          : await api.reconcileProjectSources(workItem.projectId, workItem.repositoryRoot);
-      if (sourceSettlement !== null) {
-        const current = await api.readReconciledWorkItem(
-          workItem.projectId,
-          workItem.id,
-          workItem.sourcePath,
-          workItem.repositoryRoot,
-        );
-        if (
-          current === null ||
-          current.sourcePath !== sourceSettlement.path ||
-          sourceDiagnosticsForWorkItem(current, result.diagnostics).length > 0
-        ) {
-          throw new TypeError("Source settlement remains unresolved after exact reconciliation");
-        }
-        if (api.sourceSettlementDiagnostic(titleMutation.error) !== null && titleMutation.variables !== undefined) {
-          if (current.title === titleMutation.variables.title) {
-            setTitleEditing(false);
-            setTitleError(null);
-            titleMutation.reset();
-          } else {
-            setTitleError(
-              "Source reconciled, but the submitted title is not the current title. Discard the retained edit before editing again.",
-            );
-          }
-        }
-        if (
-          api.sourceSettlementDiagnostic(archiveMutation.error) !== null &&
-          archiveMutation.variables !== undefined &&
-          current.archived === archiveMutation.variables.archived
-        )
-          archiveMutation.reset();
-        setConfirmArchive(null);
-        return sourceSettlement;
-      }
-      return null;
-    }
-    if (authorityCommand !== null) {
-      await api.reconcileWorkItemAuthority(workItem.id, authorityCommand);
-      return null;
-    }
-    throw new TypeError("no stale authority owner is available for reconciliation");
+  mutationFn: async () => {
+    if (!canReconcile || !authorityCommand) throw new TypeError("Authority recheck is unavailable");
+    await api.reconcileWorkItemAuthority(workItem.id, authorityCommand);
   },
-  onSuccess: async (result: WorkItemSourceDiagnostic | null) => {
-    await invalidate();
-    if (result === null) return;
-    // The mutation response is not itself a settled projection. Release the
-    // retained diagnostic only after refreshed source identity and the
-    // diagnostic register both prove convergence for this exact WorkItem.
-    const [current, diagnostics] = await Promise.all([
-      api.readReconciledWorkItem(workItem.projectId, workItem.id, workItem.sourcePath, workItem.repositoryRoot),
-      api.listWorkItemSourceDiagnostics(),
-    ]);
-    if (
-      current !== null &&
-      current.sourcePath === result.path &&
-      sourceDiagnosticsForWorkItem(current, diagnostics).length === 0
-    ) {
-      setSourceSettlement(null);
-    }
-  },
+  onSuccess: invalidate,
   onError: async (error: unknown) => {
     // Interpret the classified failure only after canonical re-read settles.
     await invalidate();

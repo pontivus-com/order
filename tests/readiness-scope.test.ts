@@ -1,13 +1,14 @@
 import { expect, test } from "bun:test";
 import { expect as observe } from "@playwright/test";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { canonicalJson } from "../src/core/canonical.ts";
-import type { AdmittedArtifactProposalTuple, ArtifactProposalCreatedContent } from "../src/core/contracts.ts";
+import type { ProviderProposal } from "../src/core/contracts.ts";
+import { selectedLifecycleRevision } from "../src/shell/lifecycle-revisions.ts";
+import { lifecycleSchemas } from "../src/core/lifecycle-content.ts";
 import { admitSignedTaskBlockForSchema, parseSignedTaskBlockFromPlan, signedOperationCarrierIsAdmitted } from "../src/core/execution.ts";
 import { submitReadinessRepair } from "../src/daemon/stage-settlement.ts";
 import { submitStageDecision } from "../src/daemon/stage.ts";
-import { sha256Text } from "../src/shell/runtime.ts";
 import { loadApprovalsForWorkItem, loadRunEvents, loadRunsForWorkItem, loadWorkItem, loadWorkItemDecisions } from "../src/shell/sqlite.ts";
 import { fixture, journeyReply } from "./workflow-browser-journey.test.ts";
 import { reachReadiness } from "./stage-readiness-repair.test.ts";
@@ -15,40 +16,41 @@ import { reachReadiness } from "./stage-readiness-repair.test.ts";
 const request = "Review the records retention procedure. Do not delete records.";
 const report = "Also deliver a readiness report in uat-output.txt containing ready.";
 const procedure = "Before disposal verify retention dates. After disposal verify the audit log.";
-const clean = "No current findings. You can continue the conversation.";
 
 const review = async (intent: string) => {
   const f = await fixture(false,intent), {runtime,item} = f, db = runtime.database, prompts:string[]=[];
-  expect(readFileSync(join(item.repositoryRoot,item.sourcePath),"utf8").includes(intent)).toBe(true);
+  expect(selectedLifecycleRevision(db,item.id,"SOURCE")?.content.body).toMatchObject({outcome:intent});
   f.installReply((turn,context)=>{
-    const [p,...rest] = journeyReply(runtime,item,turn,context) as [ArtifactProposalCreatedContent,...unknown[]];
+    const [p,...rest] = journeyReply(runtime,item,turn,context) as [ProviderProposal,...unknown[]];
     if (p.role==="PLAN") return [{...p,content:p.content.replace("Create uat-output.txt containing ready","Delete expired records")},...rest];
     if (p.role!=="R3") return [p,...rest];
-    prompts.push(context.prompt);
-    if (prompts.length>1) return [p,...rest];
-    const tuple = JSON.parse(context.prompt.match(/^- (\{.*"editBases":.*\})$/m)![1]!) as AdmittedArtifactProposalTuple;
-    const base = tuple.editBases!.find(b=>b.owner==="PLAN")!;
-    const prior = readFileSync(join(item.repositoryRoot,base.targetPath),"utf8");
-    const draft = prior.replace(" -->",", FR-01 -->");
-    const corrected = intent===request ? draft.replace(/^\{"version":1,.*$/m,'{"version":1,"tasks":[]}')
-      : draft.replace("Delete expired records","Create uat-output.txt containing ready");
-    const content = p.content.replace(clean,"Remove unauthorized deletion and document verification timing.");
-    const edits = [{...base,content:corrected+procedure+"\n"}];
-    const deviations = [{owner:"PLAN",passage:"Delete expired records"}];
+    const doc=JSON.parse(p.content), check=doc.body.checks[0], only=intent===request;
+    if(prompts.push(context.prompt)>1){
+      if(only) check.subjects=check.subjects.filter((s:{kind:string})=>s.kind!=="TASK");
+      return [{...p,content:canonicalJson(doc)},...rest];
+    }
+    const prior=selectedLifecycleRevision(db,item.id,"PLAN")!, plan=lifecycleSchemas.PLAN.parse(prior.content);
+    const base={owner:"PLAN",artifactRefId:prior.ref.id,baseSha256:prior.ref.sha256};
+    const body=only?{taskBlock:{version:1,tasks:[]},coverage:[{kind:"DOCUMENT_ONLY",requirementId:"RQ-01",reason:procedure}]}:
+      {...plan.body,taskBlock:{version:1,tasks:[{...plan.body.taskBlock.tasks[0],objective:"Create uat-output.txt containing ready"}]}};
+    const edits=[{...base,content:canonicalJson({...plan,body:{...body,narrative:procedure}})}];
+    const evidence=only?{kind:"STRUCTURAL",target:{owner:"PLAN",key:"PLAN",field:"taskBlock"}}:{kind:"TEXT",locations:[
+      {...base,start:0,end:22,path:[{field:"body"},{field:"taskBlock"},{field:"tasks"},{taskId:"uat-task"},{field:"objective"}]}]};
+    check.findingIds=["F1"]; doc.body.findings=[{id:"F1",owner:"PLAN",explanation:"Remove unauthorized deletion.",evidence}];
+    const content=canonicalJson(doc), deviations=only?[]:[{owner:"PLAN",passage:"Delete expired records"}];
     return [{...p,content,scopeEvidence:{...p.scopeEvidence!,deviations},assessment:{result:"FINDINGS",edits}},...rest];
   });
-  const run = await reachReadiness({...f,item});
-  return {runtime,item,db,run,prompts,page:f.page,origin:f.origin};
+  return {...f,db,prompts,run:await reachReadiness(f)};
 };
 
 const accept = async ({runtime,item,db,run}: Awaited<ReturnType<typeof review>>) => {
   const events = loadRunEvents(db,run.id);
   const proposal = events.find(e=>e.event.tag==="ARTIFACT_PROPOSAL_CREATED");
-  if (!proposal) throw Error("No scope correction offered: "+JSON.stringify(events.at(-1)?.event));
+  if (proposal?.event.tag!=="ARTIFACT_PROPOSAL_CREATED"||!proposal.event.assessment) throw Error("No scope correction offered: "+JSON.stringify(events.at(-1)?.event));
   return submitReadinessRepair(runtime,item.id,{
-    expectedStage:"R3",expectedRunId:run.id,expectedSourceSha256:item.sourceSha256,
+    expectedStage:"R3",expectedRunId:run.id,expectedSourceRevisionId:item.sourceRevisionId,
     expectedRunEventSequence:events.at(-1)!.sequence,expectedDecisionSequence:loadWorkItemDecisions(db,item.id).length,
-    proposalEventId:proposal.id,revisionSha256:sha256Text(canonicalJson(proposal.event))
+    proposalEventId:proposal.id,reviewRevisionId:proposal.event.assessment.reviewRevisionId
   });
 };
 
@@ -63,14 +65,14 @@ test("R3-DOCUMENT-REVIEW",async()=>{
   const clear=events().find(e=>e.event.tag==="ARTIFACT_PROPOSAL_CREATED")!;
   expect(clear.event).toMatchObject({assessment:{result:"CLEAR"}});
   expect(prompts.map(prompt=>prompt.includes(request))).toEqual([true,true]);
-  const text=readFileSync(join(item.repositoryRoot,"docs/order/work-items",item.id,"implementation-plan.md"),"utf8");
+  const text=canonicalJson(selectedLifecycleRevision(db,item.id,"PLAN")!.content);
   expect(text).toContain(procedure); expect(text).not.toContain("Delete expired records");
   expect(parseSignedTaskBlockFromPlan(new TextEncoder().encode(text)).tasks).toEqual([]);
   await f.page.goto(f.origin+"/?workItem="+item.id);
   await observe(f.page.getByText("current Change/Defect PLAN requires at least one signed task",{exact:true})).toBeVisible({timeout:10000});
   await observe(f.page.getByTestId("stage-decision-accept")).toBeDisabled();
   await expect(submitStageDecision(f.runtime,item.id,{
-    expectedStage:"R3",expectedApprovalId:null,expectedRunId:clear.runId,expectedSourceSha256:item.sourceSha256,
+    expectedStage:"R3",expectedApprovalId:null,expectedRunId:clear.runId,expectedSourceRevisionId:item.sourceRevisionId,
     expectedDecisionSequence:loadWorkItemDecisions(db,item.id).length,expectedRunEventSequence:events().at(-1)!.sequence,
     decision:{tag:"ACCEPT",completion:{stage:"R3",outcome:"READY_FOR_SIGNOFF"},target:{tag:"PROPOSAL",proposalEventId:clear.id}}
   })).rejects.toThrow(/at least one signed task/);
@@ -92,7 +94,7 @@ test("R3-MIXED-SCOPE",async()=>{
   const intent=request+" "+report;
   const f=await review(intent), {item,db,prompts}=f;
   await accept(f);
-  const bytes=readFileSync(join(item.repositoryRoot,"docs/order/work-items",item.id,"implementation-plan.md"));
+  const bytes=Buffer.from(canonicalJson(selectedLifecycleRevision(db,item.id,"PLAN")!.content));
   expect(bytes.toString()).toContain(procedure);
   const {tasks}=parseSignedTaskBlockFromPlan(bytes);
   expect(tasks).toHaveLength(1);

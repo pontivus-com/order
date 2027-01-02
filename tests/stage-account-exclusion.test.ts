@@ -29,11 +29,11 @@ const fixture = (status: "RUNNING" | "WAITING_FOR_INPUT", held: boolean) => {
   resources.push({ root, database });
   initializeSchema(database);
   const runtime = createCoordinatorRuntime(database, root, {}, { version: 5, repositoryRoots: [root], projectReferences: [] });
-  storeWorkItem(database, WorkItemSchema.parse({
+  database.transaction(() => storeWorkItem(database, WorkItemSchema.parse({
     id: workId, projectId: "fixture", repositoryRoot: root, title: "Account exclusion", origin: "CREATED", schemaId: "change-v3",
-    sourcePath: `docs/order/work-items/${workId}/work-request.md`, sourceSha256: hash, derivedFromWorkItemId: null,
+    sourceRevisionId: "artifact_00000000-0000-4000-8000-000000000081", derivedFromWorkItemId: null,
     stage: "R1", status: held ? "BLOCKED" : "ACTIVE", outcome: null, concernIds: [], archived: false, createdAt: time,
-  }));
+  }), { formatVersion: 2, projectId: "fixture", schemaId: "change-v3", title: "Account exclusion", concernIds: [], body: { outcome: "Account exclusion" } }))();
   storeRun(database, RunSchema.parse({
     id: runId, workItemId: workId, executionTaskId: null, stage: "R1", mode: "INTERACTIVE", role: "STAGE", triggerEventId: null,
     status, attempt: 1, baselineCommit: "a".repeat(40), contextHash: hash, providerSessionId: null, terminalClassification: null,

@@ -20,7 +20,7 @@ const receive = async (text: string) => {
   }, { preconnect: api.preconnect });
   try {
     await submitStageDecision(runtime, item.id, { expectedStage: "IDEA", expectedDecisionSequence: 0,
-      expectedSourceSha256: item.sourceSha256, expectedApprovalId: null, expectedRunId: null,
+      expectedSourceRevisionId: item.sourceRevisionId, expectedApprovalId: null, expectedRunId: null,
       expectedRunEventSequence: 0, decision: { tag: "START_RESEARCH" } });
     const run = loadRunsForWorkItem(runtime.database, item.id)[0]!;
     await runtime.stageTurnTasks.get(run.id);

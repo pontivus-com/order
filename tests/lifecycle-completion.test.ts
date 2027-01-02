@@ -17,7 +17,7 @@ const reached = ["R1", "R2", "DESIGN", "PLAN", "R3"] as const;
 
 const work = (stage: WorkItem["stage"], schemaId: WorkItem["schemaId"] = "change-v3"): WorkItem => ({
   id: workId, projectId: "project", repositoryRoot: "/tmp/order-project", title: "Targeted lifecycle", origin: "operator",
-  schemaId, sourcePath: `docs/order/work-items/${workId}/work-request.md`, sourceSha256: hash, derivedFromWorkItemId: null,
+  schemaId, sourceRevisionId: "artifact_00000000-0000-4000-8000-000000000002", derivedFromWorkItemId: null,
   stage, status: stage === "COMPLETE" ? "COMPLETE" : "ACTIVE", outcome: stage === "COMPLETE" ? "CANDIDATE_DONE" : null,
   concernIds: [], archived: false, createdAt: time,
 });
@@ -30,8 +30,7 @@ const facts = (schemaId: WorkItem["schemaId"], completion: StageCompletion): Sta
     providerSessionId: null, terminalClassification: null, startedAt: time, endedAt: null,
   };
   const artifact: ArtifactRef = {
-    id: artifactId, workItemId: workId, repositoryPath: "docs/stage.md", role: completion.stage,
-    authorityLayer: null, sha256: hash, gitCommit: null,
+    id: artifactId, workItemId: workId, role: completion.stage, sha256: hash,
   };
   const events: RunEvent[] = [
     { id: startId, runId, sequence: 1, occurredAt: time, event: { tag: "STAGE_STARTED", stage: completion.stage, mode: "INTERACTIVE", contextHash: hash, entryEventId: startId, initialEntry: true } },

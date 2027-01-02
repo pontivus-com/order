@@ -1,3 +1,4 @@
+import {storeLifecycleRevision, selectedLifecycleRevision} from "../src/shell/lifecycle-revisions.ts";
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
@@ -7,14 +8,13 @@ import { dirname, join } from "node:path";
 import { selectProjectEffectiveMethod } from "../src/core/agent-instructions.ts";
 import { RunEventSchema, RunSchema, WorkItemSchema, type RunEventPayload } from "../src/core/contracts.ts";
 import { ordinaryStageStartIsAdmitted } from "../src/core/stage-admission.ts";
-import { renderWorkItemSourceMarkdown, stageTemplateForSchema } from "../src/core/work-item-source.ts";
 import { stopCoordinatorScheduler } from "../src/daemon/coordinator.ts";
 import { reconcilePendingArtifactProposals } from "../src/daemon/proposal-publication.ts";
 import { recordInstructionBinding, toProjectMethod } from "../src/daemon/instruction-binding.ts";
 import { cancelRun } from "../src/daemon/run-control.ts";
 import { createCoordinatorRuntime, type CoordinatorRuntime } from "../src/daemon/runtime.ts";
 import { startStageRun, submitRunInput, submitStageDecision } from "../src/daemon/stage.ts";
-import { saveWorkItemSourceBody } from "../src/daemon/work-item-source.ts";
+import { saveWorkItemSource } from "../src/daemon/work-item-source.ts";
 import { readAgentInstructionsState, writeAgentInstructionsExpected } from "../src/shell/agent-instructions-config.ts";
 import { writeOrderConfig } from "../src/shell/config.ts";
 import { sha256Text } from "../src/shell/runtime.ts";
@@ -60,16 +60,17 @@ const fixture = () => {
   const runtime = createCoordinatorRuntime(database, state, { PATH: process.env.PATH, PONTIVUS_ORDER_OPENCODE_BIN: "/home/vagrant/.opencode/bin/opencode" }, writeOrderConfig(state, { version: 5, repositoryRoots: [repositoryRoot], projectReferences: [] })); fixtures.push({ root, runtime });
   const shipped = readAgentInstructionsState(state), instructions = writeAgentInstructionsExpected(state, shipped.sha256, { ...shipped.configuration, projectSettings: [{ projectId: "fixture", repositoryRoot, defaultModel: { providerID: "fixture", id: "fixture" }, assignmentOverrides: [], assignmentModels: [], promptOverrides: [], skillOverrides: [] }] });
   if (instructions === null) throw new Error("fixture instruction CAS failed");
-  const markdown = renderWorkItemSourceMarkdown({ formatVersion: 1, id: workId, projectId: "fixture", concernIds: [], schemaId: "change-v3" }, "Accepted research");
-  const sourcePath = `docs/order/work-items/${workId}/work-request.md`, source = join(repositoryRoot, sourcePath); mkdirSync(dirname(source), { recursive: true }); writeFileSync(source, markdown);
-  const item = WorkItemSchema.parse({ id: workId, projectId: "fixture", repositoryRoot, title: "Accepted research", origin: "CREATED", schemaId: "change-v3", sourcePath, sourceSha256: sha256Text(markdown), derivedFromWorkItemId: null, stage: "R1", status: "ACTIVE", outcome: null, concernIds: [], archived: false, createdAt: time });
-  const run = RunSchema.parse({ id: runId, workItemId: workId, executionTaskId: null, stage: "R1", mode: "INTERACTIVE", role: "STAGE", triggerEventId: null, status: "RUNNING", attempt: 1, baselineCommit, contextHash: hash, providerSessionId: null, terminalClassification: null, startedAt: time, endedAt: null }); storeWorkItem(database, item); storeRun(database, run);
+  const source = join(repositoryRoot,"pontivus-order.toml"), markdown = readFileSync(source, "utf8");
+  const item = WorkItemSchema.parse({ id: workId, projectId: "fixture", repositoryRoot, title: "Accepted research", origin: "CREATED", schemaId: "change-v3", sourceRevisionId: "artifact_00000000-0000-4000-8000-000000000081", derivedFromWorkItemId: null, stage: "R1", status: "ACTIVE", outcome: null, concernIds: [], archived: false, createdAt: time });
+  const run = RunSchema.parse({ id: runId, workItemId: workId, executionTaskId: null, stage: "R1", mode: "INTERACTIVE", role: "STAGE", triggerEventId: null, status: "RUNNING", attempt: 1, baselineCommit, contextHash: hash, providerSessionId: null, terminalClassification: null, startedAt: time, endedAt: null }); database.transaction(() => storeWorkItem(database, item, { formatVersion: 2, projectId: "fixture", schemaId: "change-v3", title: "Accepted research", concernIds: [], body: { outcome: "Accepted research" } }))(); storeRun(database, run);
   const startedId = `event_${randomUUID()}`; storeRunEvent(database, RunEventSchema.parse({ id: startedId, runId, sequence: 1, occurredAt: time, event: { tag: "STAGE_STARTED", stage: "R1", mode: "INTERACTIVE", contextHash: hash, entryEventId: startedId, initialEntry: true } }));
   const selected = selectProjectEffectiveMethod({ config: instructions.configuration, kind: "CHANGE", stage: "R1", role: "STAGE", qa: false, projectId: "fixture", repositoryRoot, concernIds: [], sha256Text });
   recordInstructionBinding(runtime, run, { workItemId: workId, approvalId: null, executionTaskId: null, baselineCommit, configurationSha256: instructions.sha256, projectId: "fixture", repositoryRoot, origin: "NEW_STAGE", methods: [toProjectMethod(selected.method, item, [])] });
   const targetPath = `docs/order/work-items/${workId}/research.md`;
-  const postimage = stageTemplateForSchema("change-v3", "R1")!.trimEnd() + "\n";
-  const proposal = record(runtime, { tag: "ARTIFACT_PROPOSAL_CREATED", role: "R1", authorityLayer: null, targetPath, baseSha256: null, content: postimage, rationale: "Review Research", supersedesProposalEventId: null });
+  const researchContent = {authorityRefs: [], body: {narrative: "Research"}, formatVersion: 2} as const;
+  const candidate = {id: "artifact_00000000-0000-4000-8000-000000000083", workItemId: item.id, role: "R1", sha256: sha256Text(JSON.stringify(researchContent))} as const;
+  database.transaction(() => { storeLifecycleRevision(database, candidate, null, researchContent, [item.sourceRevisionId]); })();
+  const proposal = record(runtime, { tag: "ARTIFACT_PROPOSAL_CREATED", role: "R1", authorityLayer: null, target:{kind:"LIFECYCLE",expectedBaseRevisionId:null,candidateRevisionId:candidate.id}, rationale: "Review Research", supersedesProposalEventId: null });
   const outcome = record(runtime, { tag: "STAGE_OUTCOME_PROPOSED", completion: { stage: "R1", outcome: "CONFIRMED" } }); record(runtime, { tag: "AGENT_MESSAGE_FINAL", text: "Review the proposed Research document.", evidence: [] });
   unlinkSync(source);
   const network = spyOn(globalThis, "fetch").mockImplementation(Object.assign(externalFetch, { preconnect: () => { throw new Error("Unexpected external preconnect"); } })); restoreFetch = () => network.mockRestore();
@@ -79,23 +80,23 @@ const fixture = () => {
 test("LC-H03 accepted preparation hold retains original consent", async () => {
   const f = fixture(), database = f.runtime.database, before = loadRunEvents(database, runId);
   const target = join(f.item.repositoryRoot, f.targetPath); writeFileSync(f.source, f.markdown);
-  chmodSync(dirname(f.source), 0o555);
-  try { await expect(submitStageDecision(f.runtime, workId, { expectedStage: "R1", expectedDecisionSequence: 0,
-    expectedSourceSha256: f.item.sourceSha256, expectedApprovalId: null, expectedRunId: runId, expectedRunEventSequence: before.length,
-    decision: { tag: "ACCEPT", completion: { stage: "R1", outcome: "CONFIRMED" }, target: { tag: "PROPOSAL", proposalEventId: f.proposal.id } } })).rejects.toThrow(); }
-  finally { chmodSync(dirname(f.source), 0o755); }
+  await expect(submitStageDecision(f.runtime, workId, { expectedStage: "R1", expectedDecisionSequence: 0,
+    expectedSourceRevisionId: f.item.sourceRevisionId, expectedApprovalId: null, expectedRunId: runId, expectedRunEventSequence: before.length,
+    decision: { tag: "ACCEPT", completion: { stage: "R1", outcome: "CONFIRMED" }, target: { tag: "PROPOSAL", proposalEventId: f.proposal.id } } },
+    () => {throw Error("Lost response after atomic acceptance");})).rejects.toThrow("Lost response after atomic acceptance");
   const receipts = loadWorkItemDecisions(database, workId), retainedRuns = loadRunsForWorkItem(database, workId);
   expect(receipts).toHaveLength(1);
   expect(receipts[0]?.event).toEqual({ tag: "STAGE_DECISION_RECORDED", owningStage: "R1", stageRunEntry: true, decision: { tag: "ACCEPT", completion: { stage: "R1", outcome: "CONFIRMED" }, target: { tag: "PROPOSAL", proposalEventId: f.proposal.id } } });
   expect(loadWorkItem(database, workId)).toMatchObject({ stage: "R2", status: "ACTIVE" });
   expect(existsSync(target)).toBe(false); expect(retainedRuns).toHaveLength(1);
+  const committed=loadRunEvents(database,runId);
   await reconcilePendingArtifactProposals(f.runtime); await reconcilePendingArtifactProposals(f.runtime);
   const after = loadRunEvents(database, runId);
-  expect(after.slice(0, before.length)).toEqual([...before]);
+  expect(after).toEqual(committed); expect(after.slice(0, before.length)).toEqual([...before]);
   expect(after.filter(({ event }) => event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED")).toHaveLength(1);
   expect(after.filter(({ event }) => event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED")).toHaveLength(1);
   expect(after.at(-1)?.event).toMatchObject({ tag: "ARTIFACT_PROPOSAL_DISPOSITIONED", disposition: "ADOPTED", proposalEventId: f.proposal.id });
-  expect(readFileSync(target, "utf8")).toBe(`${stageTemplateForSchema("change-v3", "R1")!.trimEnd()}\n`);
+  expect(selectedLifecycleRevision(database,workId,"R1")?.content).toEqual({authorityRefs:[],body:{narrative:"Research"},formatVersion:2});
   expect(loadWorkItemDecisions(database, workId)).toEqual(receipts); expect(loadRunsForWorkItem(database, workId)).toEqual(retainedRuns);
   expect(loadWorkItem(database, workId)).toMatchObject({ stage: "R2", status: "ACTIVE" });
   expect(ordinaryStageStartIsAdmitted(loadWorkItem(database, workId)!, retainedRuns, after, receipts)).toBe(true);
@@ -105,12 +106,12 @@ test("LC-H04 accepted hold rejects competing mutation", async () => {
   const f = fixture(), database = f.runtime.database;
   writeFileSync(f.source, f.markdown);
   await submitStageDecision(f.runtime, workId, { expectedStage: "R1", expectedApprovalId: null, expectedDecisionSequence: 0,
-    expectedSourceSha256: f.item.sourceSha256, expectedRunId: runId, expectedRunEventSequence: loadRunEvents(database, runId).length,
+    expectedSourceRevisionId: f.item.sourceRevisionId, expectedRunId: runId, expectedRunEventSequence: loadRunEvents(database, runId).length,
     decision: { tag: "ACCEPT", completion: { stage: "R1", outcome: "CONFIRMED" }, target: { tag: "PROPOSAL", proposalEventId: f.proposal.id } } });
   const before = { item: loadWorkItem(database, workId), runs: loadRunsForWorkItem(database, workId), events: loadRunEvents(database, runId) };
   await expect(submitRunInput(f.runtime, runId, "Competing input", null)).rejects.toThrow();
   await expect(cancelRun(f.runtime, runId)).rejects.toThrow();
   await expect(startStageRun(f.runtime, workId, { mode: "INTERACTIVE", expectedTerminalRunId: runId })).rejects.toThrow();
-  await expect(saveWorkItemSourceBody(f.runtime, workId, { expectedSha256: f.item.sourceSha256, bodyMarkdown: "Competing source" })).rejects.toThrow();
+  await expect(saveWorkItemSource(f.runtime, workId, { expectedBaseRevisionId:f.item.sourceRevisionId, content:{formatVersion:2,schemaId:"change-v3",projectId:"fixture",title:"Accepted research",concernIds:[],body:{outcome:"Competing source"}} })).rejects.toThrow();
   expect({ item: loadWorkItem(database, workId), runs: loadRunsForWorkItem(database, workId), events: loadRunEvents(database, runId) }).toEqual(before);
 });

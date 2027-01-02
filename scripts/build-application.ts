@@ -1,7 +1,7 @@
 import { copyFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { GitCommitSchema } from "../src/core/contracts.ts";
-import { applicationEntry, installerToolsEntry, conversionEntry, offlineEntry } from "../src/installer/layout.ts";
+import { applicationEntry, installerToolsEntry, conversionEntry } from "../src/installer/layout.ts";
 import { committedCatalog, generateOrderAuthorityCatalog } from "../src/shell/authority-catalog.ts";
 import { copyApplicationAssets } from "./application-files.ts";
 
@@ -14,7 +14,6 @@ export const buildApplication = async (source: string, output: string, commit: s
     ["src/installer.ts", "installer.js"],
     ["scripts/installer-tools.ts", installerToolsEntry],
     ["src/installer/legacy-conversion.ts", conversionEntry],
-    ["scripts/convert-work-items.ts", offlineEntry],
   ] as const) {
     const result = await Bun.build({ entrypoints: [resolve(input)], target: "bun", minify: true });
     if (!result.success || result.outputs.length !== 1) throw new AggregateError(result.logs, "Cannot bundle " + input);

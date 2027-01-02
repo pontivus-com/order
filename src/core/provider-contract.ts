@@ -1,7 +1,7 @@
 import {
   type AdmittedArtifactProposalTuple,
   AgentMessageFinalSchema,
-  ArtifactProposalCreatedContentSchema,
+  ProviderProposalSchema,
   type ArtifactRefId,
   artifactProposalMatchesAdmittedTuple,
   type CandidateReviewEventId,
@@ -14,7 +14,8 @@ import {
   qaAssessmentsAreAdmitted,
   readinessAssessmentSchema,
   type RepositoryPath,
-  type RunEventPayload,
+  type ProviderPayload,
+  ProviderPayloadSchema,
   RunEventPayloadSchema,
   type RunEventPayloadTag,
   type RunRole,
@@ -24,6 +25,8 @@ import {
   type WorkStage,
   z,
 } from "./contracts.ts";
+import { lifecycleSchemas, parseLifecycleJson } from "./lifecycle-content.ts";
+import { reviewPassage } from "./readiness-evidence.ts";
 
 const evidenceRefMatches = (left: EvidenceRef, right: EvidenceRef): boolean =>
   left.relativePath === right.relativePath && left.sha256 === right.sha256 && left.mediaType === right.mediaType;
@@ -32,7 +35,7 @@ export type RunEventPayloadJsonSchemaOptions = Readonly<{
   r3Correction?: true;
   readinessBases?: ReadonlyMap<ArtifactRefId, string>;
   readinessSources?: ReadonlyMap<RepositoryPath, Sha256>;
-  scopeSourceSha256?: Sha256;
+  scopeSourceRevisionId?: import("./contracts.ts").ArtifactRefId;
   stageBlockedOwningStage?: WorkStage;
   requireReviewerMinimumChange?: boolean;
   admittedProposalTuples?: readonly AdmittedArtifactProposalTuple[];
@@ -156,7 +159,7 @@ const providerEventSchemaOptionsForRole = (
         readinessBases: context.readinessBases,
         readinessSources: context.readinessSources,
         r3Correction: context.r3Correction,
-        scopeSourceSha256: context.scopeSourceSha256,
+        scopeSourceRevisionId: context.scopeSourceRevisionId,
         admittedProposalTuples:
           context.stageCompletion?.stage === "R3"
             ? context.admittedProposalTuples?.filter((tuple) => tuple.role === "R3")
@@ -202,7 +205,7 @@ export const providerEventSchemaForRole = (role: RunRole, context: RunEventPaylo
 
 export const providerEventIsAdmitted = (
   role: RunRole,
-  payload: z.infer<typeof RunEventPayloadSchema>,
+  payload: ProviderPayload | z.infer<typeof RunEventPayloadSchema>,
   context: RunEventPayloadJsonSchemaOptions = {},
 ): boolean => providerEventSchemaForRole(role, context).safeParse(payload).success;
 const isJsonSchemaObject = (value: unknown): value is z.core.JSONSchema.JSONSchema =>
@@ -236,15 +239,13 @@ const readinessCapture = (context: RunEventPayloadJsonSchemaOptions) => {
     target?.authorityLayer !== null ||
     !bases ||
     draftHeadEventId === undefined ||
-    context.scopeSourceSha256 === undefined ||
+    context.scopeSourceRevisionId === undefined ||
     !readinessSources ||
     new Set(bases.map((base) => base.owner)).size !== bases.length ||
-    new Set(bases.map((base) => base.targetPath)).size !== bases.length
+    new Set(bases.map((base) => base.artifactRefId)).size !== bases.length ||
+    target.expectedBaseRevisionId === undefined
   )
     throw new TypeError("Missing or ambiguous Readiness capture");
-  const r2 = bases.find((base) => base.owner === "R2");
-  if (r2 && readinessSources.has(r2.targetPath) && readinessSources.get(r2.targetPath) !== r2.baseSha256)
-    throw new TypeError("Conflicting Readiness requirements source");
   return { target, bases, draftHeadEventId, readinessSources };
 };
 
@@ -259,8 +260,8 @@ export const readinessDocumentLabels = (context: RunEventPayloadJsonSchemaOption
 // Only the two headers with Order-owned fields differ from canonical events.
 // Advertise and parse the same strict substitutions, then restore captured identities.
 const readinessHeaderSchemas = (context: RunEventPayloadJsonSchemaOptions) => {
-  const proposal = ArtifactProposalCreatedContentSchema;
-  const scope = proposal.shape.scopeEvidence.unwrap().omit({ sourceSha256: true });
+  const proposal = ProviderProposalSchema;
+  const scope = proposal.shape.scopeEvidence.unwrap().omit({ sourceRevisionId: true });
   const selection = proposal.shape.registrationRequest.unwrap().unwrap().element.omit({ sourceSha256: true });
   const owners = offeredOwners(context.admittedProposalTuples?.find((tuple) => tuple.role === "R3")?.editBases);
   const sources = [...(context.readinessSources?.keys() ?? [])];
@@ -281,7 +282,7 @@ const readinessHeaderSchemas = (context: RunEventPayloadJsonSchemaOptions) => {
         : z.never().optional(),
     }),
     HUMAN_INPUT_REQUESTED: HumanInputRequestedSchema.extend({
-      scopeEvidence: context.scopeSourceSha256
+      scopeEvidence: context.scopeSourceRevisionId
         ? scope.extend({ deviations: z.array(scope.shape.deviations.unwrap().element).max(0) })
         : z.never().optional(),
     }),
@@ -292,8 +293,7 @@ export const assembleReadinessEvents = (
   context: RunEventPayloadJsonSchemaOptions,
   header: unknown,
   bodies: readonly Readonly<{ owner: string; content: string }>[],
-  r2Sha256?: Sha256,
-): readonly RunEventPayload[] => {
+): readonly ProviderPayload[] => {
   const { target, bases, draftHeadEventId, readinessSources } = readinessCapture(context);
   const schemas = readinessHeaderSchemas(context);
   const allowed = providerTagsForRole("STAGE", context);
@@ -305,19 +305,11 @@ export const assembleReadinessEvents = (
   if (proposals.length > 1) throw new TypeError("Multiple Readiness proposals");
   const proposal = proposals.length ? schemas.ARTIFACT_PROPOSAL_CREATED.parse(proposals[0]) : undefined;
   const owners = proposal?.edits ?? [];
-  const deviations =
-    proposal?.deviations.map(({ owner, passage }) => {
-      const base = bases.find((b) => b.owner === owner);
-      const text = base && context.readinessBases?.get(base.artifactRefId);
-      const start = text?.indexOf(passage) ?? -1;
-      if (!text || start < 0 || text.indexOf(passage, start + 1) !== -1)
-        throw new TypeError("Readiness passage must match exactly once");
-      return { owner, start, end: start + passage.length };
-    }) ?? [];
+  const citations = proposal?.deviations ?? [];
   if (
     proposal &&
     (entries.some((e) => e.tag === "HUMAN_INPUT_REQUESTED" || e.tag === "AGENT_MESSAGE_FINAL") ||
-      (proposal.result === "CLEAR" && (owners.length || proposal.registrationRequest || deviations.length)))
+      (proposal.result === "CLEAR" && (owners.length || proposal.registrationRequest || citations.length)))
   )
     throw new TypeError("Contradictory Readiness header");
   const expected = proposal ? ["R3", ...owners] : [];
@@ -339,35 +331,41 @@ export const assembleReadinessEvents = (
     for (const entry of entries) if (entry.tag !== "ARTIFACT_PROPOSAL_CREATED") canonical.parse(entry);
     throw Object.assign(new TypeError("Missing declared Readiness document"), { missingReadinessBody: true });
   }
-  return entries.flatMap((entry): RunEventPayload | RunEventPayload[] => {
+  return entries.flatMap((entry): ProviderPayload | ProviderPayload[] => {
     if (entry.tag !== "ARTIFACT_PROPOSAL_CREATED" && entry.tag !== "HUMAN_INPUT_REQUESTED")
-      return RunEventPayloadSchema.parse(entry);
+      return ProviderPayloadSchema.parse(entry);
     if (entry.tag === "HUMAN_INPUT_REQUESTED") {
       const value = schemas.HUMAN_INPUT_REQUESTED.parse(entry);
-      return RunEventPayloadSchema.parse({
+      return ProviderPayloadSchema.parse({
         ...value,
-        scopeEvidence: { ...value.scopeEvidence, sourceSha256: context.scopeSourceSha256 },
+        scopeEvidence: { ...value.scopeEvidence, sourceRevisionId: context.scopeSourceRevisionId },
       });
     }
     const value = proposal!;
+    const deviations = citations.map(({ owner, passage }) => {
+      const base = bases.find((candidate) => candidate.owner === owner);
+      const text = base && context.readinessBases?.get(base.artifactRefId);
+      if (!base || !text) throw new TypeError("Missing Readiness citation base");
+      const review = lifecycleSchemas.R3.parse(parseLifecycleJson(bodies[0].content)).body;
+      return reviewPassage(review, base, lifecycleSchemas[owner].parse(parseLifecycleJson(text)), passage);
+    });
     const edits = owners.map((owner, index) => ({
       ...bases.find((base) => base.owner === owner)!,
       content: bodies[index + 1].content,
     }));
-    const editedRequirements = edits.find((edit) => edit.owner === "R2");
     const additions = value.registrationRequest?.map(({ key, source }) => ({
       key,
       source,
-      sourceSha256: source === editedRequirements?.targetPath ? r2Sha256 : readinessSources.get(source),
+      sourceSha256: readinessSources.get(source),
     }));
     return [
-      RunEventPayloadSchema.parse({
+      ProviderPayloadSchema.parse({
         tag: value.tag,
         rationale: value.rationale,
-        scopeEvidence: { sourceSha256: context.scopeSourceSha256, deviations },
+        scopeEvidence: { sourceRevisionId: context.scopeSourceRevisionId, deviations },
         role: target.role,
         authorityLayer: target.authorityLayer,
-        targetPath: target.targetPath,
+        expectedBaseRevisionId: target.expectedBaseRevisionId,
         baseSha256: target.baseSha256,
         supersedesProposalEventId: draftHeadEventId,
         content: bodies[0].content,
@@ -384,7 +382,7 @@ const projectRunEventPayloadJsonSchema = (
   options: RunEventPayloadJsonSchemaOptions,
   role?: RunRole,
 ): z.core.JSONSchema.JSONSchema => {
-  const full = z.toJSONSchema(RunEventPayloadSchema, { unrepresentable: "any" });
+  const full = z.toJSONSchema(ProviderPayloadSchema, { unrepresentable: "any" });
   const branches = full.anyOf;
   if (branches === undefined) {
     throw new TypeError("canonical RunEventPayload JSON Schema must be a union");
@@ -420,7 +418,7 @@ const projectRunEventPayloadJsonSchema = (
       ...schema,
       properties: {
         ...fields,
-        sourceSha256: constField(fields.sourceSha256, options.scopeSourceSha256!, "scope source"),
+        sourceRevisionId: constField(fields.sourceRevisionId, options.scopeSourceRevisionId!, "scope source"),
         deviations: { ...schema.properties.deviations, maxItems: 0 },
         question: false,
       },
@@ -472,12 +470,13 @@ const projectRunEventPayloadJsonSchema = (
         ...branch,
         required: [
           ...(branch.required ?? []),
-          ...(options.scopeSourceSha256 && tuple.role === options.stageCompletion?.stage ? ["scopeEvidence"] : []),
+          tuple.role === "GOVERNANCE" ? "targetPath" : "expectedBaseRevisionId",
+          ...(options.scopeSourceRevisionId && tuple.role === options.stageCompletion?.stage ? ["scopeEvidence"] : []),
         ],
         properties: {
           ...properties,
           scopeEvidence:
-            options.scopeSourceSha256 && tuple.role === options.stageCompletion?.stage
+            options.scopeSourceRevisionId && tuple.role === options.stageCompletion?.stage
               ? scopeSchema(properties.scopeEvidence)
               : false,
           registration: false,
@@ -485,7 +484,12 @@ const projectRunEventPayloadJsonSchema = (
           assessment: false,
           role: constField(properties.role, tuple.role, "role"),
           authorityLayer: constField(properties.authorityLayer, tuple.authorityLayer, "authorityLayer"),
-          targetPath: constField(properties.targetPath, tuple.targetPath, "targetPath"),
+          targetPath:
+            tuple.targetPath === undefined ? false : constField(properties.targetPath, tuple.targetPath, "targetPath"),
+          expectedBaseRevisionId:
+            tuple.expectedBaseRevisionId === undefined
+              ? false
+              : constField(properties.expectedBaseRevisionId, tuple.expectedBaseRevisionId, "expectedBaseRevisionId"),
           baseSha256: constField(properties.baseSha256, tuple.baseSha256, "baseSha256"),
           ...(options.draftHeadEventId !== undefined
             ? {
@@ -787,18 +791,18 @@ export const runEventPayloadSchemaForTags = (
   options: RunEventPayloadJsonSchemaOptions = {},
   role?: RunRole,
 ) =>
-  RunEventPayloadSchema.superRefine((value, ctx) => {
+  ProviderPayloadSchema.superRefine((value, ctx) => {
     if (options.r3Correction && value.tag === "ARTIFACT_PROPOSAL_CREATED" && value.assessment?.result !== "FINDINGS")
       ctx.addIssue({ code: "custom", message: "Readiness correction requires complete FINDINGS" });
     if (value.tag === "ARTIFACT_PROPOSAL_CREATED" || value.tag === "HUMAN_INPUT_REQUESTED") {
       const input = value.tag === "HUMAN_INPUT_REQUESTED";
       const scoped =
-        options.scopeSourceSha256 &&
+        options.scopeSourceRevisionId &&
         (input ? options.stageCompletion?.stage === "R3" : value.role === options.stageCompletion?.stage);
       if (
         scoped
           ? !value.scopeEvidence ||
-            value.scopeEvidence.sourceSha256 !== options.scopeSourceSha256 ||
+            value.scopeEvidence.sourceRevisionId !== options.scopeSourceRevisionId ||
             (!input && value.scopeEvidence.question !== undefined) ||
             (value.scopeEvidence.deviations.length > 0 && (input || value.assessment?.result !== "FINDINGS"))
           : value.scopeEvidence !== undefined

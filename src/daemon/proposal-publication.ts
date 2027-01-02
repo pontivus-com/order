@@ -4,11 +4,19 @@ import {
   inspectRegistrationIntent,
   registrationIntent,
 } from "./registration.ts";
-import { clearFindingsText, findingsSection } from "../core/markdown-blocks.ts";
+import { lifecycleSchemas } from "../core/lifecycle-content.ts";
+import { requireReviewCoverage, requireReviewEvidence } from "../core/readiness-evidence.ts";
+import {
+  selectedLifecycleRevision,
+  selectLifecycleRevision,
+  readLifecycleRevision,
+} from "../shell/lifecycle-revisions.ts";
+import { readLifecycleBytes } from "../shell/authority-bytes.ts";
 import { latestCurrentStageRun } from "../core/canonical";
 import { canonicalJson, canonicalUtf8 } from "../core/canonical.ts";
 import {
   type ArtifactRef,
+  type ExternalArtifactRef,
   ArtifactRefSchema,
   artifactProposalMatchesAdmittedTuple,
   type RepositoryPath,
@@ -20,11 +28,11 @@ import {
   type Sha256,
   type WorkItem,
   type ReadinessEdit,
-  type ReadinessGap,
   type WorkItemDecision,
   WorkItemDecisionSchema,
 } from "../core/contracts.ts";
 import {
+  changedApprovalMaterial,
   artifactRoleForStage,
   authorityLayerForManifestLayer,
   authorityLayersForStage,
@@ -55,7 +63,7 @@ import {
   unsettledHumanStagePublications,
 } from "../core/stage-admission";
 import { draftInputForStageRun, stageContinuationHold } from "./run-history.ts";
-import { workItemDocumentPath, validateStageDocumentStructure } from "../core/work-item-source.ts";
+
 import { productiveInvocationFailure } from "../shell/opencode.ts";
 import { loadValidatedProjectManifest } from "../shell/project.ts";
 import {
@@ -67,7 +75,7 @@ import {
   verifyProposalContentAdoption,
 } from "../shell/proposal-patch.ts";
 import { readWorkingTreeFileIfPresent } from "../shell/repository.ts";
-import { newArtifactRefId, newRunEventId, nowIsoDateTime, observeRunEvidenceBytes, sha256 } from "../shell/runtime.ts";
+import { newArtifactRefId, newRunEventId, nowIsoDateTime, sha256 } from "../shell/runtime.ts";
 import {
   loadWorkItems,
   loadWorkItemDecisions,
@@ -78,10 +86,11 @@ import {
 } from "../shell/sqlite.ts";
 import {
   getWorkItem,
+  getArtifact,
+  prepareOutputContext,
+  registeredResearch,
   repairContexts,
   requireCurrentR2Material,
-  prepareOutputContext,
-  storeOutputDependencies,
   resolveCurrentStageAuthority,
   resolveStageContextState,
   staleAuthorityFailure,
@@ -110,10 +119,11 @@ export const proposalAdoptionRequest = (runtime: CoordinatorRuntime, proposal: R
       event.event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" && event.event.proposalEventId === proposal.id,
   ) ?? null;
 export const admittedProposalTuples = async (
+  runtime: CoordinatorRuntime,
   workItem: WorkItem,
   stage: PreSignoffStage,
   authority: ResolvedProjectAuthority,
-  project: Awaited<ReturnType<typeof loadValidatedProjectManifest>>,
+  _project: Awaited<ReturnType<typeof loadValidatedProjectManifest>>,
   material: readonly ArtifactRef[] = [],
   repairContext?: {
     run: Run;
@@ -123,21 +133,22 @@ export const admittedProposalTuples = async (
   },
 ): Promise<readonly AdmittedProposalTuple[]> => {
   const tuples: AdmittedProposalTuple[] = [];
-  const lifecyclePath = workItemDocumentPath(project.workItems.root, workItem.id, stage);
+
   const lifecycleRole = artifactRoleForStage(stage);
   const projectArtifactFor = (
     path: RepositoryPath,
     role: ArtifactRef["role"],
-    authorityLayer: ArtifactRef["authorityLayer"],
+    authorityLayer: ExternalArtifactRef["authorityLayer"],
   ): ArtifactRef | undefined =>
     material.find(
       (artifact) =>
+        "repositoryPath" in artifact &&
         artifact.repositoryPath === path &&
         artifact.role === role &&
         artifact.authorityLayer === authorityLayer &&
         artifact.orderSource === undefined,
     );
-  const boundLifecycle = projectArtifactFor(lifecyclePath, lifecycleRole, null);
+  const boundLifecycle = selectedLifecycleRevision(runtime.database, workItem.id, stage)?.ref;
   tuples.push(
     Object.freeze({
       role: lifecycleRole,
@@ -145,23 +156,15 @@ export const admittedProposalTuples = async (
         ? {
             editBases: (repairContext?.artifacts ?? material).flatMap((a) => {
               const owner = a.role;
-              if (
-                (owner !== "R1" && owner !== "R2" && owner !== "DESIGN" && owner !== "PLAN") ||
-                a.authorityLayer !== null ||
-                a.orderSource ||
-                a.repositoryPath !== workItemDocumentPath(project.workItems.root, workItem.id, owner)
-              )
+              if ("repositoryPath" in a || owner === "R3" || owner === "SOURCE" || !lifecycleProposalRole(owner))
                 return [];
-              return [{ owner, artifactRefId: a.id, targetPath: a.repositoryPath, baseSha256: a.sha256 }] as const;
+              return [{ owner, artifactRefId: a.id, baseSha256: a.sha256 }] as const;
             }),
           }
         : {}),
       authorityLayer: null,
-      targetPath: lifecyclePath,
-      // When material is supplied, bind to the exact bytes rendered for the
-      // provider. Absence is established only when no material and no file exist.
-      baseSha256:
-        boundLifecycle !== undefined ? boundLifecycle.sha256 : exactBaseHash(workItem.repositoryRoot, lifecyclePath),
+      expectedBaseRevisionId: boundLifecycle?.id ?? null,
+      baseSha256: boundLifecycle?.sha256 ?? null,
     }),
   );
   for (const layer of authorityLayersForStage(stage)) {
@@ -213,79 +216,82 @@ export const proposalTupleIsAdmitted = (
 export const proposalCurrentDrift = (error: unknown): boolean =>
   error instanceof TypeError && "proposalCurrentDrift" in error && error.proposalCurrentDrift === true;
 export const verifyStageProposalApplicability = async (
+  runtime: CoordinatorRuntime,
   workItem: WorkItem,
   stage: PreSignoffStage,
   authority: Awaited<ReturnType<typeof resolveCurrentStageAuthority>>[1],
-  project: Awaited<ReturnType<typeof loadValidatedProjectManifest>>,
+  _project: Awaited<ReturnType<typeof loadValidatedProjectManifest>>,
   proposal: Extract<RunEventPayload, { tag: "ARTIFACT_PROPOSAL_CREATED" }>,
   tuples: readonly AdmittedProposalTuple[],
-  gaps?: ReadinessGap[],
-  requested?: Extract<RunEventPayload, { tag: "ARTIFACT_PROPOSAL_CREATED" }>["registrationRequest"],
 ): Promise<ProposalPatchVerification> => {
   if (!proposalTupleIsAdmitted(tuples, proposal)) {
     throw new TypeError("artifact proposal is not an admitted correlated role/layer/path/base tuple");
   }
-  if (lifecycleProposalRole(proposal.role)) {
-    if (proposal.authorityLayer !== null) {
-      throw new TypeError("lifecycle artifact proposal must not carry an authority layer");
-    }
-    if (proposal.role !== artifactRoleForStage(stage)) {
-      throw new TypeError("lifecycle proposal role must equal owning Run stage");
-    }
-    const expectedPath = workItemDocumentPath(project.workItems.root, workItem.id, proposal.role);
-    if (proposal.targetPath !== expectedPath) {
-      throw new TypeError(`lifecycle artifact proposal must target deterministic path ${expectedPath}`);
-    }
-  } else {
-    if (proposal.role !== "GOVERNANCE" || !permanentAuthorityProposalIsAdmitted(stage, proposal, authority)) {
-      throw new TypeError("permanent authority proposal target is not admitted by current resolved authority");
-    }
-    if (proposal.baseSha256 === null) {
-      throw new TypeError("permanent authority proposal requires the current target baseSha256");
-    }
-  }
-
+  const target = proposal.target;
   try {
-    // R3 preview checks the combined package in validateReadinessEdits.
-    if (!(proposal.role === "R3" && gaps) && (requested || proposal.registration || proposal.registrationRequest)) {
-      const selected = checkRegistration(workItem, proposal, authority, undefined, requested);
-      if (proposal.role === "R2")
+    if (target.kind === "PROJECT") {
+      if (!permanentAuthorityProposalIsAdmitted(stage, proposal, authority) || target.baseSha256 === null)
+        throw new TypeError("Unselected permanent authority proposal");
+      return verifyProposalContentAdoption(
+        workItem.repositoryRoot,
+        target.targetPath,
+        target.baseSha256,
+        target.content,
+      );
+    }
+    if (proposal.role !== stage || proposal.authorityLayer !== null) throw new TypeError("Wrong lifecycle role");
+    const revision = readLifecycleRevision(runtime.database, target.candidateRevisionId);
+    if (
+      revision.ref.workItemId !== workItem.id ||
+      revision.ref.role !== stage ||
+      revision.baseArtifactRefId !== target.expectedBaseRevisionId
+    )
+      throw new TypeError("Foreign or stale candidate revision");
+    const postimage = canonicalUtf8(revision.content);
+    if (stage === "R2") {
+      const selected = checkRegistration(workItem, proposal, authority);
+      requireCurrentR2Material(workItem.schemaId, postimage, authority, proposal.registration?.additions);
+      if (proposal.registration)
         requireCurrentR2Material(
           workItem.schemaId,
-          proposal.content,
-          (await resolveCurrentStageAuthority(workItem, "R2", undefined, selected))[1],
+          postimage,
+          (await resolveCurrentStageAuthority(workItem, stage, undefined, selected))[1],
         );
     }
-    if (proposal.role === "R3") {
-      validateStageDocumentStructure(workItem.schemaId, "R3", proposal.content);
+    if (stage === "R3") {
+      const review = lifecycleSchemas.R3.parse(revision.content).body;
       if (
         !proposal.assessment ||
-        (proposal.assessment.result === "CLEAR") !== (findingsSection(proposal.content)?.trim() === clearFindingsText)
+        proposal.assessment.reviewRevisionId !== revision.ref.id ||
+        (proposal.assessment.result === "CLEAR") !== (review.findings.length === 0)
       )
-        throw new TypeError("Readiness assessment and Findings disagree");
-      for (const edit of proposal.assessment.edits) {
-        validateStageDocumentStructure(workItem.schemaId, edit.owner, edit.content);
-        const unchanged =
-          gaps && !edit.revalidate && sha256(new TextEncoder().encode(edit.content)) === edit.baseSha256;
-        verifyProposalContentAdoption(
-          workItem.repositoryRoot,
-          edit.targetPath,
-          edit.baseSha256,
-          edit.content,
-          unchanged || edit.revalidate,
-        );
-        if (unchanged) gaps.push({ owner: edit.owner, code: "REPLACEMENT_REQUIRED" });
-      }
+        throw new TypeError("Assessment identity mismatch");
+      const bases = reviewBases(runtime, workItem);
+      requireReviewCoverage(
+        review,
+        lifecycleSchemas.R2.parse(bases.get("R2")?.content).body,
+        lifecycleSchemas.PLAN.parse(bases.get("PLAN")?.content).body,
+      );
+      requireReviewEvidence(review, bases, undefined, undefined, proposal.scopeEvidence?.deviations);
     }
-    return verifyProposalContentAdoption(
-      workItem.repositoryRoot,
-      proposal.targetPath,
-      proposal.baseSha256,
-      proposal.content,
-      !!proposal.registration &&
-        proposal.role === "R2" &&
-        sha256(new TextEncoder().encode(proposal.content)) === proposal.baseSha256,
+    const context = await prepareOutputContext(
+      runtime,
+      workItem,
+      stage,
+      revision.ref,
+      postimage,
+      false,
+      publicationRegistration(proposal, "REVIEW"),
     );
+    const sealed = revision.dependencies.map((id) => getArtifact(runtime, id));
+    const expected = context.artifacts.map((ref) =>
+      stage === "R2" && proposal.registration && ref.role === "R1"
+        ? registeredResearch(runtime, ref, revision.ref, proposal.registration)
+        : ref,
+    );
+    if (changedApprovalMaterial(sealed, expected).length)
+      throw new TypeError("Reviewed lifecycle dependencies have changed");
+    return { postimage, postimageSha256: revision.ref.sha256, baseGitMode: null };
   } catch (error) {
     if (proposalCurrentDrift(error)) {
       throw productiveInvocationFailure("PRECONDITION_FAILED", error);
@@ -406,7 +412,8 @@ export const admitPendingArtifactProposal = async (
   // file. Otherwise the drift can mask its own cause as stale upstream authority
   // or a mismatched tuple. No publication or intent is admitted by this read.
   try {
-    readProposalBase(workItem.repositoryRoot, proposalPayload.targetPath, proposalPayload.baseSha256);
+    if (proposalPayload.target.kind === "PROJECT")
+      readProposalBase(workItem.repositoryRoot, proposalPayload.target.targetPath, proposalPayload.target.baseSha256);
   } catch (error) {
     if (proposalCurrentDrift(error)) throw productiveInvocationFailure("PRECONDITION_FAILED", error);
     throw error;
@@ -415,6 +422,7 @@ export const admitPendingArtifactProposal = async (
   if (humanProposalAcceptance(runtime, proposal, run) !== null) {
     const [, authority] = await resolveCurrentStageAuthority(workItem, run.stage);
     const tuples = await admittedProposalTuples(
+      runtime,
       workItem,
       run.stage,
       authority,
@@ -422,6 +430,7 @@ export const admitPendingArtifactProposal = async (
       run.stage === "R3" ? (await resolveStageContextState(runtime, workItem, "R3", false)).context.artifacts : [],
     );
     const verification = await verifyStageProposalApplicability(
+      runtime,
       workItem,
       run.stage,
       authority,
@@ -449,8 +458,16 @@ export const admitPendingArtifactProposal = async (
   if (state.staleStage !== null)
     throw staleAuthorityFailure(state.staleStage, "current upstream stage authority is stale");
   const authority = state.context.authority;
-  const tuples = await admittedProposalTuples(workItem, run.stage, authority, project, state.context.artifacts);
+  const tuples = await admittedProposalTuples(
+    runtime,
+    workItem,
+    run.stage,
+    authority,
+    project,
+    state.context.artifacts,
+  );
   const verification = await verifyStageProposalApplicability(
+    runtime,
     workItem,
     run.stage,
     authority,
@@ -465,6 +482,7 @@ export const admitPendingArtifactProposal = async (
   if (currentState.staleStage !== null)
     throw staleAuthorityFailure(currentState.staleStage, "current upstream stage authority is stale");
   const currentTuples = await admittedProposalTuples(
+    runtime,
     currentWorkItem,
     run.stage,
     currentState.context.authority,
@@ -476,7 +494,9 @@ export const admitPendingArtifactProposal = async (
     currentState.context.contextHash !== state.context.contextHash ||
     canonicalJson(currentState.context.authority) !== canonicalJson(authority) ||
     !proposalTupleIsAdmitted(currentTuples, proposalPayload) ||
-    exactBaseHash(currentWorkItem.repositoryRoot, proposalPayload.targetPath) !== proposalPayload.baseSha256
+    (proposalPayload.target.kind === "PROJECT" &&
+      exactBaseHash(currentWorkItem.repositoryRoot, proposalPayload.target.targetPath) !==
+        proposalPayload.target.baseSha256)
   )
     throw new TypeError("proposal authority or material changed during eligibility proof");
   if (availability) {
@@ -496,9 +516,20 @@ export const readArtifactProposalTarget = (runtime: CoordinatorRuntime, proposal
   }
   const run = getRun(runtime, proposal.runId);
   const workItem = getWorkItem(runtime, run.workItemId);
-  return (
-    readProposalBase(workItem.repositoryRoot, proposal.event.targetPath, proposal.event.baseSha256) ?? new Uint8Array()
+  const target = proposal.event.target;
+  if (target.kind === "PROJECT")
+    return readProposalBase(workItem.repositoryRoot, target.targetPath, target.baseSha256) ?? new Uint8Array();
+  const selected = selectedLifecycleRevision(
+    runtime.database,
+    workItem.id,
+    proposal.event.role === run.stage && isPreSignoffStage(run.stage)
+      ? run.stage
+      : (() => {
+          throw new TypeError("Foreign proposal role");
+        })(),
   );
+  if ((selected?.ref.id ?? null) !== target.expectedBaseRevisionId) throw new TypeError("Stale proposal base");
+  return selected ? canonicalUtf8(selected.content) : new Uint8Array();
 };
 export const humanProposalAcceptance = (
   runtime: CoordinatorRuntime,
@@ -516,7 +547,7 @@ export const humanProposalAcceptance = (
     receipt.event.decision.tag !== "ACCEPT" ||
     receipt.event.decision.target.tag !== "PROPOSAL" ||
     receipt.event.decision.target.proposalEventId !== proposal.id ||
-    receipt.sourceSha256 !== getWorkItem(runtime, run.workItemId).sourceSha256 ||
+    receipt.sourceRevisionId !== getWorkItem(runtime, run.workItemId).sourceRevisionId ||
     receipt.event.owningStage !== run.stage ||
     receipt.event.decision.completion.stage !== run.stage ||
     proposal.event.tag !== "ARTIFACT_PROPOSAL_CREATED" ||
@@ -597,18 +628,25 @@ export const proveHeldAcceptedProposal = async (
   await admitPendingArtifactProposal(runtime, proposal, run, null, "REVIEW", holdId);
 };
 
-export const editArtifacts = (item: WorkItem, edits: readonly ReadinessEdit[]) =>
-  edits.map((edit) =>
-    ArtifactRefSchema.parse({
-      id: newArtifactRefId(),
-      workItemId: item.id,
-      role: edit.owner,
-      repositoryPath: edit.targetPath,
-      authorityLayer: null,
-      gitCommit: null,
-      sha256: sha256(new TextEncoder().encode(edit.content)),
+export const reviewBases = (runtime: CoordinatorRuntime, item: WorkItem) =>
+  new Map(
+    (["R1", "R2", "DESIGN", "PLAN"] as const).map((owner) => {
+      const revision = selectedLifecycleRevision(runtime.database, item.id, owner);
+      if (!revision) throw new TypeError("Missing review base for " + owner);
+      return [owner, revision] as const;
     }),
   );
+export const editArtifacts = (runtime: CoordinatorRuntime, item: WorkItem, edits: readonly ReadinessEdit[]) =>
+  edits.map((edit) => {
+    const candidate = readLifecycleRevision(runtime.database, edit.postimageArtifactRefId);
+    if (
+      candidate.ref.workItemId !== item.id ||
+      candidate.ref.role !== edit.owner ||
+      candidate.baseArtifactRefId !== edit.baseArtifactRefId
+    )
+      throw new TypeError("Foreign repair postimage");
+    return candidate.ref;
+  });
 
 export const settledFindings = (runtime: CoordinatorRuntime, intent: RunEvent) => {
   const payload = intent.event;
@@ -632,6 +670,32 @@ export const publishFindingsUnlocked = async (
   intent: RunEvent,
 ): Promise<WorkItemDecision> => {
   const i = intent.event;
+  if (i.tag !== "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" || !("members" in i) || !i.registration)
+    throw new TypeError("Only an interrupted registration can require external settlement");
+  const run = getRun(runtime, intent.runId),
+    item = getWorkItem(runtime, run.workItemId);
+  const proposal = getRunEvent(runtime, i.proposalEventId).event;
+  if (proposal.tag !== "ARTIFACT_PROPOSAL_CREATED" || !proposal.assessment || !proposal.registration)
+    throw new TypeError("Missing reviewed registration");
+  inspectRegistrationIntent(item, intent, proposal);
+  const edits = proposal.assessment.edits;
+  const outputs = editArtifacts(runtime, item, edits);
+  const bases = new Map(
+    edits.map((e) => [
+      e.baseArtifactRefId,
+      canonicalUtf8(readLifecycleRevision(runtime.database, e.baseArtifactRefId).content),
+    ]),
+  );
+  const { contexts } = await repairContexts(runtime, item, run, edits, outputs, bases, true, proposal.registration);
+  return settlePreparedFindings(runtime, intent, contexts);
+};
+
+export const settlePreparedFindings = (
+  runtime: CoordinatorRuntime,
+  intent: RunEvent,
+  contexts: Awaited<ReturnType<typeof repairContexts>>["contexts"],
+): WorkItemDecision => {
+  const i = intent.event;
   if (i.tag !== "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" || !("members" in i)) throw new TypeError("set intent required");
   const run = getRun(runtime, intent.runId),
     item = getWorkItem(runtime, run.workItemId);
@@ -648,13 +712,13 @@ export const publishFindingsUnlocked = async (
   )
     throw new TypeError("invalid accepted revision");
   const edits = p.assessment.edits;
-  const outputs = editArtifacts(item, edits);
+  const outputs = editArtifacts(runtime, item, edits);
   const receipt = WorkItemDecisionSchema.parse({
     id: newRunEventId(),
     workItemId: item.id,
     sequence: c.expectedDecisionSequence + 1,
     occurredAt: nowIsoDateTime(),
-    sourceSha256: item.sourceSha256,
+    sourceRevisionId: item.sourceRevisionId,
     event: {
       tag: "READINESS_REPAIR_RECORDED",
       proposalEventId: proposal.id,
@@ -691,66 +755,43 @@ export const publishFindingsUnlocked = async (
       input.decisions.length !== c.expectedDecisionSequence ||
       !readinessAssessmentIsCurrent(reviewed, proposal) ||
       deriveProposalDecision(input).tag !== "ADOPTION_IN_PROGRESS" ||
-      exactBaseHash(item.repositoryRoot, item.sourcePath) !== c.expectedSourceSha256
+      item.sourceRevisionId !== c.expectedSourceRevisionId
     )
       throw new TypeError("findings custody changed");
   };
   recheck();
-  const root = item.repositoryRoot;
-  const bases = new Map<string, Uint8Array>();
   const members = edits.map((e, n) => {
-    const m = i.members[n];
-    const fileIntent = {
-      id: intent.id,
-      event: {
-        tag: "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" as const,
-        proposalEventId: proposal.id,
-        stageDecisionEventId: null,
-        baseGitMode: m.baseGitMode,
-        postimageSha256: m.postimageSha256,
-      },
-    };
-    const path = repairEvidencePath(proposal.id, consent.id, e.owner);
-    const original = observeRunEvidenceBytes(runtime.stateRoot, proposal.runId, path + ".base");
-    const bytes = readWorkingTreeFileIfPresent(root, e.targetPath);
-    if (!bytes) throw new TypeError("member disappeared");
-    if (!e.revalidate && sha256(bytes) === e.baseSha256) {
-      if (
-        observeRunEvidenceBytes(runtime.stateRoot, proposal.runId, path) !== null ||
-        verifyProposalContentAdoption(root, e.targetPath, e.baseSha256, e.content).baseGitMode !== m.baseGitMode
-      )
-        throw new TypeError("member reverted or mode changed");
-    } else requireProposalIntentPostimage(root, e.targetPath, fileIntent);
-    const base = original ?? bytes;
-    if (sha256(base) !== e.baseSha256) throw new TypeError("missing original member");
-    bases.set(e.artifactRefId, base);
-    return { e, fileIntent, path, base, output: outputs[n] };
+    const selected = selectedLifecycleRevision(runtime.database, item.id, e.owner);
+    if (
+      !selected ||
+      selected.ref.id !== e.baseArtifactRefId ||
+      i.members[n].baseRevisionId !== e.baseArtifactRefId ||
+      i.members[n].postimageRevisionId !== e.postimageArtifactRefId
+    )
+      throw new TypeError("Stale reviewed correction");
+    return { e, output: outputs[n] };
   });
   inspectRegistrationIntent(item, intent, p);
-  const { contexts: before } = await repairContexts(runtime, item, run, edits, outputs, bases, false, p.registration);
   recheck();
-  for (const { path, base } of members)
-    writeRunEvidence(runtime, proposal.runId, path + ".base", base, "text/markdown; charset=utf-8");
-  for (const { e, fileIntent, path, output } of members) {
-    if (!e.revalidate) adoptProposalContent(root, e.targetPath, e.baseSha256, e.content, fileIntent);
-    const bytes = requireProposalIntentPostimage(root, e.targetPath, fileIntent);
-    const ref = writeRunEvidence(runtime, proposal.runId, path, bytes, "text/markdown; charset=utf-8");
+  for (const { e, output } of members) {
+    const path = repairEvidencePath(proposal.id, consent.id, e.owner);
+    const ref = writeRunEvidence(
+      runtime,
+      proposal.runId,
+      path,
+      readLifecycleBytes(runtime.database, output),
+      "application/json",
+    );
     if (canonicalJson(ref) !== canonicalJson(repairEvidenceForReceipt(receipt, output)[0]))
       throw new TypeError("member evidence mismatch");
   }
   publishRegistration(item, intent, p);
-  const { contexts } = await repairContexts(runtime, item, run, edits, outputs, bases, true, p.registration);
-  for (const [id, context] of contexts)
-    if (before.get(id)?.contextHash !== context.contextHash) throw new TypeError("dependent material changed");
   withTransaction(runtime.database, () => {
     recheck();
-    for (const { e, fileIntent, output } of members) {
-      requireProposalIntentPostimage(root, e.targetPath, fileIntent);
-      requireProposalIntentStagingAbsent(root, e.targetPath, intent.id);
+    for (const { e, output } of members) {
       readEvidenceRef(runtime, proposal.runId, repairEvidenceForReceipt(receipt, output)[0]);
-      storeArtifact(runtime.database, output);
+      selectLifecycleRevision(runtime.database, output, e.baseArtifactRefId);
     }
-    for (const output of outputs) storeOutputDependencies(runtime, item, output, contexts.get(output.id)!);
     storeWorkItemDecision(runtime.database, receipt);
     for (const { e, output } of members)
       appendRunEvent(runtime, run.id, {
@@ -818,7 +859,8 @@ export const adoptArtifactProposalUnlocked = async (
     verification = admitted;
     const intentId = newRunEventId();
     if (registration) requireProposalIntentStagingAbsent(workItem.repositoryRoot, manifestPath, intentId);
-    requireProposalIntentStagingAbsent(workItem.repositoryRoot, proposal.event.targetPath, intentId);
+    if (createdProposalEvent.target.kind === "PROJECT")
+      requireProposalIntentStagingAbsent(workItem.repositoryRoot, createdProposalEvent.target.targetPath, intentId);
     adoptionRequest = withTransaction(runtime.database, () => {
       const currentRun = getRun(runtime, run.id);
       const currentDecision = requireCurrentProposalDecision(runtime, proposal, currentRun);
@@ -838,9 +880,13 @@ export const adoptArtifactProposalUnlocked = async (
         {
           tag: "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED",
           proposalEventId: proposal.id,
-          ...registrationIntent(workItem, registration),
-          baseGitMode: admitted.baseGitMode,
-          postimageSha256: admitted.postimageSha256,
+          ...(createdProposalEvent.target.kind === "PROJECT"
+            ? { baseGitMode: admitted.baseGitMode, postimageSha256: admitted.postimageSha256 }
+            : {
+                ...registrationIntent(workItem, registration),
+                baseArtifactRefId: createdProposalEvent.target.expectedBaseRevisionId,
+                adoptedArtifactRefId: createdProposalEvent.target.candidateRevisionId,
+              }),
           stageDecisionEventId,
         },
         intentId,
@@ -854,34 +900,47 @@ export const adoptArtifactProposalUnlocked = async (
     throw new TypeError("ordinary intent required");
   requireProposalPublicationConsent(runtime, proposal, run, admittedIntent.event.stageDecisionEventId);
   inspectRegistrationIntent(workItem, admittedIntent, createdProposalEvent);
-  const resultingHash = adoptProposalContent(
-    workItem.repositoryRoot,
-    proposal.event.targetPath,
-    proposal.event.baseSha256,
-    createdProposalEvent.content,
-    admittedIntent,
-    verification,
-  );
-  publishRegistration(workItem, admittedIntent, createdProposalEvent);
-  if (proposal.event.role === "GOVERNANCE") {
+  const target = createdProposalEvent.target;
+  let artifact: ArtifactRef;
+  if (target.kind === "PROJECT") {
+    if (!("postimageSha256" in admittedIntent.event)) throw new TypeError("Project mutation intent required");
+    const resultingHash = adoptProposalContent(
+      workItem.repositoryRoot,
+      target.targetPath,
+      target.baseSha256,
+      target.content,
+      admittedIntent,
+      verification,
+    );
     const [, currentAuthority] = await resolveCurrentStageAuthority(workItem, run.stage);
-    if (!permanentAuthorityProposalIsAdmitted(run.stage, proposal.event, currentAuthority)) {
-      throw new TypeError("permanent authority proposal target stopped being admitted before disposition");
-    }
+    if (!permanentAuthorityProposalIsAdmitted(run.stage, createdProposalEvent, currentAuthority))
+      throw new TypeError("Lost project authority");
+    artifact = ArtifactRefSchema.parse({
+      id: newArtifactRefId(),
+      workItemId: workItem.id,
+      role: createdProposalEvent.role,
+      repositoryPath: target.targetPath,
+      authorityLayer: createdProposalEvent.authorityLayer,
+      sha256: resultingHash,
+      gitCommit: null,
+    });
+  } else {
+    if (
+      !("adoptedArtifactRefId" in admittedIntent.event) ||
+      admittedIntent.event.adoptedArtifactRefId !== target.candidateRevisionId ||
+      admittedIntent.event.baseArtifactRefId !== target.expectedBaseRevisionId
+    )
+      throw new TypeError("Foreign revision intent");
+    const candidate = readLifecycleRevision(runtime.database, target.candidateRevisionId);
+    if (
+      candidate.ref.workItemId !== workItem.id ||
+      candidate.ref.role !== run.stage ||
+      candidate.baseArtifactRefId !== target.expectedBaseRevisionId
+    )
+      throw new TypeError("Foreign proposal candidate");
+    artifact = candidate.ref;
+    publishRegistration(workItem, admittedIntent, createdProposalEvent);
   }
-
-  const artifact = ArtifactRefSchema.parse({
-    id: newArtifactRefId(),
-    workItemId: workItem.id,
-    repositoryPath: proposal.event.targetPath,
-    role: proposal.event.role,
-    authorityLayer: proposal.event.authorityLayer,
-    sha256: resultingHash,
-    gitCommit: null,
-  });
-  const registrationContext = registration ? await prepareOutputContext(runtime, workItem, "R2", artifact) : null;
-  if (registrationContext)
-    requireProposalIntentPostimage(workItem.repositoryRoot, artifact.repositoryPath, admittedIntent);
   withTransaction(runtime.database, () => {
     if (proposalDisposition(runtime, proposal) !== null) {
       throw new TypeError("artifact proposal was dispositioned during adoption");
@@ -896,9 +955,10 @@ export const adoptArtifactProposalUnlocked = async (
       "stageDecisionEventId" in admittedIntent.event
     )
       requireProposalPublicationConsent(runtime, proposal, currentRun, admittedIntent.event.stageDecisionEventId);
-    requireProposalIntentPostimage(workItem.repositoryRoot, artifact.repositoryPath, admittedIntent);
+    if (target.kind === "PROJECT")
+      requireProposalIntentPostimage(workItem.repositoryRoot, target.targetPath, admittedIntent);
     const currentWorkItem = getWorkItem(runtime, workItem.id);
-    const changed = createdProposalEvent.baseSha256 !== resultingHash;
+    const changed = target.kind === "LIFECYCLE" || target.baseSha256 !== artifact.sha256;
     const currentOperator = operatorStageRunFor(runtime, currentRun);
     if (currentOperator.id !== operatorRun.id) throw new TypeError("proposal operator predecessor changed");
     const transition =
@@ -910,8 +970,16 @@ export const adoptArtifactProposalUnlocked = async (
               tag: "LIFECYCLE_ARTIFACT_CHANGED",
               owner: artifactReturnOwner(artifact),
             });
-    storeArtifact(runtime.database, artifact);
-    if (registrationContext) storeOutputDependencies(runtime, workItem, artifact, registrationContext);
+    if ("repositoryPath" in artifact) storeArtifact(runtime.database, artifact);
+    else if (target.kind === "LIFECYCLE") {
+      if (registration && artifact.role === "R2") {
+        const prior = selectedLifecycleRevision(runtime.database, workItem.id, "R1");
+        if (!prior) throw new TypeError("Registration lost the reviewed research");
+        const next = registeredResearch(runtime, prior.ref, artifact, registration);
+        selectLifecycleRevision(runtime.database, next, prior.ref.id);
+      }
+      selectLifecycleRevision(runtime.database, artifact, target.expectedBaseRevisionId);
+    } else throw new TypeError("Proposal origin changed");
     appendRunEvent(runtime, run.id, {
       tag: "ARTIFACT_PROPOSAL_DISPOSITIONED",
       proposalEventId: proposal.id,
@@ -934,7 +1002,7 @@ export const adoptArtifactProposalUnlocked = async (
     updateWorkItemLifecycle(runtime.database, workItem.id, transition);
     if (recovering) settleInterruptedStageRun(runtime, run.id);
   });
-  if (proposal.event.role === "GOVERNANCE" && proposal.event.baseSha256 !== resultingHash)
+  if (target.kind === "PROJECT" && target.baseSha256 !== artifact.sha256)
     await stopActiveProvider(runtime, operatorRun.id);
   return artifact;
 };

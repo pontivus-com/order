@@ -1,10 +1,10 @@
+import {storeLifecycleRevision, selectLifecycleRevision} from "../src/shell/lifecycle-revisions.ts";
 import { expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ArtifactRefSchema, RunEventSchema, type RunEventPayload, RunSchema, WorkItemSchema } from "../src/core/contracts.ts";
-import { renderWorkItemSourceMarkdown } from "../src/core/work-item-source.ts";
 import { activateSavedOpenCodeAccount, cancelSavedOpenCodeAccountLogin, startSavedOpenCodeAccountLogin } from "../src/daemon/opencode-account.ts";
 import { createCoordinatorRuntime } from "../src/daemon/runtime.ts";
 import { submitStageDecision } from "../src/daemon/stage.ts";
@@ -37,18 +37,17 @@ const fixture = () => {
   const database = new Database(":memory:"); initializeSchema(database);
   try {
   if (Bun.spawnSync(["git", "init", "-q", repositoryRoot]).exitCode !== 0) throw new Error("Fixture Git initialization failed");
-  mkdirSync(join(repositoryRoot, "docs/order/work-items", workId), { recursive: true });
   writeFileSync(join(repositoryRoot, "pontivus-order.toml"), 'version = 1\nprojectId = "fixture"\n[authority]\np1 = []\np2 = []\np3 = []\np4 = []\np5 = []\np6 = []\n');
-  const source = renderWorkItemSourceMarkdown({ formatVersion: 1, id: workId, projectId: "fixture", concernIds: [], schemaId: "change-v3" }, "Account switch");
-  writeFileSync(join(repositoryRoot, `docs/order/work-items/${workId}/work-request.md`), source);
   if (Bun.spawnSync(["git", "-C", repositoryRoot, "add", "pontivus-order.toml"]).exitCode !== 0) throw new Error("Fixture Git staging failed");
   if (Bun.spawnSync(["git", "-C", repositoryRoot, "-c", "core.hooksPath=/dev/null", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "fixture"]).exitCode !== 0) throw new Error("Fixture Git commit failed");
   const baselineCommit = Bun.spawnSync(["git", "-C", repositoryRoot, "rev-parse", "HEAD"]).stdout.toString().trim();
-  const item = WorkItemSchema.parse({ id: workId, projectId: "fixture", repositoryRoot, title: "Account switch", origin: "CREATED", schemaId: "change-v3", sourcePath: `docs/order/work-items/${workId}/work-request.md`, sourceSha256: sha256Text(source), derivedFromWorkItemId: null, stage: "R2", status: "BLOCKED", outcome: null, concernIds: [], archived: false, createdAt: time });
+  const item = WorkItemSchema.parse({ id: workId, projectId: "fixture", repositoryRoot, title: "Account switch", origin: "CREATED", schemaId: "change-v3", sourceRevisionId: "artifact_00000000-0000-4000-8000-000000000081", derivedFromWorkItemId: null, stage: "R2", status: "BLOCKED", outcome: null, concernIds: [], archived: false, createdAt: time });
   const r1 = RunSchema.parse({ id: r1Id, workItemId: workId, executionTaskId: null, stage: "R1", mode: "INTERACTIVE", role: "STAGE", triggerEventId: null, status: "COMPLETED", attempt: 1, baselineCommit, contextHash: hash, providerSessionId: null, terminalClassification: null, startedAt: time, endedAt: time });
   const r2 = RunSchema.parse({ ...r1, id: r2Id, stage: "R2", status: "RUNNING", attempt: 2, endedAt: null });
-  storeWorkItem(database, item); storeRun(database, r1); storeRun(database, r2);
-  storeArtifact(database, ArtifactRefSchema.parse({ id: artifactId, workItemId: workId, repositoryPath: `docs/order/work-items/${workId}/research.md`, role: "R1", authorityLayer: null, sha256: hash, gitCommit: baselineCommit }));
+  database.transaction(() => storeWorkItem(database, item, { formatVersion: 2, projectId: "fixture", schemaId: "change-v3", title: "Account switch", concernIds: [], body: { outcome: "Account switch" } }))(); storeRun(database, r1); storeRun(database, r2);
+  const researchContent = {authorityRefs: [], body: {narrative: "Research"}, formatVersion: 2} as const;
+  const research = {id: artifactId, workItemId: workId, role: "R1", sha256: sha256Text(JSON.stringify(researchContent))} as const;
+  database.transaction(() => { storeLifecycleRevision(database, research, null, researchContent, ["artifact_00000000-0000-4000-8000-000000000081"]); selectLifecycleRevision(database, research, null); })();
   const r1Events: readonly RunEventPayload[] = [
     { tag: "STAGE_STARTED", stage: "R1", mode: "INTERACTIVE", contextHash: hash, entryEventId: first, initialEntry: true },
     { tag: "AGENT_MESSAGE_FINAL", text: "Confirmed retained research.", evidence: [] },
@@ -74,7 +73,7 @@ test("LC-A02 settled ownership permits only exact account CAS", async () => {
   try {
     await expect(activateSavedOpenCodeAccount(runtime, "fixture-b", { expectedActiveAccountId: "fixture-a" })).rejects.toThrow("ACTIVE_RUN");
     await submitStageDecision(runtime, workId, { expectedStage: "R2", expectedApprovalId: null, expectedDecisionSequence: 0,
-      expectedSourceSha256: loadWorkItem(database, workId)!.sourceSha256, expectedRunId: r2Id, expectedRunEventSequence: 3,
+      expectedSourceRevisionId: loadWorkItem(database, workId)!.sourceRevisionId, expectedRunId: r2Id, expectedRunEventSequence: 3,
       decision: { tag: "RETURN", returnTo: "R1", reason: "Revisit research" } });
     expect(loadRun(database, r1Id)).toEqual(r1);
     expect(loadRun(database, r2Id)).toMatchObject({ ...r2, status: "CANCELLED", providerSessionId: null, endedAt: expect.any(String) });

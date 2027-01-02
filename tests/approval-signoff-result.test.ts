@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { expect as visible } from "@playwright/test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { recoverInterruptedRuns, getDocumentationGitStatus, commitDocumentation, listExecutionTasks } from "../src/daemon/coordinator.ts";
+import { listExecutionTasks } from "../src/daemon/coordinator.ts";
 import { signOffWorkItem } from "../src/daemon/approval-authority.ts";
 import { reconcileExecutionAuthority } from "../src/daemon/execution-actions.ts";
 import { loadApprovalsForWorkItem, loadWorkItem, loadWorkItemDecisions, loadRunEvents, loadRunsForWorkItem } from "../src/shell/sqlite.ts";
@@ -10,46 +10,42 @@ import { pendingApproval } from "./workflow-r3-repair-review.test.ts";
 import { fixture, journeyReply } from "./workflow-browser-journey.test.ts";
 import { reachReadiness } from "./stage-readiness-repair.test.ts";
 import { submitStageDecision } from "../src/daemon/stage.ts";
-import { sha256Text } from "../src/shell/runtime.ts";
+import { selectedLifecycleRevision } from "../src/shell/lifecycle-revisions.ts";
+import { execFileSync } from "node:child_process";
 
 const ready = async (renew = { active: false }) => {
   const f = await fixture();
   f.installReply((turn, context) => {
     const output = journeyReply(f.runtime, f.item, turn, context) as { tag: string }[];
     if (!renew.active || !context.prompt.includes("Order lifecycle stage: R3")) return output;
-    const current = readFileSync(join(f.item.repositoryRoot, "docs/order/work-items", f.item.id, "readiness-review.md"), "utf8");
-    return output.map(event => event.tag === "ARTIFACT_PROPOSAL_CREATED"
-      ? { ...event, baseSha256: sha256Text(current), content: current + "\nRe-reviewed readiness for unsigned Approval.\n" } : event);
+    return output.map(event => event.tag === "ARTIFACT_PROPOSAL_CREATED" && "content" in event
+      ? { ...event, content: String(event.content).replace("Checked source","Rechecked source") } : event);
   });
   await pendingApproval({ f, run: await reachReadiness(f, true) });
-  await recoverInterruptedRuns(f.runtime);
-  const status = await getDocumentationGitStatus(f.runtime, f.item.id);
-  await commitDocumentation(f.runtime, f.item.id, { expectedHeadCommit: status.headCommit,
-    expectedPaths: status.paths.map(v => ({ repositoryPath: v.repositoryPath, sha256: v.workingTreeSha256 })),
-  });
   return f;
 };
-const returnSigned = async (owner: "PLAN" | "R3", restore = false) => {
+const returnSigned = async (owner: "PLAN" | "R3") => {
   const renew = { active: false }, f = await ready(renew), { item, runtime, page } = f, base = f.origin + "/api/work-items/" + item.id;
   const pkg = await (await page.request.get(base + "/signoff-package")).json();
   const signed = await signOffWorkItem(runtime, item.id, pkg.packageHash, "Operator");
-  const path = join(item.repositoryRoot, "docs/order/work-items", item.id, owner === "PLAN" ? "implementation-plan.md" : "readiness-review.md");
-  const saved = readFileSync(path);
-  writeFileSync(path, saved.toString().replace("Create uat-output.txt containing ready", "Revised task") + "\nLater working revision.\n");
-  await reconcileExecutionAuthority(runtime, item.id, { expectedOwner: owner, expectedApprovalId: signed.id });
+  const path = join(item.repositoryRoot,"scripts/check-output.sh"), gate=readFileSync(path);
+  const saved=await (await page.request.get(f.origin+"/api/artifacts/"+signed.planArtifactRefId+"/content")).body();
+  expect(signed.baselineCommit).toBe(execFileSync("git",["-C",item.repositoryRoot,"rev-parse","HEAD"],{encoding:"utf8"}).trim());
+  writeFileSync(path,gate.toString()+"\n# Changed check\n");
+  await reconcileExecutionAuthority(runtime, item.id, { expectedOwner: "PLAN", expectedApprovalId: signed.id });
   expect(loadWorkItem(runtime.database, item.id)).toMatchObject({ stage: "EXECUTION", status: "BLOCKED" });
   expect((await (await page.request.get(base + "/current-approval")).json()).id).toBe(signed.id);
   renew.active = true;
   const receipt = await page.request.post(base + "/stage-decision", { headers: { Origin: f.origin }, data: {
-    expectedStage: "EXECUTION", expectedApprovalId: signed.id, expectedSourceSha256: item.sourceSha256,
+    expectedStage: "EXECUTION", expectedApprovalId: signed.id, expectedSourceRevisionId: item.sourceRevisionId,
     expectedDecisionSequence: loadWorkItemDecisions(runtime.database, item.id).length, expectedRunId: null, expectedRunEventSequence: 0,
     decision: { tag: "RETURN", returnTo: owner, reason: "Revisit signed " + owner },
   } });
   expect(receipt.ok()).toBe(true);
   while (runtime.operatorMutations.has(item.id)) await Bun.sleep(1);
   expect(loadWorkItem(runtime.database, item.id)).toMatchObject({ stage: owner, status: "ACTIVE" });
-  if (restore) writeFileSync(path, saved);
-  return { ...f, signed, base, saved, path, db: runtime.database, identity: { expectedApprovalId: null, expectedSourceSha256: item.sourceSha256 } };
+  writeFileSync(path,gate);
+  return { ...f, signed, base, saved, path, db: runtime.database, identity: { expectedApprovalId: null, expectedSourceRevisionId: item.sourceRevisionId } };
 };
 test("AP-SIM-SIGNOFF-RESULT", async () => {
   const f = await ready(), base = f.origin + "/api/work-items/" + f.item.id;
@@ -77,13 +73,14 @@ test("AP-SIM-SIGNOFF-RESULT", async () => {
 }, 40_000);
 
 test("AP-SIM-SIGNED-HISTORY", async () => {
-  const { page, base, signed, saved, path, origin } = await returnSigned("PLAN");
-  expect(readFileSync(path, "utf8")).toContain("Revised task");
+  const { page, base, signed, saved, db,item, origin } = await returnSigned("PLAN");
+  const edited = await page.request.put(origin+"/api/artifacts/"+signed.planArtifactRefId+"/content",{headers:{Origin:origin},data:{expectedBaseRevisionId:signed.planArtifactRefId,content:JSON.parse(saved.toString().replace("Create uat-output.txt containing ready","Revised task"))}});
+  expect(edited.ok(),await edited.text()).toBe(true); expect(selectedLifecycleRevision(db,item.id,"PLAN")?.ref.id).not.toBe(signed.planArtifactRefId);
   const artifacts = await page.request.get(base + "/approvals/" + signed.id + "/artifacts");
   expect(artifacts.ok()).toBe(true);
   expect(await artifacts.json()).toEqual(expect.arrayContaining([
-    expect.objectContaining({ id: signed.planArtifactRefId, role: "PLAN", gitCommit: signed.baselineCommit }),
-    expect.objectContaining({ id: signed.r3ArtifactRefId, role: "R3", gitCommit: signed.baselineCommit }),
+    expect.objectContaining({ id:item.sourceRevisionId,role:"SOURCE" }), expect.objectContaining({ id:signed.planArtifactRefId,role:"PLAN" }),
+    expect.objectContaining({ id: signed.r3ArtifactRefId, role: "R3" }),
   ]));
   expect(await (await page.request.get(origin + "/api/artifacts/" + signed.planArtifactRefId + "/content")).body()).toEqual(saved);
   expect(await (await page.request.get(base + "/tasks?approvalId=" + signed.id)).json()).toMatchObject([{
@@ -126,7 +123,7 @@ test("AP-SIM-SIGNOFF-AMBIGUOUS", async () => {
 
 test("AP-SIM-UNSIGNED-HISTORY", async () => {
   for (const owner of ["R3", "PLAN"] as const) {
-    const { runtime, db, item, base, page, signed, identity } = await returnSigned(owner, true);
+    const { runtime, db, item, base, page, signed, identity } = await returnSigned(owner);
     if (owner === "PLAN") {
       const plan = (await (await page.request.get(base + "/lifecycle-artifacts")).json()).find((ref: { role: string }) => ref.role === "PLAN");
       await submitStageDecision(runtime, item.id, { ...identity, expectedStage: "PLAN", expectedRunId: null, expectedRunEventSequence: 0,

@@ -1,6 +1,6 @@
 import { existsSync, lstatSync } from "node:fs";
 import { join } from "node:path";
-
+import { assignmentKey, projectModelReadiness } from "../core/agent-instructions.ts";
 import {
   AbsoluteDirectoryPathSchema,
   admittedGitIdentityValue,
@@ -19,7 +19,6 @@ import {
   type WorkItemId,
   type WorkItemKind,
 } from "../core/contracts.ts";
-import { assignmentKey, projectModelReadiness } from "../core/agent-instructions.ts";
 import { workItemKindForSchema } from "../core/work-item-source.ts";
 import { readAgentInstructionsState } from "../shell/agent-instructions-config.ts";
 import { readCurrentOrderAuthorityCatalog } from "../shell/authority-catalog.ts";
@@ -30,7 +29,7 @@ import { listAvailableOpenCodeModels } from "../shell/opencode-account";
 import { inspectProjectManifestBootstrap, readProjectManifestSnapshot } from "../shell/project.ts";
 import { isRepositoryUnavailableFailure, proveRepositoryRoot } from "../shell/repository.ts";
 import { loadWorkItems } from "../shell/sqlite.ts";
-import { isWorkItemRootAccessFailure } from "../shell/work-item-source.ts";
+
 import { openCodeAccountState } from "./opencode-account.ts";
 import {
   type CoordinatorRuntime,
@@ -39,7 +38,7 @@ import {
   requireRuntimeInfrastructureSound,
   retainUnprovedProcessSettlement,
 } from "./runtime.ts";
-import { requireSelectedRepositorySourcePaths } from "./source-observation.ts";
+import { requireSelectedProjectManifest } from "./source-observation.ts";
 
 /**
  * S-03/LEG-I05: the one operation identity an affected-stage admission checks.
@@ -96,7 +95,6 @@ export const repositoryState = async (
       repositoryRoot,
       status: "ATTENTION",
       projectId: null,
-      workItemsRoot: null,
       manifestSha256: null,
       gitIdentity,
       bootstrapManifestSha256: null,
@@ -111,7 +109,6 @@ export const repositoryState = async (
         repositoryRoot,
         status: "ATTENTION",
         projectId: null,
-        workItemsRoot: null,
         manifestSha256: null,
         gitIdentity,
         bootstrapManifestSha256: null,
@@ -123,7 +120,6 @@ export const repositoryState = async (
       repositoryRoot,
       status: "ATTENTION",
       projectId: null,
-      workItemsRoot: null,
       manifestSha256: null,
       gitIdentity,
       bootstrapManifestSha256: null,
@@ -145,7 +141,6 @@ export const repositoryState = async (
       repositoryRoot,
       status: "ATTENTION",
       projectId: null,
-      workItemsRoot: null,
       manifestSha256: null,
       gitIdentity,
       bootstrapManifestSha256: null,
@@ -165,7 +160,6 @@ export const repositoryState = async (
       repositoryRoot,
       status: "ATTENTION",
       projectId: bootstrap?.manifest.projectId ?? null,
-      workItemsRoot: bootstrap?.manifest.workItems.root ?? null,
       manifestSha256: null,
       gitIdentity,
       bootstrapManifestSha256: bootstrap?.sha256 ?? null,
@@ -177,7 +171,6 @@ export const repositoryState = async (
       repositoryRoot,
       status: "ATTENTION",
       projectId: null,
-      workItemsRoot: null,
       manifestSha256: null,
       gitIdentity,
       bootstrapManifestSha256: null,
@@ -191,31 +184,20 @@ export const repositoryState = async (
       repositoryRoot,
       status: "READY",
       projectId: snapshot.manifest.projectId,
-      workItemsRoot: snapshot.manifest.workItems.root,
       manifestSha256: snapshot.sha256,
       gitIdentity,
       bootstrapManifestSha256: null,
       attention: [],
     };
-  } catch (error) {
-    const workItemsRootInvalid =
-      isWorkItemRootAccessFailure(error) ||
-      (typeof error === "object" &&
-        error !== null &&
-        "issues" in error &&
-        Array.isArray((error as { issues?: unknown }).issues) &&
-        (error as { issues: readonly { path?: readonly PropertyKey[] }[] }).issues.some(
-          (issue) => issue.path?.[0] === "workItems",
-        ));
+  } catch {
     return {
       repositoryRoot,
       status: "ATTENTION",
       projectId: null,
-      workItemsRoot: null,
       manifestSha256: null,
       gitIdentity,
       bootstrapManifestSha256: null,
-      attention: [workItemsRootInvalid ? "WORKITEM_ROOT_INVALID" : "PROJECT_MANIFEST_INVALID"],
+      attention: ["PROJECT_MANIFEST_INVALID"],
     };
   }
 };
@@ -233,10 +215,10 @@ export const connectedRepositoryStates = async (
       if (runtime === undefined || state.status !== "READY") return state;
       try {
         requireRepositorySourceAvailable(runtime, root);
-        requireSelectedRepositorySourcePaths(runtime, root, state.manifestSha256 ?? undefined);
+        requireSelectedProjectManifest(runtime, root, state.manifestSha256 ?? undefined);
         return state;
       } catch {
-        return { ...state, status: "ATTENTION" as const, attention: ["WORKITEM_ROOT_INVALID" as const] };
+        return { ...state, status: "ATTENTION" as const, attention: ["PROJECT_MANIFEST_INVALID" as const] };
       }
     }),
   );
@@ -252,7 +234,6 @@ export const connectedRepositoryStates = async (
           repositoryRoot: state.repositoryRoot,
           status: "ATTENTION" as const,
           projectId: null,
-          workItemsRoot: null,
           manifestSha256: null,
           gitIdentity: state.gitIdentity,
           bootstrapManifestSha256: null,

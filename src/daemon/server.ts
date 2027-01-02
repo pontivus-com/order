@@ -9,17 +9,11 @@ import {
   ApprovalIdSchema,
   ArtifactRefIdSchema,
   AuthorityRefSchema,
-  CommitWorkItemDocumentationSchema,
   ConnectRepositorySchema,
-  CreateWorkItemSourceSchema,
   DisconnectRepositorySchema,
   type ExecutionTaskAction,
   ExecutionTaskActionSchema,
   ExecutionTaskIdSchema,
-  ExpectedHashArtifactWriteSchema,
-  ExpectedHashMarkdownWriteSchema,
-  ExpectedHashWorkItemBodyWriteSchema,
-  MigrateWorkItemDocumentRootSchema,
   OpenCodeAccountIdSchema,
   OpenCodeAccountLoginAttemptIdSchema,
   OrderHttpErrorSchema,
@@ -28,8 +22,8 @@ import {
   QaPrepareTestCopyCommandSchema,
   QaReanalysisCommandSchema,
   QaResumeCommandSchema,
+  ReadinessRepairCommandSchema,
   ReconcileWorkItemAuthoritySchema,
-  ReconcileWorkItemSourcesCommandSchema,
   RemoveOpenCodeAccountSchema,
   RenameOpenCodeAccountSchema,
   ResumeWorkItemSchema,
@@ -37,7 +31,6 @@ import {
   RunIdSchema,
   SetWorkItemArchivedSchema,
   Sha256Schema,
-  ReadinessRepairCommandSchema,
   StageDecisionCommandSchema,
   StageDocumentInitCommandSchema,
   StartOpenCodeAccountLoginSchema,
@@ -47,8 +40,13 @@ import {
   UpstreamReturnStageSchema,
   type WorkItemId,
   WorkItemIdSchema,
-  WorkItemSourceDiagnosticsSchema,
 } from "../core/contracts.ts";
+import {
+  CreateSourceSchema,
+  parseLifecycleJson,
+  SaveOutputSchema,
+  SaveSourceSchema,
+} from "../core/lifecycle-content.ts";
 import { readOrderConfig } from "../shell/config.ts";
 import { readOperationCustodyKeys } from "../shell/operation-receipts.ts";
 import { processSettlementUnproved } from "../shell/process.ts";
@@ -82,37 +80,30 @@ import {
 } from "./candidate-proof.ts";
 import {
   type CoordinatorRuntime,
-  commitDocumentation,
   createCoordinatorRuntime,
+  createHumanStageDocument,
   createWorkItem,
-  getDocumentationGitStatus,
   getRun,
   getWorkItem,
   getWorkItemSource,
-  getWorkItemSourceDiagnostics,
-  createHumanStageDocument,
   listArtifacts,
   listCurrentLifecycleArtifacts,
   listProjects,
   listRunEvents,
   listRuns,
+  listWorkItemDecisions,
   listWorkItemSchemas,
   listWorkItems,
-  listWorkItemDecisions,
   pauseCoordinatorScheduler,
   readReferencedEvidence,
-  reconcileAcceptanceSource,
   reconcileExecutionAuthority,
-  reconcileSources,
   reconcileStageAuthority,
-  reconcileStageSave,
   recoverInterruptedRuns,
   requestAcceptanceReanalysis,
   requestCoalescedRefill,
   resumeWorkItem,
   saveArtifactContent,
   saveSource,
-  saveSourceBody,
   setArchived,
   signOffWorkItem,
   staleAuthorityOwnerForFailure,
@@ -147,10 +138,8 @@ import {
   agentInstructionsState,
   connectRepository,
   disconnectRepository,
-  migrateWorkItemDocumentRoot,
   orderConfigState,
   reconcileCoherentRepositorySources,
-  reconcileExactRepositorySources,
   resumeSchedulerForReadiness,
   runReadyCoordinatorTick,
   saveAgentInstructionsExpected,
@@ -166,10 +155,10 @@ import {
   stageOperationForWorkItem,
 } from "./settings-readiness";
 import { connectedRepositoryStates } from "./settings-readiness.ts";
-import { sourceDiagnosticForFailure } from "./source-observation.ts";
+import { isSourceBoundaryFailure } from "./source-observation.ts";
 import { startStageRun, submitStageDecision } from "./stage.ts";
-import { observeProposalAdoptionEligibility, submitReadinessRepair } from "./stage-settlement.ts";
 import { observeStageAuthorityCurrentness } from "./stage-currentness.ts";
+import { observeProposalAdoptionEligibility, submitReadinessRepair } from "./stage-settlement.ts";
 
 const connectTokenLifetimeMillis = 60_000;
 const tokenPattern = /^[0-9a-f]{64}$/;
@@ -232,14 +221,12 @@ const errorResponse = (
   status: number,
   code: string,
   message: string,
-  sourceDiagnostic: ReturnType<typeof sourceDiagnosticForFailure> = null,
   staleAuthorityOwner: ReturnType<typeof staleAuthorityOwnerForFailure> = null,
 ): Response =>
   jsonResponse(
     OrderHttpErrorSchema.parse({
       code,
       message,
-      sourceDiagnostic,
       staleAuthorityOwner,
     }),
     status,
@@ -270,27 +257,16 @@ export const classifyHttpFailure = (
   status: 400 | 404 | 409 | 500;
   code: string;
   message: string;
-  sourceDiagnostic: ReturnType<typeof sourceDiagnosticForFailure>;
   staleAuthorityOwner: ReturnType<typeof staleAuthorityOwnerForFailure>;
 }> => {
-  const sourceDiagnostic = sourceDiagnosticForFailure(error);
-  if (sourceDiagnostic !== null) {
-    return {
-      status: 409,
-      code: "WORK_ITEM_SOURCE_CONFLICT",
-      message: sourceDiagnostic.detail,
-      sourceDiagnostic,
-      staleAuthorityOwner: null,
-    };
-  }
-
+  if (isSourceBoundaryFailure(error))
+    return { status: 409, code: "WORK_ITEM_SOURCE_CONFLICT", message: error.message, staleAuthorityOwner: null };
   const staleAuthorityOwner = staleAuthorityOwnerForFailure(error);
   if (staleAuthorityOwner !== null) {
     return {
       status: 409,
       code: "STALE_AUTHORITY",
       message: error instanceof Error ? error.message : "approval authority is stale",
-      sourceDiagnostic: null,
       staleAuthorityOwner,
     };
   }
@@ -300,7 +276,6 @@ export const classifyHttpFailure = (
       status: 409,
       code: "STAGE_CONTINUATION_REQUIRED",
       message: error.message,
-      sourceDiagnostic: null,
       staleAuthorityOwner: null,
     };
 
@@ -310,7 +285,6 @@ export const classifyHttpFailure = (
       status: 409,
       code: acceptanceCode,
       message: (error as Error).message,
-      sourceDiagnostic: null,
       staleAuthorityOwner: null,
     };
 
@@ -321,7 +295,6 @@ export const classifyHttpFailure = (
       status: 500,
       code: "INTERNAL_ERROR",
       message: "Internal daemon error",
-      sourceDiagnostic: null,
       staleAuthorityOwner: null,
     };
   }
@@ -335,7 +308,6 @@ export const classifyHttpFailure = (
       status: 409,
       code: error.orderCode,
       message: error.message,
-      sourceDiagnostic: null,
       staleAuthorityOwner: null,
     };
   }
@@ -349,7 +321,6 @@ export const classifyHttpFailure = (
       status: 400,
       code: "INVALID_REQUEST",
       message: error instanceof Error ? error.message : "Invalid request",
-      sourceDiagnostic: null,
       staleAuthorityOwner: null,
     };
   }
@@ -364,7 +335,6 @@ export const classifyHttpFailure = (
       status: 404,
       code: "NOT_FOUND",
       message: error.message,
-      sourceDiagnostic: null,
       staleAuthorityOwner: null,
     };
   }
@@ -374,7 +344,6 @@ export const classifyHttpFailure = (
       status: 409,
       code: "CURRENT_STATE_CONFLICT",
       message: error.message,
-      sourceDiagnostic: null,
       staleAuthorityOwner: null,
     };
   }
@@ -383,7 +352,6 @@ export const classifyHttpFailure = (
     status: 500,
     code: "INTERNAL_ERROR",
     message: "Internal daemon error",
-    sourceDiagnostic: null,
     staleAuthorityOwner: null,
   };
 };
@@ -425,14 +393,16 @@ const requireBrowserMutation = (request: Request, sessions: LocalSessions, origi
 const requireCliBearer = (request: Request, sessions: LocalSessions): Response | null =>
   hasDaemonBearer(request, sessions) ? null : errorResponse(401, "UNAUTHORIZED", "daemon Bearer token required");
 
-const readJsonBody = async (request: Request): Promise<Record<string, unknown>> => {
+const readJsonBody = async (request: Request, lifecycle = false): Promise<Record<string, unknown>> => {
   const contentType = request.headers.get("content-type") ?? "";
   if (!contentType.toLowerCase().startsWith("application/json")) {
     throw badRequest("Content-Type must be application/json");
   }
   let value: unknown;
   try {
-    value = await request.json();
+    value = lifecycle
+      ? parseLifecycleJson(new TextDecoder("utf-8", { fatal: true }).decode(await request.arrayBuffer()))
+      : await request.json();
   } catch {
     throw badRequest("request body must contain valid JSON");
   }
@@ -858,10 +828,6 @@ const routeApi = async (
     const body = await parseRequest(async () => DisconnectRepositorySchema.parse(await readJsonBody(request)));
     return jsonResponse(await disconnectRepository(owner, body));
   }
-  if (request.method === "PUT" && url.pathname === "/api/settings/repositories/document-root") {
-    const body = await parseRequest(async () => MigrateWorkItemDocumentRootSchema.parse(await readJsonBody(request)));
-    return jsonResponse(await migrateWorkItemDocumentRoot(owner, body));
-  }
   // S-03/LEG-I05: the installation-global model writer is retired. It never
   // mutates state; the only productive model writer is the exact Project row
   // inside the authenticated whole-document agent-instructions PUT.
@@ -992,42 +958,8 @@ const routeApi = async (
     return jsonResponse(await listProjects(runtime, await readyRepositoryRoots(runtime.config, runtime)));
   }
 
-  if (request.method === "GET" && url.pathname === "/api/work-item-sources/diagnostics") {
-    return jsonResponse(
-      WorkItemSourceDiagnosticsSchema.parse(
-        await getWorkItemSourceDiagnostics(runtime, await readyRepositoryRoots(runtime.config, runtime)),
-      ),
-    );
-  }
-
-  if (request.method === "POST" && url.pathname === "/api/work-item-sources/reconcile") {
-    const body = await parseRequest(async () =>
-      ReconcileWorkItemSourcesCommandSchema.parse(await readJsonBody(request)),
-    );
-    if ("expectedSaveRequestEventId" in body) {
-      const item = getWorkItem(runtime, body.workItemId);
-      // Scoped recovery settles only the exact retained §10 Save request.
-      // It never admits ordinary repository reconciliation, attention changes
-      // or a productive wake as an implicit side effect (P6 §18). Subsequent
-      // convergence belongs to the ordinary owner on its own admission.
-      return jsonResponse(await reconcileStageSave(runtime, item.id, body.expectedSaveRequestEventId));
-    }
-    return jsonResponse(
-      "workItemId" in body
-        ? await reconcileAcceptanceSource(
-            runtime,
-            body.workItemId,
-            body.expectedApprovalId,
-            body.expectedReviewSequence,
-          )
-        : "repositoryRoot" in body
-          ? await reconcileExactRepositorySources(owner, body.repositoryRoot, body.expectedManifestSha256)
-          : await reconcileSources(runtime, await readyRepositoryRoots(runtime.config, runtime), true),
-    );
-  }
-
   if (request.method === "POST" && url.pathname === "/api/work-items") {
-    const body = await parseRequest(async () => CreateWorkItemSourceSchema.parse(await readJsonBody(request)));
+    const body = await parseRequest(async () => CreateSourceSchema.parse(await readJsonBody(request, true)));
     return jsonResponse(await createWorkItem(runtime, body, await readyRepositoryRoots(runtime.config, runtime)), 201);
   }
 
@@ -1068,7 +1000,9 @@ const routeApi = async (
       return jsonResponse(listWorkItemDecisions(runtime, workItemId));
     }
     if (parts[3] === "stage-document" && parts.length === 4 && request.method === "POST") {
-      const body = await parseRequest(async () => StageDocumentInitCommandSchema.parse(await readJsonBody(request)));
+      const body = await parseRequest(async () =>
+        StageDocumentInitCommandSchema.parse(await readJsonBody(request, true)),
+      );
       return jsonResponse(await createHumanStageDocument(runtime, workItemId, body));
     }
     if (parts[3] === "artifacts" && parts.length === 4 && request.method === "GET") {
@@ -1081,14 +1015,8 @@ const routeApi = async (
       return jsonResponse(await getWorkItemSource(runtime, workItemId));
     }
     if (parts[3] === "source" && parts.length === 4 && request.method === "PUT") {
-      const body = await parseRequest(async () => ExpectedHashMarkdownWriteSchema.parse(await readJsonBody(request)));
+      const body = await parseRequest(async () => SaveSourceSchema.parse(await readJsonBody(request, true)));
       return jsonResponse(await saveSource(runtime, workItemId, body));
-    }
-    if (parts[3] === "source" && parts[4] === "body" && parts.length === 5 && request.method === "PUT") {
-      const body = await parseRequest(async () =>
-        ExpectedHashWorkItemBodyWriteSchema.parse(await readJsonBody(request)),
-      );
-      return jsonResponse(await saveSourceBody(runtime, workItemId, body));
     }
     if (parts[3] === "title" && parts.length === 4 && request.method === "PATCH") {
       const body = await parseRequest(async () => UpdateWorkItemTitleSchema.parse(await readJsonBody(request)));
@@ -1097,13 +1025,6 @@ const routeApi = async (
     if (parts[3] === "archive" && parts.length === 4 && request.method === "PATCH") {
       const body = await parseRequest(async () => SetWorkItemArchivedSchema.parse(await readJsonBody(request)));
       return jsonResponse(await setArchived(runtime, workItemId, body));
-    }
-    if (parts[3] === "documentation-git-status" && parts.length === 4 && request.method === "GET") {
-      return jsonResponse(await getDocumentationGitStatus(runtime, workItemId));
-    }
-    if (parts[3] === "documentation-commit" && parts.length === 4 && request.method === "POST") {
-      const body = await parseRequest(async () => CommitWorkItemDocumentationSchema.parse(await readJsonBody(request)));
-      return jsonResponse(await commitDocumentation(runtime, workItemId, body));
     }
     if (parts[3] === "current-approval" && parts.length === 4 && request.method === "GET") {
       return jsonResponse(await observeCurrentApproval(runtime, workItemId));
@@ -1416,7 +1337,7 @@ const routeApi = async (
     parts.length === 4 &&
     request.method === "PUT"
   ) {
-    const body = await parseRequest(async () => ExpectedHashArtifactWriteSchema.parse(await readJsonBody(request)));
+    const body = await parseRequest(async () => SaveOutputSchema.parse(await readJsonBody(request, true)));
     return jsonResponse(
       await saveArtifactContent(runtime, await parseRequest(() => ArtifactRefIdSchema.parse(parts[2])), body),
     );
@@ -1489,13 +1410,7 @@ export const startDaemonServer = (
               "Coordinator infrastructure custody remains unproved; restart is required",
             );
           const failure = classifyHttpFailure(error);
-          return errorResponse(
-            failure.status,
-            failure.code,
-            failure.message,
-            failure.sourceDiagnostic,
-            failure.staleAuthorityOwner,
-          );
+          return errorResponse(failure.status, failure.code, failure.message, failure.staleAuthorityOwner);
         } finally {
           admittedRequests.delete(operation);
         }

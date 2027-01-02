@@ -84,14 +84,6 @@ export const WorkItemContext = ({
     enabled: proposalRunId !== null,
   });
   const signoffPackageQuery = useSignoffPackageObservation(workItem.id, false);
-  const diagnosticsQuery = useQuery({
-    queryKey: workbenchQueryKeys.workItemSourceDiagnostics,
-    queryFn: api.listWorkItemSourceDiagnostics,
-  });
-  const diagnostics = (diagnosticsQuery.data ?? []).filter(
-    (item) =>
-      item.projectId === workItem.projectId && (item.workItemId === workItem.id || item.path === workItem.sourcePath),
-  );
   const kind = schemasQuery.data?.find((schema) => schema.schemaId === workItem.schemaId)?.kind ?? workItem.schemaId;
   const selectedRun =
     (runsQuery.data ?? []).find(
@@ -103,13 +95,12 @@ export const WorkItemContext = ({
   const selectedDocumentArtifact = resolveContextArtifact(workItem.id, artifactId, artifactsQuery.data ?? []);
   const sourceSelected = material.kind === "SOURCE_DOCUMENT";
   const selectedDocumentPath = sourceSelected
-    ? workItem.sourcePath
-    : (selectedDocumentArtifact?.repositoryPath ?? null);
-  const selectedDocumentSha256 = sourceSelected
-    ? selectedDocument?.artifactId === null && selectedDocument.path === workItem.sourcePath
-      ? selectedDocument.sha256
-      : workItem.sourceSha256
-    : (selectedDocumentArtifact?.sha256 ?? null);
+    ? workItem.sourceRevisionId
+    : selectedDocumentArtifact &&
+      ("repositoryPath" in selectedDocumentArtifact
+        ? selectedDocumentArtifact.repositoryPath
+        : selectedDocumentArtifact.id);
+  const selectedDocumentSha256 = sourceSelected ? selectedDocument?.sha256 : selectedDocumentArtifact?.sha256;
   const selectedProposalEvent =
     material.kind === "PROPOSAL"
       ? ((proposalEventsQuery.data ?? []).find(
@@ -567,7 +558,7 @@ export const WorkItemContext = ({
                   label: "Exact SHA",
                   value: <code>{selectedDocumentSha256 ?? "Resolving…"}</code>,
                 },
-                ...(selectedDocumentArtifact === null
+                ...(selectedDocumentArtifact === null || !("repositoryPath" in selectedDocumentArtifact)
                   ? []
                   : [
                       { id: "artifact-id", label: "Artifact id", value: <code>{selectedDocumentArtifact.id}</code> },
@@ -657,13 +648,6 @@ export const WorkItemContext = ({
             (finalApprovalQuery.isError ||
               (workItem.outcome === "CANDIDATE_DONE" && finalApprovalQuery.isSuccess && selectedApproval === null)) ? (
             <WorkbenchNotice tone="warning" title="Final Approval identity unavailable" />
-          ) : null}
-          {diagnostics.length > 0 ? (
-            <WorkbenchNotice
-              tone="warning"
-              title="Source requires attention"
-              description={`${diagnostics.length} source issue${diagnostics.length === 1 ? "" : "s"} require attention`}
-            />
           ) : null}
         </div>
       }
@@ -1182,14 +1166,26 @@ export const WorkItemContext = ({
                     ? [
                         {
                           id: "proposal-target",
-                          label: "Target path",
-                          value: <code>{selectedProposalEvent.event.targetPath}</code>,
+                          label: "Proposed revision or path",
+                          value: (
+                            <code>
+                              {selectedProposalEvent.event.target.kind === "LIFECYCLE"
+                                ? selectedProposalEvent.event.target.candidateRevisionId
+                                : selectedProposalEvent.event.target.targetPath}
+                            </code>
+                          ),
                           emphasis: "strong" as const,
                         },
                         {
                           id: "proposal-base",
-                          label: "Base SHA",
-                          value: <code>{selectedProposalEvent.event.baseSha256 ?? "—"}</code>,
+                          label: "Reviewed base",
+                          value: (
+                            <code>
+                              {(selectedProposalEvent.event.target.kind === "LIFECYCLE"
+                                ? selectedProposalEvent.event.target.expectedBaseRevisionId
+                                : selectedProposalEvent.event.target.baseSha256) ?? "—"}
+                            </code>
+                          ),
                         },
                         {
                           id: "proposal-authority",
@@ -1197,12 +1193,11 @@ export const WorkItemContext = ({
                           value: <code>{selectedProposalEvent.event.authorityLayer}</code>,
                         },
                         ...(selectedProposalEvent.event.assessment?.edits ?? []).map((edit) => ({
-                          id: `proposal-edit-${edit.artifactRefId}`,
+                          id: `proposal-edit-${edit.baseArtifactRefId}`,
                           label: `${edit.owner} reviewed base`,
                           value: (
                             <>
-                              <code>{edit.targetPath}</code> · <code>{edit.artifactRefId}</code> ·{" "}
-                              <code>{edit.baseSha256}</code>
+                              <code>{edit.baseArtifactRefId}</code> · <code>{edit.postimageArtifactRefId}</code>
                             </>
                           ),
                         })),
