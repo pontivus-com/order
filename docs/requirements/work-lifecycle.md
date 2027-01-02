@@ -2,7 +2,7 @@
 
 **Status:** Design baseline
 **Canonical concern ID:** `GW-DOC-WORK-LIFECYCLE`  
-**Versioned concern ID:** `GW-DOC-WORK-LIFECYCLE-V3`
+**Versioned concern ID:** `GW-DOC-WORK-LIFECYCLE-V4`
 
 ## 1. Principle
 
@@ -320,7 +320,7 @@ An approval identifies an exact package:
 - approval timestamp;
 - package hash.
 
-For source-backed work governed by `GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM`, sign-off also binds the exact originating WorkItem source snapshot on which the package depends. A material change to that source invalidates the approval through the same upstream-freshness mechanism before further productive execution.
+For successor SQLite lifecycle work under `GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM`, sign-off also binds the exact selected immutable SOURCE revision on which the package depends. The Git-native source snapshot rule remains operative solely for the pre-cutover installed runtime under its retained predecessor authority. A changed selected SOURCE revision invalidates dependent current approval through the same upstream-freshness mechanism before further productive execution; historical Approval remains immutable.
 
 A material upstream, governance, project-manifest or verification-binding change invalidates the approval automatically. P6 represents the exact package through the signed PLAN/R3 ArtifactRef roots plus their persisted transitive material dependency closure; it does not duplicate every upstream artifact into Approval fields. An admitted `GW-DOC-CANONICAL-CONTRACTS` §11.2 readiness repair likewise rebuilds the current readiness position from the new owning-stage ArtifactRef closure and recomputes the package hash; no existing Approval or historical hash is edited.
 
@@ -396,6 +396,7 @@ Impossible states should be structurally difficult to represent.
 The following are the stable R2/P3 functional requirement identities for the already-approved v1 behavior. They refine the product intent `GW-P2-CONTROLLED-WORK` from [GW-DOC-SYSTEM-BRIEF-V1 §9](../product/system-brief.md); they do not introduce new product behavior. Detailed architecture and exact contracts remain owned by P4-P6.
 
 ### GW-FR-001-GOVERNED-LIFECYCLE
+<!-- order-requirement:GW-FR-001-GOVERNED-LIFECYCLE -->
 
 **Required behavior:** work progresses only through the canonical IDEA → R1 → R2 → DESIGN → PLAN → R3 → explicit sign-off → execution lifecycle, with each stage constrained to its own decision boundary.
 
@@ -404,6 +405,7 @@ The following are the stable R2/P3 functional requirement identities for the alr
 **Failure/negative behavior:** conversation, agent completion, or scheduler activity alone must never create execution authority or skip a lifecycle stage.
 
 ### GW-FR-002-REPRODUCIBLE-AUTHORITY
+<!-- order-requirement:GW-FR-002-REPRODUCIBLE-AUTHORITY -->
 
 **Required behavior:** every approved execution task is reproducibly derived from exact committed authority, plan, readiness and verification material.
 
@@ -412,6 +414,7 @@ The following are the stable R2/P3 functional requirement identities for the alr
 **Failure/negative behavior:** uncommitted material authority, unresolved references, stale material, or duplicated semantic ownership must block sign-off/execution rather than be inferred or copied into a parallel authority model.
 
 ### GW-FR-003-DURABLE-BOUNDED-EXECUTION
+<!-- order-requirement:GW-FR-003-DURABLE-BOUNDED-EXECUTION -->
 
 **Required behavior:** Order durably owns task/run state outside model sessions and executes only exact authorized tasks under their dependencies, scope, exclusions and baseline. Bounded concurrent independent tasks are admitted from the signed task set under existing dependency eligibility, each from its immutable Approval baseline and never from another task's candidate bytes.
 
@@ -420,6 +423,7 @@ The following are the stable R2/P3 functional requirement identities for the alr
 **Failure/negative behavior:** provider-session state, worker claims/leases, an abandoned workspace, or an implementation agent must not become an alternate execution authority or expand the signed task.
 
 ### GW-FR-004-INDEPENDENT-VALIDATION
+<!-- order-requirement:GW-FR-004-INDEPENDENT-VALIDATION -->
 
 **Required behavior:** candidate completion requires prescribed deterministic gates plus independent semantic review, architecture/governance validation and minimum-change validation.
 
@@ -428,6 +432,7 @@ The following are the stable R2/P3 functional requirement identities for the alr
 **Failure/negative behavior:** builder self-attestation, stale green evidence, skipped required gates, blind repair of design/spec defects, or unlimited semantic retries must never count as completion.
 
 ### GW-FR-005-LOCAL-WORKBENCH
+<!-- order-requirement:GW-FR-005-LOCAL-WORKBENCH -->
 
 **Required behavior:** one local browser workbench exposes the governed lifecycle, authority/evidence inspection, conversational draft refinement and exact stage decisions, readiness inspection, explicit exact sign-off, autonomous QA evidence and genuine hold recovery over daemon-owned state. The same workbench supports light and dark appearance with an operator-selectable `System | Light | Dark` preference; `System` is the default and follows the operating-system/browser color-scheme preference.
 
@@ -436,6 +441,7 @@ The following are the stable R2/P3 functional requirement identities for the alr
 **Failure/negative behavior:** browser-local workflow state, direct browser Git/SQLite/OpenCode access, remote/multi-user hosting, hidden sign-off, or a second transport/state machine is not permitted in v1. Appearance preference is presentation-local state only: it must not alter lifecycle semantics, daemon state, persisted Order domain state, HTTP contracts or canonical work artifacts.
 
 ### GW-FR-006-MINIMUM-VERIFIED-CANDIDATE
+<!-- order-requirement:GW-FR-006-MINIMUM-VERIFIED-CANDIDATE -->
 
 **Required behavior:** successful autonomous execution yields the minimum sufficient independently verified result for the exact signed package and settles verified completion, without downstream delivery.
 
@@ -444,6 +450,7 @@ The following are the stable R2/P3 functional requirement identities for the alr
 **Failure/negative behavior:** unrelated cleanup, speculative abstraction, compatibility/fallback machinery, automatic commit/push/PR/merge/deploy, or materially larger unapproved scope must not be folded into the active task.
 
 ### GW-FR-007-GUIDED-PRODUCTIVE-BOOTSTRAP
+<!-- order-requirement:GW-FR-007-GUIDED-PRODUCTIVE-BOOTSTRAP -->
 
 **Required behavior:** Order provides one purpose-built guided productive installer that owns the complete first-run bootstrap as one continuous operator experience. The root `install.sh` is only the minimal bootstrap needed to obtain the pinned installer runtime and transfer control to that installer; it is not the product setup workflow and must not delegate first-run configuration to a separate post-install CLI command. Any credential, model or filesystem choices that require operator intent are collected inside the installer itself; after it reports success, ordinary Order use requires no separate provider-login command, setup command, model environment variable, daemon-start command or other mandatory setup step.
 
@@ -452,6 +459,7 @@ The following are the stable R2/P3 functional requirement identities for the alr
 **Failure/negative behavior:** installation/update must not print success while provider/model configuration is absent, the daemon is offline, repository access is undefined, or further mandatory shell exports/commands are required. A supported previous configuration must not fail merely because a newly introduced field is absent, and update must not force the operator to re-enter still-valid configuration. Order must not solve this by inheriting ambient OpenCode configuration/credentials, silently selecting a model, fabricating historical workflow/source/sign-off semantics, or hiding an incompatible persisted-state transition.
 
 ### GW-FR-008-GOVERNED-REPOSITORY-ACCESS
+<!-- order-requirement:GW-FR-008-GOVERNED-REPOSITORY-ACCESS -->
 
 **Required behavior:** the operator explicitly controls the finite set of exact target Git repositories Order may govern and, separately, which additional roots a pre-signoff STAGE agent may read as external reference material.
 

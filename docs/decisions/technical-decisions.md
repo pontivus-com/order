@@ -1,8 +1,8 @@
 # Technical decision register
 
-**Status:** v1 blocking decisions resolved
+**Status:** Binding decisions with a prospective SQLite successor transition; exact V1 history retained
 **Canonical concern ID:** `GW-DOC-TECHNICAL-DECISIONS`  
-**Versioned concern ID:** `GW-DOC-TECHNICAL-DECISIONS-V1`  
+**Versioned concern ID:** `GW-DOC-TECHNICAL-DECISIONS-V2`  
 
 This register records consequential technical choices that were previously open. Their owning technical contract is [GW-DOC-TECHNICAL-ARCHITECTURE](../architecture/technical-architecture.md).
 
@@ -20,7 +20,7 @@ Rationale: this is the smallest mechanism that gives deterministic baseline, hum
 
 ## D2 — Exact execution-task physical representation
 
-**Status:** RESOLVED
+**Status:** RESOLVED for the installed pre-cutover edition; prospective SQLite-specific dispositions in D22 supersede only the listed aspects
 
 The signed P7 plan contains exactly one canonical fenced `order-tasks` JSON block.
 
@@ -30,7 +30,7 @@ R3 validates the task block against plan/design/requirements. Sign-off displays 
 
 ## D3 — Artifact identity policy
 
-**Status:** RESOLVED
+**Status:** RESOLVED for the installed pre-cutover edition; prospective SQLite-specific dispositions in D22 supersede only the listed aspects
 
 v1 uses SHA-256 over exact artifact bytes.
 
@@ -74,7 +74,7 @@ The same manifest carries an exact stable-authority-reference-to-source-path map
 
 ## D6 — Human interaction, sign-off and re-entry
 
-**Status:** RESOLVED
+**Status:** RESOLVED for the installed pre-cutover edition; prospective SQLite-specific dispositions in D22 supersede only the listed aspects
 
 v1 is local-UI-first with a thin CLI using the same daemon commands.
 
@@ -126,7 +126,7 @@ No message broker/event-bus architecture is introduced.
 
 ## D11 — Runtime and UI technology
 
-**Status:** RESOLVED
+**Status:** RESOLVED for the installed pre-cutover edition; prospective SQLite-specific dispositions in D22 supersede only the listed aspects
 
 v1 uses the exact dependency set and pins owned by [GW-DOC-EXTERNAL-FACTS](../references/external-facts.md). This decision owns the closed technology/dependency choice and exact-pin posture; the version values remain solely in that canonical factual snapshot.
 
@@ -172,7 +172,7 @@ Vendor documentation alone is not runtime proof. The dated version/provenance sn
 
 ## D15 — Productive bootstrap, private provider state and repository access
 
-**Status:** RESOLVED
+**Status:** RESOLVED for the installed pre-cutover edition; prospective SQLite-specific dispositions in D22 supersede only the listed aspects
 
 The productive v1 installation is a complete purpose-built guided bootstrap, not a package copy followed by a second setup program. Root `install.sh` remains the single user-invoked surface but is only a minimal bootstrap: it obtains the exact pinned Bun runtime and transfers control to `src/installer.ts`. The custom installer then owns the complete runtime/application installation, private-provider authentication, exact model selection, exact target-repository/reference-root choices, launcher/service materialization, activation and health proof in one continuous flow. `order setup` remains only an explicit later reconfiguration/recovery surface and is not part of normal installation. OpenCode credentials remain in Order's existing private HOME/XDG/SQLite namespace. Ambient/user OpenCode credentials and configuration are not imported merely to reduce onboarding friction.
 
@@ -189,9 +189,9 @@ This decision introduces no provider abstraction, credential copy/import layer, 
 
 ## D16 — Selective Astryx workbench component substrate
 
-**Status:** RESOLVED
+**Status:** RESOLVED for the installed pre-cutover edition; prospective SQLite-specific dispositions in D22 supersede only the listed aspects
 
-Order uses the exact pinned Astryx dependency set owned by `GW-DOC-EXTERNAL-FACTS` to implement generic accessible workbench interactions defined by `GW-DOC-WORKBENCH-UX-V2` and technically constrained by `GW-DOC-WORKBENCH-COMPONENT-ARCHITECTURE-V2`.
+Order uses the exact pinned Astryx dependency set owned by `GW-DOC-EXTERNAL-FACTS` to implement generic accessible workbench interactions defined by `GW-DOC-WORKBENCH-UX-V3` and technically constrained by `GW-DOC-WORKBENCH-COMPONENT-ARCHITECTURE-V2`.
 
 Astryx remains below Order's local semantic UI boundary. Order continues to own information architecture, lifecycle/domain state, action semantics, responsive space allocation, canonical types, TanStack Query server state and browser presentation state. Astryx may supply layout, drawer, table/list, selector, segmented-control, icon, chat, status, code/evidence and related generic interaction primitives.
 
@@ -216,7 +216,7 @@ The identity change is a semantic-preserving product/technical rename, not a lif
 
 ## D18 — Repository-native WorkItem documentation and explicit Git persistence
 
-**Status:** RESOLVED
+**Status:** RESOLVED for the installed pre-cutover edition; prospective SQLite-specific dispositions in D22 supersede only the listed aspects
 
 Project selection is the durable documentation boundary. New Work requests and Order-owned lifecycle Markdown live under one deterministic WorkItem directory inside the selected target Git repository, with the repository-relative root resolved from `pontivus-order.toml` and defaulting to `docs/order/work-items`.
 
@@ -268,10 +268,31 @@ The complete governance/automation contract is owned by `GW-DOC-PUBLIC-REPOSITOR
 
 ## D21 — Content-bearing artifact proposals with Git-owned diff presentation
 
-**Status:** RESOLVED
+**Status:** RESOLVED for the installed pre-cutover edition; prospective SQLite-specific dispositions in D22 supersede only the listed aspects
 
 An `ARTIFACT_PROPOSAL_CREATED` event carries the complete desired document content against the exact pinned `baseSha256` or established target absence. It does not carry a model-authored unified diff. Proposal content is exact UTF-8 desired-document bytes; Order preserves them byte-for-byte without append, trim, BOM insertion/removal or line-ending normalization. Content is literal document text, never interpreted as diff syntax, and has no terminal-LF requirement.
 
 Git is the sole authority for unified-diff format, generation and application. Order does not parse, interpret, repair, fuzzy-apply or normalize unified diffs or hunk headers, and does not use `git apply --recount` as a repair strategy. Any diff used for human review or retained as evidence is derived presentation generated by Git from the exact base and proposal content; it is never proposal transport or publication authority.
 
 Order retains its existing proposal concerns: exact target path and role/layer identity, pinned base/absence, optimistic concurrency, regular-file Git mode, resulting exact postimage bytes and `postimageSha256`, distinct-postimage refusal for an existing base, read-back and durable publication. Retained historical `unifiedDiff` events and intents remain decodable immutable evidence and retain their original exact applicability proof.
+
+## D22 — Installation-local SQLite lifecycle and exclusive versioned cutover
+
+**Status:** ADOPTED TARGET — productive after independently verified exclusive cutover, not an authority for legacy runtime or its delivery signing.
+
+**Context / governing owners:** `GW-DOC-SYSTEM-BRIEF-V2` establishes the human-requested product outcome; `GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM-V3`, `GW-DOC-TECHNICAL-ARCHITECTURE-V5` and `GW-DOC-CANONICAL-CONTRACTS-V5` own functional, effect and typed semantics. Retain the old P5 V1 document as a separate exact selectable historical authority. The installed Git-native runtime uses its existing committed-source/PLAN/Approval rules **only before activation**, to authorize the separate SQLite delivery WorkItem; the successor uses SQLite alone. Both never write one productive lifecycle concurrently.
+
+| Earlier decision | Exact successor disposition | Preserved independent decision |
+|---|---|---|
+| D2 | The **same one** signed task-block grammar resides in typed PLAN JSON rather than a Markdown fence. | Existing task definitions, review/DELIVERY distinction, one Approval, task state and signed validation. |
+| D3 | One closed ArtifactRef origin union distinguishes SQLite lifecycle revisions from project-Git and retained Order sources. Approved lifecycle identity includes revision ID, digest and frozen dependency identities; external Git and Order bytes retain exact baseline/origin proof. | Canonical SHA-256 encoding, immutable historical approvals and project/Order provenance. |
+| D6 | Human SOURCE/stage edits write guarded immutable revisions and preserve exact Markdown narrative; Review/Return/Advance/sign-off remain distinct explicit decisions. | The existing user-owned phase, no CLI sign-off and independent provider authority. |
+| D11 | Use the **existing** CodeMirror exact Markdown-text editor for human narrative fields in the typed SOURCE/role value, with already-selected form controls for structured fields. Supersede textarea-only and repository-source restrictions for this case. | Pinned runtime and UI dependencies, TanStack Query, Astryx, no rich-text or alternate document authority. |
+| D15 | Retire WorkItem file discovery, repository document-root configuration and predecessor WorkItem conversion on successor activation. Use existing installer/SQLite/Git custody for stopped-writer consistent backup and isolated verified restore. | Project Git identity, independent configuration/account continuity, pinned installer/release integrity. |
+| D16 | Reuse Astryx controls and CodeMirror for the typed lifecycle editor with one dirty/Save and feedback owner. | Existing Workbench information hierarchy, accessible presentation, local draft protection. |
+| D18 | SOURCE and R1–R3/DESIGN/PLAN revisions move to installation-private SQLite; no lifecycle documentation Git status/stage/commit or clone-derived WorkItem identity in successor. | Existing repo Git for P2–P6, code, candidate evidence, and untouched read-only predecessor history. |
+| D21 | Lifecycle comparisons derive from exact immutable base/candidate revisions; no model-authored diff, semantic reconstruction or Git publication for DB-only changes. | Git continues to own repository authority/candidate diffs, its separate guarded intents and readback. |
+
+**Rejected alternatives:** A productive Markdown/SQLite hybrid, runtime import/dual-write, migration framework, new controller/DTO, generic backup service and nonexclusive dual runtime would introduce competing meaning or unproved recovery. A clone cannot restore Order approval/evidence. The minimum new facts are canonical immutable content and selected role head, not duplicate task/phase state. An unsupported historical object remains preserved as predecessor evidence and does not authorize successor work.
+
+**Proof and reconsideration:** I1–I9 and the accepted `GW-DOC-MINIMUM-CHANGE-V1` require strict one-owner SoC/DRY, atomic CAS, same-text/different-dependency rejection, signed historical replay, semantic R3/QA independence, no redundant state, no file-fallback, checked transition signability and complete/incomplete stopped-writer restore. A failed P3–P6/legacy admission or unproved independent oracle blocks implementation at its own adoption/sign-off boundary; it does not silently alter D22.

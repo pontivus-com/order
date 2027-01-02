@@ -2,7 +2,7 @@
 
 **Status:** Binding design standard
 **Canonical concern ID:** `GW-DOC-LIFECYCLE-CONTEXT`  
-**Versioned concern ID:** `GW-DOC-LIFECYCLE-CONTEXT-V5`
+**Versioned concern ID:** `GW-DOC-LIFECYCLE-CONTEXT-V6`
 
 ## 1. Purpose
 
@@ -59,7 +59,7 @@ The runtime context is an ephemeral projection over canonical sources. It is not
 
 Selected source content may be materialized into an agent prompt for execution, but its authority remains the referenced canonical source.
 
-For a source-backed WorkItem governed by `GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM`, the current validated WorkItem Markdown is also a canonical **originating input**. It is not automatically project authority merely because it is canonical input. Its source-backed P2 intent has only the authority supplied by the operator/project under this lifecycle. The durable WorkItem projection may carry identity/classification, but it must not replace the source narrative in a stage that is entitled to receive that narrative.
+For the successor SQLite WorkItem under `GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM`, the **selected immutable SOURCE revision** is the canonical originating input. It is not project P2–P6 authority by mere presence. The WorkItem projection carries derived classification and current human phase, never a substitute for the human SOURCE narrative. The retained V5 edition governs pre-cutover Git-native WorkItem snapshots.
 
 ## 3. Minimum sufficient context rule
 
@@ -80,7 +80,7 @@ Order must never use "include everything" as the default context policy.
 Before invoking an agent, Order resolves:
 
 - current lifecycle stage;
-- the current validated WorkItem source snapshot and pinned authoring schema where `GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM` applies;
+- the exact selected WorkItem SOURCE revision and pinned authoring schema where `GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM` applies;
 - applicable project-defined engineering concern ids;
 - pyramid layer(s) the stage may create or modify;
 - applicable P0 rules;
@@ -102,14 +102,14 @@ Authority applicability is deterministic. Mandatory Order kernel, inherited defa
 
 The applicable source set is the union of:
 
-1. the current validated WorkItem source snapshot when the stage depends on originating work intent;
+1. the current selected WorkItem SOURCE revision when the stage depends on originating work intent;
 2. the pinned WorkItem-schema template/instruction when the stage must author a governed output format;
 3. mandatory sources defined by the current stage policy;
 4. explicit upstream authority references;
 5. authority-map dependencies of those references; and
 6. current repository/runtime evidence explicitly required by the stage.
 
-The WorkItem source snapshot participates in conformance freshness for source-backed work even when minimum-context projection omits its raw body from a later-stage prompt. That prevents a downstream stage from remaining conformant to intent bytes that have changed upstream.
+The exact immutable SOURCE revision and its dependency identity participate in conformance freshness even when minimum-context projection omits its human narrative from later-stage prompts. That prevents a downstream stage from remaining conformant to intent bytes that have changed upstream.
 
 An agent does not select governing sources by deciding what "seems relevant." If the authority graph cannot resolve a required dependency, the context is incomplete.
 
@@ -149,11 +149,11 @@ When user input supplied through an interactive Run changes an authority artifac
 4. invalidate affected downstream conformance;
 5. internally re-resolve stage context before the next entitled turn.
 
-Direct Markdown editing follows `GW-DOC-MARKDOWN-WORKBENCH`. An admitted Save invalidates dependent context; the next entitled turn resolves current material afresh. Editing eligibility and exact write custody remain with their owning documents.
+Direct narrative editing follows `GW-DOC-MARKDOWN-WORKBENCH`. An admitted guarded SOURCE or role Save selects an immutable revision, invalidates its affected dependent context and leaves the human phase unchanged; the next entitled turn resolves current material afresh. Editing eligibility and exact write custody remain with their owning documents.
 
-Interactive chat text remains non-canonical. If a conversation materially changes originating intent or project authority, the operator must explicitly adopt/write that change into the WorkItem source or other canonical authority before later stages may rely on it.
+Interactive chat text remains non-canonical. If a conversation materially changes originating intent or project authority, the operator must explicitly Save the selected SOURCE revision or adopt the change at the actual project authority owner before later stages may rely on it.
 
-A resumed provider session may be used only inside the same Order Run and lifecycle stage. For source-backed work, productive continuation additionally requires the current WorkItem source snapshot to match the Run's resolved context identity; a source change requires reconciliation and context re-resolution before the provider may continue productively. A material human clarification of originating request/P2 intent is not promoted merely because it was received as Run input: it must first be adopted into the WorkItem source or another canonical project authority under `GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM`. If the session is lost, the stage must be reconstructable from the current WorkItem source, canonical authority, persisted evidence and unresolved questions.
+A resumed provider session may be used only inside the same Order Run and lifecycle stage. For successor SQLite work, productive continuation requires the exact selected SOURCE revision to match the Run's resolved context identity; a changed selection requires fresh context and admission before productive continuation. A material human clarification of originating request/P2 intent is not promoted merely because it was received as Run input: it must first be adopted into the WorkItem source or another canonical project authority under `GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM`. If the session is lost, the stage must be reconstructable from the immutable selected SOURCE and upstream revisions, canonical authority, persisted evidence and unresolved questions.
 
 `WAITING_FOR_INPUT` is a Run condition, not a lifecycle stage.
 
@@ -346,7 +346,7 @@ Depending on the work, Design may create or amend applicable P4, P5, and P6 auth
 
 ### R3 — Readiness review
 
-For current R3 instructions select the Readiness sections of `GW-DOC-LIFECYCLE-CONTEXT-V5` and `GW-DOC-WORK-LIFECYCLE-V3`. Resolve pinned template and predecessor references for the artifacts they govern. Present those obligations separately from current reviewer instructions. Preserve their exact identity, evidence and freshness checks. Keep signed execution selection independent. The stage prompt, assigned skills and output contract must agree on the reviewer's authority.
+For current R3 instructions select the Readiness sections of `GW-DOC-LIFECYCLE-CONTEXT-V6` and `GW-DOC-WORK-LIFECYCLE-V4`. Resolve pinned template and predecessor references for the artifacts they govern. Present those obligations separately from current reviewer instructions. Preserve their exact identity, evidence and freshness checks. Keep signed execution selection independent. The stage prompt, assigned skills and output contract must agree on the reviewer's authority.
 
 **Purpose:** support the human's readiness decision with the stage's adversarial evidence before final package approval.
 
@@ -503,10 +503,11 @@ Preapproval conformance is review evidence for the human; no fresh AI conformanc
 Stage prompts expose the applicable assessment questions and unresolved input to the human. R2 assesses canonical P3 ownership, scope and acceptance semantics. DESIGN assesses functional traceability. PLAN checks coverage and the authority and completeness of any delegated tasks. R3 independently challenges scope, coverage, proof and evidence timing in that order. These content obligations do not grant a model phase authority. Exact artifact publication and immutable evidence follow `GW-DOC-CANONICAL-CONTRACTS`.
 
 ### GW-FR-097-STAGE-CONFORMANCE-OUTPUT-CLOSURE
+<!-- order-requirement:GW-FR-097-STAGE-CONFORMANCE-OUTPUT-CLOSURE -->
 
 **Required behavior:** the selected phase's stage Run consumes exact current source/material and reports findings without phase authority. Human acceptance consumes the exact reviewed output identity under `GW-DOC-WORK-LIFECYCLE` and the command/receipt law in `GW-DOC-CANONICAL-CONTRACTS`.
 
-**Acceptance criterion:** model output, an old artifact/consent or restart cannot advance, return or semantically block authoring. Exact target ownership/path/bytes and concrete effect custody protect human mutation. Requirements completeness and assessment findings remain visible to the human; final execution approval independently requires a current, structurally executable signed task package.
+**Acceptance criterion:** model output, an old artifact/consent or restart cannot advance, return or semantically block authoring. Exact target WorkItem/role/revision identity, canonical bytes and effect custody protect human mutation; project file paths remain necessary only for their independent Git-owned authority. Requirements completeness and assessment findings remain visible to the human; final execution approval independently requires a current, structurally executable signed task package.
 
 **Failure/negative behavior:** no model event or conformance result substitutes for the current WorkItem-owned human command. Technical admission failure cannot be represented as a fabricated human phase decision.
 

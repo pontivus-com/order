@@ -2,7 +2,7 @@
 
 **Status:** Binding technical design standard
 **Canonical concern ID:** `GW-DOC-TECHNICAL-ARCHITECTURE`  
-**Versioned concern ID:** `GW-DOC-TECHNICAL-ARCHITECTURE-V4`
+**Versioned concern ID:** `GW-DOC-TECHNICAL-ARCHITECTURE-V5`
 
 ## 1. Purpose
 
@@ -37,7 +37,7 @@ These ids classify the existing material P4 constraints; the detailed contracts 
 - **GW-TR-005-LOCAL-SECURE-WORKBENCH** — browser and CLI remain clients of the loopback daemon with the fixed local authentication/HTTP/polling/UI-state model, while governed Markdown authoring remains a bounded pre-signoff surface. **Acceptance:** §§17–19, 29 and P6 transport/security contracts pass; no remote hosting, alternate transport, browser-owned workflow state or production-code editor exists.
 - **GW-TR-006-CLOSED-INTEGRATION-CERTIFICATION** — the exact direct dependency/runtime set and every relied-upon external behavior are closed by the dated facts/certification contract. **Acceptance:** §§2, 21, 27–28 and [GW-DOC-CANONICAL-CONTRACTS §29](../contracts/canonical-contracts.md) pass with no extra direct dependency or ungrounded external behavior.
 - **GW-TR-007-GUIDED-PRODUCTIVE-BOOTSTRAP** — the one-command installer establishes the complete usable local system, including private-provider authentication, exact model binding, persistent access configuration, user-level daemon supervision and health verification. **Acceptance:** §2 productive installation, §19 and P6 §§22–26 pass with no mandatory post-install setup command or model environment variable.
-- **GW-TR-008-GOVERNED-FILESYSTEM-ACCESS** — exact target repositories, the portable WorkItem root, Order state and STAGE-only reference roots are distinct least-authority boundaries. **Acceptance:** §§9, 16, 20, 29 and P6 §§22,31 reject alternate source/repository mutation paths, prove root disjointness, and certify that only STAGE receives exact configured external-directory read access.
+- **GW-TR-008-GOVERNED-FILESYSTEM-ACCESS** — exact target repositories, installation-private SQLite lifecycle state and STAGE-only reference roots are distinct least-authority boundaries. **Acceptance:** §§9, 16, 20, 29 and P6 §§22,31 reject alternate source/repository mutation paths, prove root disjointness, and certify that only STAGE receives exact configured external-directory read access.
 - **GW-TR-057-PUBLIC-REPOSITORY-RELEASE-AUTOMATION** — public repository delivery is PR-only and releases are version/changelog/tag/asset-bound to one exact master commit. **Acceptance:** §33 and `GW-DOC-PUBLIC-REPOSITORY-DELIVERY` pass; no direct-master release path, mutable release tag or master-clone public distribution remains.
 
 This document does not create a second lifecycle or governance system. Functional ownership remains:
@@ -45,7 +45,7 @@ This document does not create a second lifecycle or governance system. Functiona
 - lifecycle and transitions -> [GW-DOC-WORK-LIFECYCLE](../requirements/work-lifecycle.md);
 - validation semantics -> [GW-DOC-VALIDATION-STANDARD-V1](../requirements/validation-standard.md);
 - OpenCode semantics -> [GW-DOC-OPENCODE-INTEGRATION-V1](opencode-integration.md);
-- project authority -> [GW-DOC-PROJECT-GOVERNANCE-INTEGRATION-V1](../requirements/project-governance-integration.md);
+- project authority -> [GW-DOC-PROJECT-GOVERNANCE-INTEGRATION-V2](../requirements/project-governance-integration.md);
 - systems pyramid -> [GW-DOC-SYSTEMS-GOVERNANCE-PYRAMID-V1](../governance/systems-governance.md);
 - context resolution/conformance -> [GW-DOC-LIFECYCLE-CONTEXT](../requirements/lifecycle-context.md);
 - exact Order P6 data, transport and persistence contracts -> [GW-DOC-CANONICAL-CONTRACTS](../contracts/canonical-contracts.md).
@@ -104,13 +104,13 @@ For the normal user-local install it must:
 - require Linux plus the grounded host transfer/archive, descriptor-lock and user-systemd capabilities under GW-DOC-EXTERNAL-FACTS; it never invokes `sudo` or a distro package manager;
 - stage the application/runtime installation before replacement. Re-running the installer is the supported update path: it detects an existing installation, establishes predecessor physical settlement and exclusive state-root custody under §21 before any persisted-state transition, retains current configuration/provider credentials, upgrades supported previous configuration by preserving existing valid fields and supplying only newly introduced defaultable fields, and applies the P6 beta persisted-state transition policy before starting the new daemon;
 - provision private Bun and the selected OpenCode executable under GW-DOC-EXTERNAL-FACTS. Keep pinned Node, package trees, downloads and caches in temporary installation storage. Preserve the selected executable independently of package links.
-- build checkout inputs from the committed dependency graph with pinned Bun and the Node/Vite entry point. Release installations consume the same prebuilt §33.5 application. Stage and verify the application before replacement. Keep setup and offline conversion tools available through rollback and outside the activated tree.
+- build checkout inputs from the committed dependency graph with pinned Bun and the Node/Vite entry point. Release installations consume the same prebuilt §33.5 application. Stage and verify the application before replacement. Retain predecessor evidence for rollback under its original custody; ship no WorkItem converter or predecessor-format reader in the successor runtime or release media.
 - install one `order` launcher in the user-local bin directory. Prepend the private Bun directory, fix the OpenCode executable and state root, and run `app/runtime/bin/order.js` with private Bun and automatic package installation disabled.
 - make the default user-local launcher directory available to future login shells idempotently;
-- run the installer's own guided configuration phase before daemon activation through the installer-only `runInstallerGuidedSetup` adapter. The ordinary `order setup` adapter remains current-config-only. Both reuse the same internal provider/model/root orchestration, but only the installer adapter may parse a supported immediately preceding config. It preserves the exact original model/reference bytes as protected conversion evidence; effective v5/v3 model and Project reference grants require explicit Project-specific operator adoption. For an already-configured v1 target that proves to be the exact Git top-level root, missing `pontivus-order.toml` is treated as a newly introduced integration artifact rather than changed operator intent: the installer writes a minimal manifest whose `projectId` is derived from the existing root basename and whose P1 authority contains only root `AGENTS.md` when present, validates it through the canonical project-manifest owner, and retains the same target. It does not infer refs, concerns, verification gates or other authority layers. The existing project-manifest shell owner establishes invocation-local creation custody at the exclusive file creation boundary, including failure before validation returns. The installer compensates only a positively proven invocation-owned creation through that owner; an existing, replaced, altered or unprovable object is never treated as a created file merely because of its pathname. Preserve primary and secondary failure, retained material and dependent-restart blocking under the reversible transaction rule below. For a legacy broad target that is not itself an exact Git root, the installer may read the quiesced v1 database only to obtain distinct persisted WorkItem `repositoryRoot` values; each candidate is handled by the same exact-root/manifest rule and must remain contained by an old configured target. This is bounded state-derived migration evidence, not recursive filesystem discovery. Only when no exact Git target can be established does guided update ask for the exact target-repository field before persisting canonical v2; newly introduced defaultable fields still come from P6;
+- run the installer's own guided configuration phase before daemon activation through the installer-only `runInstallerGuidedSetup` adapter. The ordinary `order setup` adapter remains current-config-only. Both reuse the same internal provider/model/root orchestration, but only the installer adapter may parse a supported immediately preceding config. It preserves the exact original model/reference bytes as protected conversion evidence; effective v5/v3 model and Project reference grants require explicit Project-specific operator adoption. For an already-configured v1 target that proves to be the exact Git top-level root, missing `pontivus-order.toml` is treated as a newly introduced integration artifact rather than changed operator intent: the installer writes a minimal manifest whose `projectId` is derived from the existing root basename and whose P1 authority contains only root `AGENTS.md` when present, validates it through the canonical project-manifest owner, and retains the same target. It does not infer refs, concerns, verification gates or other authority layers. The existing project-manifest shell owner establishes invocation-local creation custody at the exclusive file creation boundary, including failure before validation returns. The installer compensates only a positively proven invocation-owned creation through that owner; an existing, replaced, altered or unprovable object is never treated as a created file merely because of its pathname. Preserve primary and secondary failure, retained material and dependent-restart blocking under the reversible transaction rule below. For the successor cutover, the installer never reads predecessor WorkItem rows to discover or import productive Project/queue identity. Current configured Git roots are retained only when independently proved through the existing configuration owner; otherwise the operator explicitly selects the exact repository. Only when no exact Git target can be established does guided update ask for the exact target-repository field before persisting canonical v2; newly introduced defaultable fields still come from P6;
 - apply the fresh/unproven versus established-installation admission decision in §34.13; fresh productive setup collects or retains at least one exact validated target Git repository, while established update/recovery retains structurally valid configuration even if no target is currently available. Validate added/changed roots through the existing project owner; broad parent roots are never recursively crawled or treated as a project catalog;
-- resolve each target repository's project-local WorkItem documentation root from its validated `pontivus-order.toml`, defaulting to repository-relative `docs/order/work-items`; the installer does not collect an installation-global WorkItem root;
-- when upgrading the immediately preceding config/source layout, migrate external WorkItem source Markdown into the deterministic selected-repository location under the P6 v2→v3 migration contract before activating the new daemon; the old external root is migration input only and is never a productive v3 source boundary;
+- resolve each configured Project's exact repository Git root and manifest without a WorkItem document-root setting; productive lifecycle identity/revisions belong only to the selected private SQLite state root;
+- before exclusive successor activation, prove legacy service stoppage and retain its entire WorkItem/source/Approval evidence outside the new productive root without importing, migrating, reidentifying, deleting or rewriting any prior lifecycle document;
 - collect optional read-only STAGE reference roots separately, defaulting to none; choosing `$HOME` or another broad reference root is an explicit operator decision and never a target-project discovery mechanism;
 - install/update one user-level `pontivus-order.service` in the standard user-unit configuration location, reload the user manager, enable it, then restart it so both first install and update run the newly activated application; systemd remains limited to process supervision;
 - treat predecessor migration, application/launcher replacement, config/state transition and service activation as one reversible transaction until installation commit. Before each effect capture the corresponding existing rollback input; record each successful reversible mutation in the invocation's transient typed state. Failure after any intermediate mutation restores only completed changes in reverse dependency order, including partially moved predecessor install/state/database namespaces, application and launcher independently, config, archived database, installer-created manifests and prior service unit/enablement/activity. Establish candidate physical settlement and exclusive custody under §21 before restoring application/state; restart the prior service only after restoration where host supervision permits. Capture the previous service unit and supported enablement/activity before the first service mutation; ambiguous unsupported host state stops before mutation rather than being guessed. A failed rollback reports the original failure and the remaining recovery material, never deletes the only recoverable copy or reports success. No persistent transaction ledger or second owner;
@@ -171,7 +171,7 @@ Generic foundation guidance remains subordinate to the P3 product contract. The 
 
 ### Workbench technical boundary
 
-`GW-DOC-WORKBENCH-UX-V2` is the current functional authority for Workbench behavior. The exact component/state-machine realization is owned by `GW-DOC-WORKBENCH-COMPONENT-ARCHITECTURE-V2`; exact theme/styling realization is owned by `GW-DOC-WORKBENCH-THEME-V1`. Both are derived from the functional authority rather than from the superseded presentation implementation.
+`GW-DOC-WORKBENCH-UX-V3` is the current functional authority for Workbench behavior. The exact component/state-machine realization is owned by `GW-DOC-WORKBENCH-COMPONENT-ARCHITECTURE-V2`; exact theme/styling realization is owned by `GW-DOC-WORKBENCH-THEME-V1`. Both are derived from the functional authority rather than from the superseded presentation implementation.
 
 The current binding Workbench realization is closed by `GW-DOC-WORKBENCH-COMPONENT-ARCHITECTURE-V2` together with `GW-DOC-WORKBENCH-THEME-V1`.
 
@@ -395,9 +395,7 @@ These rules are the current architecture authority; the physical module arrangem
 
 Order's application must contain no legacy compatibility code. The daemon, ordinary CLI, browser and their dependencies consume only current contracts for each purpose. This applies to discovery, authoring, persistence, transport, rendering, replay and recovery. Reject unsupported formats without mutation and identify the required upgrade. Never fall back to a retired parser, renderer, command or write path, translate on read, or invoke migration during ordinary operation.
 
-Every incompatible WorkItem format change must ship with a standalone conversion tool before the new application takes over existing work. Only that tool may interpret retired WorkItem formats. It may consume current validators. The application must build and run without the tool or its readers. Installer duties for installation state and file placement remain scoped to §§2 and 30.
-
-Preserve original evidence and its meaning. Where history needs conversion for display, produce a current representation traceable to the immutable original. Conversion grants no consent, conformance or approval. Verify the dependency direction by compiler-resolved review and demonstrate current operation without the converter, refusal of obsolete input without side effects and successful admission of validated converted material.
+Under the exclusive `GW-DOC-SYSTEM-BRIEF-V2` cutover, the successor starts one current SQLite lifecycle schema in an explicitly selected state root; no WorkItem migration/legacy decoder/converter or dual productive storage ships. Prove that incompatible predecessor state blocks activation without modifying it. Preserve original roots, source bytes, approvals, project Git and evidence as separate read-only predecessor material; verified backup/restore is mandatory for successor state recovery, not a WorkItem import tool. Existing independent **configuration/account** transition and installer safeguards remain with their owners. Use compiler-resolved review and current-only release inspection to verify removal.
 
 ### Semantic responsibility boundaries and dependency direction
 
@@ -553,7 +551,7 @@ Conversation is evidence and collaboration, not hidden authority.
 
 A human statement may be an investigation lead, evidence, a stage-local preference allowed by the current stage, or a higher-layer authority decision.
 
-Where an interactive statement proposes changed authority, the existing artifact proposal/adoption boundary applies. Direct human Markdown authoring uses `GW-DOC-MARKDOWN-WORKBENCH-V1`; Save preserves the selected phase and invalidates affected proof under the canonical P6 write-custody contract. Neither path automatically starts another assistance Run.
+Where an interactive statement proposes changed authority, the existing artifact proposal/adoption boundary applies. Direct human Markdown authoring uses `GW-DOC-MARKDOWN-WORKBENCH-V2`; Save preserves the selected phase and invalidates affected proof under the canonical P6 write-custody contract. Neither path automatically starts another assistance Run.
 
 ## 14. Artifact proposals
 
@@ -890,699 +888,57 @@ A later requirement may change an exclusion only through the normal Order govern
 
 ## 29. Source-backed WorkItem and Markdown-workbench architecture
 
-This section is the P4 owner for the source-backed WorkItem/Markdown-workbench extension governed functionally by `GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM` and `GW-DOC-MARKDOWN-WORKBENCH-V1`. Exact schemas, persistence and HTTP shapes remain solely P6-owned by `GW-DOC-CANONICAL-CONTRACTS`.
+**Successor SQLite interpretation:** The retained V4 edition owns the Git-native installed runtime until verified exclusive cutover. In V5, installation-local SQLite owns WorkItem identity, SOURCE intent and immutable SOURCE/R1/R2/DESIGN/PLAN/R3 content. Project Git remains authoritative for P2–P6 sources, code, candidate/evidence objects and protected execution baseline. Repository WorkItem discovery, document Git status/commit, archive markers, source-file fallback and converter are not productive.
 
-#### Dependency decision
+### 29.1 Semantic and effect owners
 
-No new direct runtime or development dependency is authorized by this feature.
+The P6 **pure core** owns closed role/kind/origin schemas, one canonical UTF-8 codec/digest, narrow raw JSON duplicate-name admission, SOURCE classification and lifecycle/Approval/task meaning. P3 declaration grammar moves from WorkItem-source parsing to the existing pure authority resolver; R2 LOCAL/REFERENCE/DELTA admission has one pure rule consumed consistently with and without registration. PLAN uses the one signed task grammar with narrow R2 obligation-to-criterion coverage. R3 has complete AUTHORITY/SCOPE/PACKAGE/R2/TASK/direct EDGE semantic scrutiny and a lawful one-set correction owner, distinct from generic action admission. Material concurrency remains an independent PACKAGE judgment; there is no pair enumerator, per-finding correction store or semantic inferencer.
 
-The implementation reuses the existing pinned stack owned by `GW-DOC-EXTERNAL-FACTS`:
+The **SQLite shell** owns immutable content keyed by existing ArtifactRef ID, sealed material-dependency edges, role-head selection, SQL integrity and compare-and-select. It receives already-admitted typed facts, never decides SOURCE eligibility, P3 ownership, human phase, R3 review or signed task membership. The **daemon** owns single-writer admission, WorkItem/Project/run custody, currentness rechecks, transactions and orchestration. IDEA/no-STAGE-Run project/schema correction reuses the existing pure SOURCE classifier and atomically updates the existing WorkItem Project/root projection with new SOURCE/head; a stale, foreign, progressed or invalid parent refuses without partial mutation. One role head is saved selection, not acceptance. Human phase, Run, Approval, task, review and QA streams remain distinct existing facts.
 
-- React/React DOM for function-component presentation;
-- TanStack Query for daemon/server state;
-- Zod for canonical runtime schemas;
-- Bun/Node filesystem and crypto capabilities already on the correctness path;
-- Bun SQLite for durable runtime projection;
-- existing Vite/Vitest/Playwright/Tailwind tooling.
+**Provider** framing and sessions remain at the OpenCode shell; daemon event/evidence owner retains exact event/revision/request identities, not English prompt header parsing. **DB-only lifecycle publication** atomically selects the entire reviewed set and consent/receipt without Git file effects. Permanent project registration and candidate publication keep the distinct existing guarded Git intent and original pre/postimage recovery, with no Git operation inside a SQLite transaction. **Approval** signs the exact selected immutable SOURCE/PLAN/R3 dependency closure and external project/Order Git baseline, with one signed task definition owner in pure core. Historical Approval replay uses original roots, not current heads. Builder preflight and post-run protection invoke one pure Git-origin rule while independent verification, QA, no-op/mixed results and Investigation/Audit terminal outcomes remain separate.
 
-This extension adds a new correctness-bearing use of synchronous file replacement/durability mechanics. The refreshed `GW-DOC-EXTERNAL-FACTS` snapshot records the exact relied-upon contracts for Node `fs.openSync`/`O_EXCL`/`O_NOFOLLOW`, `fs.fsyncSync`, `fs.renameSync`, Linux `rename(2)` atomic replacement on the same filesystem, and the requirement to fsync the containing directory for durable directory-entry persistence. This architecture relies on that factual owner and does not own those vendor/host facts itself.
+The **loopback HTTP** owner handles authentication/transport, not alternate eligibility. The **Workbench** consumes admitted action/Run/revision decisions, selected/proposed/historical material and typed refusal; it only owns local drafts, dirty/conflict state, Edit/Preview/Split and presentation. Existing CodeMirror edits exact human Markdown fields alongside controlled structured fields. A first failed poll, pending refresh or out-of-order response cannot erase the last settled action-specific refusal or enable stale mutation. The daemon rechecks the same pure rule before effects.
 
-The governed Markdown editor remains a controlled native `<textarea>` interaction with local React presentation state. The source-backed WorkItem feature itself does not authorize CodeMirror, Monaco, ProseMirror/TipTap, Milkdown, EasyMDE, YAML/frontmatter tooling, a diff package, file watcher, ORM, Git library, generated API client, rich-text/AST authority or a second client-state store.
+### 29.2 Architecture acceptance
 
-The later workbench-component decision `D16` and `GW-DOC-WORKBENCH-COMPONENT-ARCHITECTURE-V2` authorize Astryx as the current UI implementation substrate. Under that later authority, Astryx `TextArea` may implement the controlled native textarea path and Astryx `Markdown` may render **known canonical Markdown read-only**. That renderer is presentation only: exact Markdown bytes remain canonical and editable authority, arbitrary evidence/log/patch bytes remain escaped text, and no separate Markdown document model/parser/editor platform is introduced.
-
-#### P4 module ownership
-
-#### Functional core
-
-Add one cohesive pure module:
-
-```text
-src/core/work-item-source.ts
-```
-
-It owns only deterministic WorkItem-source semantics and the built-in schema catalog:
-
-- `workItemSchemaCatalog` immutable typed data;
-- `workItemKindForSchema(schemaId)`;
-- `defaultSchemaForKind(kind)`;
-- `parseWorkItemSource(text, path)`;
-- `renderNewWorkItemSource(input)`;
-- source metadata validation;
-- H1/title extraction;
-- schema/project/concern consistency checks that require only supplied typed data;
-- deterministic reconciliation classification over already-read source snapshots;
-
-It performs no filesystem, SQLite, Git, HTTP, OpenCode or React effects.
-
-It imports only canonical contracts and deterministic canonical helpers.
-
-#### Shared guarded file-write primitive
-
-Add one small shell module because two distinct path-policy owners require the same correctness-bearing expected-hash replacement effect:
-
-```text
-src/shell/file-write.ts
-```
-
-It owns only regular-file create/replace mechanics after the caller has already resolved and authorized the absolute target path:
-
-- exact current-byte SHA-256 comparison against an expected hash;
-- one synchronous no-yield expected-hash-check -> same-directory non-`.md` exclusive temp write -> file fsync -> recheck admitted identity -> guarded publication -> parent-directory fsync -> read-back/hash sequence;
-- preservation of existing target permission bits on replacement;
-- exclusive atomic no-overwrite new-file publication/read-back proof; the admitted proposal effect additionally verifies expected base mode, reserved staging ownership and exact postimage/mode under P6 §§10–11.
-
-It owns no root/path-containment policy, WorkItem semantics, Git semantics or lifecycle policy. `src/shell/work-item-source.ts` and `src/shell/repository.ts` remain responsible for authorizing their different roots/paths before invoking it. The Order distribution catalog and immutable authority custody owners (`src/shell/authority-catalog.ts`, `src/shell/authority-bytes.ts`) may consume only its exclusive create operation after proving their respective non-project output or custody paths; they may not replace existing retained bytes. The shell process owner may consume these primitives for private state-root invocation custody under §21, but owns the distinct kernel lock, path/descriptor proof and process settlement. Existing config/evidence writers are not refactored merely for textual reuse because they have different immutability/private-mode contracts and are outside this change necessity.
-
-#### Portable-source filesystem shell
-
-Add one cohesive shell module:
-
-```text
-src/shell/work-item-source.ts
-```
-
-It owns only WorkItem-source filesystem mechanics beneath the selected repository's resolved project documentation root:
-
-- recursive discovery of regular `.md` files;
-- relative source-path normalization and root containment;
-- rejection of symlink escapes/non-regular files;
-- exact byte reads;
-- exact SHA-256 over source bytes through the existing canonical hash owner;
-- invocation of the canonical `file-write.ts` expected-hash/create primitive only after source-root/path authorization;
-- source-specific creation policy, including a temp/target naming choice that never exposes a temporary file as a discoverable `.md` WorkItem.
-
-It does not parse WorkItem meaning or decide lifecycle reactions.
-
-Portable WorkItem source mechanics do not belong in `src/shell/repository.ts`: the WorkItem queue is not a target Git repository and has different identity/mutation semantics.
-
-#### Daemon source orchestration
-
-Add one daemon module:
-
-```text
-src/daemon/work-item-source.ts
-```
-
-It owns source reconciliation/orchestration only:
-
-- resolve the selected exact repository and its validated project WorkItem documentation root;
-- scan/read through the shell owner;
-- parse through the core owner;
-- resolve `projectId` to exactly one configured validated target repository; v2 configuration itself guarantees one exact repository root per entry and unique project ids;
-- validate source concern ids against that project's manifest;
-- register/update the SQLite WorkItem projection;
-- expose current validated source snapshot for authority/stage/sign-off consumers;
-- execute UI source create/update/reconcile commands;
-- produce canonical source diagnostics.
-
-It does not own lifecycle return-stage policy, sign-off semantics, stage prompt policy, SQLite mechanics, HTTP routing or browser presentation.
-
-#### Daemon dependency DAG
-
-The daemon graph becomes:
-
-```text
-runtime
-  ↑       ↑
-run    work-item-source
-  \       /
-   \     /
-   authority
-   ↑      ↖
- stage   validation
-          ↑
-       execution
-
-coordinator -> runtime + run + work-item-source + authority + stage + validation + execution
-server      -> runtime + coordinator
-```
-
-Exact same-layer rules:
-
-- `work-item-source.ts` may depend on `runtime.ts` but not `run.ts`, `authority.ts`, `stage.ts`, `validation.ts`, `execution.ts` or `coordinator.ts`;
-- `authority.ts` may additionally depend on daemon `work-item-source.ts`;
-- `coordinator.ts` composes public source commands/queries with existing lifecycle commands;
-- `server.ts` continues to call coordinator-owned public commands and does not become a source-policy owner.
-
-The exact owner/dependency addition is established by the semantic effect boundary and compiler-resolved dependency direction, not by a source-location sensor. Guarded expected-hash/temp-rename/fsync mechanics remain with the shared file-publication effect owner, source-root discovery with the source effect owner and repository containment with the repository effect owner.
-
-#### UI decomposition
-
-The source-backed WorkItem architecture owns the durable UI boundaries, not a permanently frozen filename split. The current workbench presentation decomposition is owned by `GW-DOC-WORKBENCH-COMPONENT-ARCHITECTURE-V2`, which may perform the minimum same-layer presentation split required by `GW-P1-SOC`.
-
-The durable boundaries are:
-
-```text
-ui/src/app.tsx
-  top-level queue/search/selected-work-item composition and browser-local global presentation controls only,
-  including the single ThemePreference/root-theme owner governed by GW-DOC-WORKBENCH-THEME-V1
-
-ui/src/WorkItemWorkspace.tsx
-  selected WorkItem presentation shell/navigation only
-
-ui/src/MarkdownEditor.tsx
-  controlled exact-Markdown editing interaction only
-
-current mode-specific workspace modules
-  cohesive read/review/dialogue/execution/evidence/result presentation only,
-  as owned by GW-DOC-WORKBENCH-COMPONENT-ARCHITECTURE-V2
-
-ui/src/http.ts
-  same-origin HTTP mechanics only
-```
-
-The former `ExecutionInspector.tsx` split was an implementation shape for the original source-backed workbench and is **not** a standing canonical filename/module requirement. The current P4 workbench owner may replace it with cohesive same-layer presentation modules without changing domain semantics, state ownership, effect boundaries or dependency direction.
-
-All UI production modules are React function modules, not classes/services. They consume canonical P6 types from `src/core/contracts.ts`; no UI domain models/DTOs/mappers are introduced.
-
-Presentation-local selection/editor/dirty state remains React component state. TanStack Query remains the sole browser owner of daemon/server state.
-
-#### Portable source location and discovery
-
-The historical OrderConfig v3 contained exact target repositoryRoots and unscoped STAGE referenceRoots only; current productive v5 has the same exact registered repository identity and **Project-specific** reference grants under P6 §35.12. WorkItem source location remains project-owned under the selected manifest's workItems.root, defaulting to docs/order/work-items.
-
-The daemon reconciles only deterministic `<workItems.root>/<WorkItemId>/work-request.md` candidates for each exact configured repository. It does not recursively inspect unrelated Markdown and does not adopt a moved source path. Symlinks are not followed as source files or traversal boundaries.
-
-#### Exact WorkItem source grammar (P6)
-
-### Source-to-context flow
-
-#### Source-backed stage/context flow
-
-Before every productive stage start/resume/promotion boundary:
-
-```text
-revalidate current WorkItem source
-  -> WorkItemSourceSnapshot
-  -> resolve stage authority/upstream artifacts
-  -> contextHash includes sourceSha256 as material root identity
-  -> prompt projection
-```
-
-Prompt projection:
-
-- R1: exact current WorkItem Markdown is included;
-- R2: exact current WorkItem Markdown is included where source-backed P2 intent is required by `GW-DOC-LIFECYCLE-CONTEXT`;
-- DESIGN/PLAN/R3: validated upstream artifacts remain the normal semantic carriers; raw source text is omitted unless the lifecycle context resolver says it is materially required;
-- every pre-signoff source-backed stage context hash includes the exact source SHA-256 even when the source body is not rendered.
-
-No prompt builder independently opens/scans a WorkItem source path.
-
-`stage.ts` also obtains the current schema's stage template and allowed R1 completion set from the same `src/core/work-item-source.ts` catalog. It renders that template/instruction into the STAGE prompt alongside the stage decision boundary. INVESTIGATION/AUDIT therefore receive only their R1 template/terminal contract; CHANGE/DEFECT receive the delivery templates as they progress. `stage.ts` does not hard-code a second kind/outcome/template table.
-
-#### Approval/source binding
-
-### Exact target-project and WorkItem-root architecture
-
-Configuration v2 uses a finite set of exact validated target repositories rather than broad parent-root discovery. Each target entry is one canonical Git top-level realpath with a valid root manifest and a unique `ProjectManifest.projectId`. The WorkItem project picker is derived from those manifests; Order does not recursively crawl parent directories and does not create a second project registry.
-
-There is no productive external WorkItem root. Each target repository resolves one repository-contained WorkItem documentation root; reference roots remain separate STAGE-only read boundaries and Order state remains outside target repositories. The exact config/project-manifest contracts and v2→v3 migration are P6-owned.
-
-### Workbench query/mutation and presentation ownership
-
-#### UI query/mutation ownership
-
-TanStack Query keys remain direct projections of daemon state. Add only keys required by the new queries:
-
-```text
-["workItemSchemas"]
-["projects"]
-["sourceDiagnostics"]
-["workItemSource", workItemId]
-["lifecycleArtifacts", workItemId]
-```
-
-Existing WorkItem/artifact/run/task/signoff keys remain canonical.
-
-Successful mutations invalidate only affected keys:
-
-- source reconcile -> workItems + selected WorkItem + sourceDiagnostics + affected source/lifecycle-artifact keys; exact Acceptance return also reobserves affected Approval/tasks/Runs/events and QA history/current-proof keys as required by P6 §38.3;
-- authority reconcile -> affected WorkItem/Run/task/artifact/package/diagnostic queries; reconciliation observes/pauses under P6 and never chooses an authoring destination;
-- create -> workItems + sourceDiagnostics; select created item/source;
-- WorkItem source save -> workItems + selected WorkItem + selected source + lifecycleArtifacts + runs/artifacts/signoff package for that WorkItem;
-- lifecycle Markdown save -> workItems + selected WorkItem + lifecycleArtifacts + artifacts + runs/signoff package for that WorkItem;
-- Run controlling transition -> selected WorkItem + runs + terminal RunEvents + affected tasks/artifacts/signoff/source diagnostics.
-
-While a Run is active, the selected single-WorkItem query participates in polling. On terminalization the browser performs a final RunEvent drain and affected refetch before presenting a resulting next action. A pure coherence check suppresses mutations when canonical values have not yet observed the same committed reaction.
-
-No browser cache entry becomes an authority; daemon responses remain canonical.
-
-#### Workbench interaction implementation
-
-##### Queue
-
-`app.tsx` owns queue selection/search and composes source diagnostics/refresh controls from daemon queries.
-
-Rows display kind by resolving `schemaId` through the catalog response.
-
-##### Workspace
-
-`WorkItemWorkspace.tsx` is the selected-WorkItem presentation shell. It composes canonical source/artifact/Run/task/sign-off values into the presentation modes owned by `GW-DOC-WORKBENCH-COMPONENT-ARCHITECTURE-V2`; it does not own a second document/run/task model and does not create a parallel `WorkItemDocument` representation.
-
-Mode-specific document, dialogue, review, execution, evidence and result modules are same-layer presentation decomposition only. They receive canonical values and explicit callbacks from the existing UI/query boundary; they do not become domain/state owners.
-
-##### Editor
-
-`MarkdownEditor.tsx` owns only:
-
-- loaded Markdown text;
-- local edit buffer;
-- dirty flag derived from loaded vs current buffer;
-- Save/Cancel UI;
-- read-only flag;
-- conflict/validation error presentation from the mutation.
-
-It receives canonical `expectedSha256` and a save callback. It does not parse WorkItem metadata or decide lifecycle invalidation.
-
-##### Execution/evidence presentation
-
-Execution task/Run/validation/candidate/evidence presentation remains read-only with respect to candidate/production output and is implemented by the current cohesive workspace modules owned by `GW-DOC-WORKBENCH-COMPONENT-ARCHITECTURE-V2`.
-
-No execution/evidence presentation module owns an editor/mutation callback for candidate or production bytes.
-
-#### Source freshness and live edits
-
-Startup/manual reconcile is not the only freshness **inspection**, but only explicit reconcile/save paths apply source projection/lifecycle mutation.
-
-Before:
-
-- start/resume pre-signoff stage Run;
-- stage promotion;
-- sign-off mutation;
-- V0/V1 post-signoff execution preflight;
-- current Approval QA-review admission and automatic verification settlement under P6 §38;
-
-the daemon performs targeted read-only inspection of the affected source. If the recorded source requires reconciliation, the productive command is rejected with the owning reconciliation/precondition reason; it does not apply the reconciliation and then fail the requested command.
-
-GET source, lifecycle-artifact and sign-off-package paths are observational and never apply source plans, create ArtifactRefs or return the WorkItem upstream.
-
-The inspection reads only the affected source; it does not rescan the full queue and requires no filesystem watcher. If the recorded path is missing, the productive action is blocked and explicit/full reconciliation is required to discover a moved path rather than recursively searching the queue from inside a lifecycle command.
-
-External source edits while the daemon is running are therefore observed by diagnostics/read-only productive inspection and become canonical workflow transitions only through explicit reconcile/save.
-
-In EXECUTION/QA, actual source/material drift prevents further signed work and pauses the current owner under `GW-DOC-CANONICAL-CONTRACTS` §§21/38.3. Direct source/artifact editing remains read-only; targeted external-source reconciliation retains exact custody and never adopts invalid bytes/classification. Signed package snapshots remain immutable. Only the WorkItem human Return command selects a reached authoring phase after exact Approval/effect drainage; diagnostics/reconciliation do not choose it. Missing source preserves persisted metadata and human Return while source-dependent publication/provider/sign-off proof remains unavailable.
-
-For a WorkItem already in `COMPLETE`, inspection/reconciliation does not reinterpret or reopen the historical lifecycle result. If source bytes change or disappear, Order preserves the completed runtime projection and reports `COMPLETED_SOURCE_CHANGED` or `COMPLETED_SOURCE_MISSING`. The operator must create a new WorkItem for new/changed intent rather than repurpose the completed stable id.
-
-#### Direct operator Markdown save versus artifact proposal
-
-Agent proposals use the existing publication owner under GW-DOC-CANONICAL-CONTRACTS §§10–12/18. Current lifecycle acceptance is a WorkItem-owned human receipt; proposal publication settles its exact reviewed effect independently of the selected phase. Permanent authority consent remains distinct. Existing file-publication/transaction owners are reused, with no second proposal state or writer.
-
-A direct human edit made through the Markdown workspace is a different ingress: the operator is explicitly authoring the canonical lifecycle Markdown and presses Save against an exact expected hash. That Save is the explicit human mutation action; no synthetic agent proposal RunEvent is created.
-
-Save does not confer human phase acceptance or conformance. Its phase-preserving invalidation and exact write settlement are owned by `GW-DOC-CANONICAL-CONTRACTS` §§10–12/18.
-
-Interactive chat text still cannot mutate authority directly. If a chat clarification changes durable intent, the operator must make the corresponding explicit Markdown/authority edit before progression.
-
-#### Sign-off and execution UI boundary
-
-The sign-off view is a read-only composition of canonical source/package state plus the existing explicit sign-off command.
-
-Editing a reached document invalidates the prospective package without selecting a different phase; final approval must reprove the current exact package and hash.
-
-EXECUTION/AWAITING_ACCEPTANCE/COMPLETE views expose no Markdown mutation action for signed package artifacts or production outcomes. Existing signed material remains inspectable, but editing it requires returning through the canonical upstream lifecycle rather than changing bytes under active approval.
-
-#### Verification obligations
-
-The source/document implementation preserves these boundary obligations:
-
-##### Core
-
-- exact source grammar and strict metadata rejection;
-- schemaId -> kind is single canonical mapping;
-- no persisted/source `kind` field;
-- template render/parse round trip;
-- duplicate-id reconciliation classification;
-- investigation/audit terminal outcome eligibility and deterministic rejection of a structurally valid but kind-invalid R1 completion.
-
-##### Shell
-
-- source root containment and target-repository/reference-root/state-root disjointness;
-- symlink/non-regular rejection at the path-specific owners;
-- exact hash reads;
-- one shared file-write primitive proves expected-hash stale-write refusal, including two Order mutation attempts using the same old hash;
-- same-directory replacement/read-back/directory-fsync behavior and non-`.md` source temporary-file invisibility to the scanner;
-- existing target permission-bit preservation on update;
-- no source write outside the selected repository's resolved WorkItem documentation root and no lifecycle-document write outside the validated repository target.
-
-##### Daemon/integration
-
-- fresh install discovers an existing queue;
-- moved unchanged source preserves identity;
-- invalid/duplicate/missing source diagnostics preserve lifecycle state while blocking source-dependent actions;
-- browser creation materializes Markdown before WorkItem projection;
-- R1 receives exact current source Markdown;
-- source hash participates in context identity;
-- source edit during active daemon invalidates promotion/approval as required;
-- source-bound sign-off/V0/V1 freshness with required non-null Approval source binding;
-- SQLite initialization/current-only opening and stopped installer transitions obey `GW-DOC-CANONICAL-CONTRACTS` §§15–16/35.12; historical rows and evidence remain immutable;
-- ordinary startup rejects unsupported versions; only stopped-daemon installer migrates supported predecessors under P6 §§32/38;
-- current lifecycle-artifact query selects only canonical current role snapshots and excludes superseded history;
-- editable lifecycle Markdown Save follows `GW-FR-022-GOVERNED-MARKDOWN-EDITING` and is hash-guarded while retaining the selected human phase;
-- arbitrary repository artifact direct write rejected;
-- downstream historical lifecycle artifact edit rejected while an earlier stage owns the WorkItem;
-- human-edited current stage draft is supplied to the next entitled stage turn under `GW-DOC-LIFECYCLE-CONTEXT`;
-- human progression consumes exactly the reviewed role/path/material and typed completion under the P6 decision owner, independently of AI outcomes/conformance;
-- for `GW-DOC-CANONICAL-CONTRACTS` §11.2 the pure core selects the applicable revision, ordered corrections and receipt members. The daemon guards `submitReadinessRepair` and restart reconciliation with WorkItem then ordered path custody. Both use the existing unlocked proposal writer and shell evidence custody. The daemon owns set settlement and recovery of the independent successor. Browser observations never initiate recovery or infer authority from prose.
-- final sign-off proves exactly one canonical executable task block from the current PLAN bytes; prompt wording or a section heading is not task-contract proof;
-- At executable admission validate that current PLAN tasks resolve every signed gate, concern and authority/acceptance ref, include concern-required gates, keep each change-surface path inside signed scope/outside exclusions and do not mutate the current material authority closure. R3 assesses the package under GW-DOC-LIFECYCLE-CONTEXT. The human owns Advance and Return under GW-DOC-WORK-LIFECYCLE.
-- Each current delivery schema uses its pinned ordered templates and the R2 disposition check in `GW-DOC-CANONICAL-CONTRACTS` §11.1. Derive applicability from the catalog, independently of template version suffixes.
-- repository v2 WorkItem documents must not declare canonical concern ownership, introduce the retired `WF-FR-*` namespace, or leave the R2 authority ledger absent or structurally empty; this is a semantic hygiene proposition established by review and applicable content validation, not by a source-topology sensor.
-
-##### Browser
-
-- controlled project/kind/concern creation without repository/id/schema free text;
-- source diagnostics/refresh visible;
-- lifecycle document navigation in order;
-- exact Markdown source editor Save/Cancel/dirty behavior;
-- stale save conflict does not overwrite;
-- source/lifecycle editing visibly invalidates affected proof while preserving phase;
-- readiness presentation consumes `GW-DOC-MARKDOWN-WORKBENCH` editing eligibility and `GW-DOC-LIFECYCLE-CONTEXT` stage assessment;
-- sign-off shows source freshness/package/task/hash and becomes unavailable after edit;
-- investigation/audit terminal view and same-project linked-remediation creation;
-- execution candidate/code/evidence surfaces have no editing action;
-- no WebSocket/SSE or new global state store.
-
-##### Architecture
-
-The open/rename/fsync semantics used by Markdown writes remain grounded by `GW-DOC-EXTERNAL-FACTS`.
-
-Architecture review must:
-
-- establish the actual semantic owners and dependency direction of the new core, shell and daemon responsibilities by compiler-resolved source review and independent semantic review; no module registration or source-topology sensor applies;
-- keep UI imports limited to browser-safe canonical contracts;
-- preserve filesystem effect ownership at shell boundaries;
-- detect forbidden alternative source parsers/catalogs by source review;
-- preserve the current no-class/no-DTO/no-service/repository/controller constraints.
-
-#### Explicit exclusions
-
-The architecture above does not authorize implementation by itself. It is the binding P4 target that the subsequent P7 plan must realize without adding a second source parser/catalog, filesystem writer, lifecycle, transport, browser state store, DTO family, OOP service layer or generic document/IDE subsystem.
+Every changed code domain must have one semantic meaning owner, one writer per mutable fact, cohesive same-layer modules and acyclic compiler-resolved dependencies. Where a touched module mixes independently changing policy, effect or orchestration concerns, perform the smallest same-layer split; do not retain a catch-all merely for a smaller diff. Preserve genuinely separate independent R3 judgment and QA. Do not introduce DTO families, service/repository/controller layers, shadow source/status, fallback, generic workflow engine, new scheduler/event bus, backup daemon or topology/LOC-based architectural requirements.
 
 ## 30. Repository-native WorkItem documentation architecture
 
-This section is the current P4 architecture for the repository-native WorkItem/documentation requirements owned by `GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM` and `GW-DOC-MARKDOWN-WORKBENCH-V1`. It supersedes earlier architecture passages that describe one productive installation-global `workItemRoot`.
+**Retired productive storage in the successor:** The heading and stable technical IDs remain navigable for downstream references, but the exact former Git-native contract remains only in the retained V4 edition and the installed runtime before cutover.
 
-### 30.1 Boundary model
+### 30.1 Independent project and Git authority
 
-The target Git repository is the durable documentation boundary for a WorkItem.
-
-```text
-OrderConfig
-  exact target repositories
-          |
-          v
-project pontivus-order.toml
-  resolved WorkItem documentation root
-          |
-          v
-<repository>/<documents-root>/<WorkItemId>/
-  work-request.md
-  research.md
-  requirements.md
-  solution-design.md
-  implementation-plan.md
-  readiness-review.md
-```
-
-Order runtime state remains outside the project repository under the existing Order state root. Runs, RunEvents, provider sessions, execution workspaces and transient diagnostics do not become Git documents merely because WorkItem Markdown is repository-native.
-
-### 30.2 Productive configuration
-
-> Historical v3 cutover contract. Current productive configuration is v5 under P6 §35.12; v4 under §35.11 and v3 here are migration inputs only.
-
-The v3 cutover advanced `OrderConfig` to contain only:
-
-- model;
-- exact target repository roots;
-- optional STAGE reference roots.
-
-It has no `workItemRoot`.
-
-Repository selection remains finite and explicit. Order never scans a parent directory looking for projects.
-
-The project manifest resolves the repository-relative WorkItem documentation root. Absence of a project override means the canonical default `docs/order/work-items`.
-
-### 30.3 Deterministic document-path owner
-
-One pure core owner computes WorkItem documentation paths from:
-
-- validated project manifest;
-- WorkItem id;
-- lifecycle document role.
-
-The path mapping is deterministic and shared by source creation, source reconciliation, stage prompting, proposal admission, document navigation and Git persistence.
-
-The stage provider receives the exact canonical target path in its prompt. A provider-emitted proposal whose `targetPath` differs from the computed path is rejected as invalid provider output before repository mutation. There is no second diff-path channel: the provider supplies complete proposal content, not placement policy or a unified diff.
-
-Existing pre-v3 lifecycle ArtifactRefs remain immutable historical records at their already-governed repository paths. Migration materializes the current bytes for each lifecycle role at the deterministic v3 path and treats those deterministic copies as drafts requiring normal revalidation. Productive v3 therefore has one current placement policy for both migrated and new WorkItems. The external pre-v3 WorkItem source is likewise copied to the deterministic repository path because v3 has no productive external source root.
-
-### 30.4 Source discovery and mutation
-
-`src/shell/work-item-source.ts` remains the dedicated source filesystem boundary, but its root input becomes the selected repository plus resolved project documentation root.
-
-It:
-
-- inspects only direct `<WorkItemId>/work-request.md` candidates beneath the resolved documentation root;
-- rejects symlink escape/non-regular source files;
-- reads/writes through the shared exact-hash atomic file writer;
-- never recursively scans unrelated repository Markdown;
-- never accepts an alternate installation-local root.
-
-`src/daemon/work-item-source.ts` aggregates reconciliation across the exact configured repositories. It resolves each validated project manifest first, then invokes the shell boundary for that project. Source diagnostics therefore carry project identity in addition to repository-relative path.
-
-### 30.5 Documentation Git-state owner
-
-Add one cohesive daemon documentation owner for the current WorkItem document set.
-
-Its inputs are canonical state only:
-
-- current WorkItem source path;
-- current lifecycle ArtifactRefs;
-- selected repository/head.
-
-It does not search for semantically similar Markdown.
-
-It calls the existing Git shell boundary to obtain exact path-scoped Git status and to create an explicit documentation commit. The daemon documentation owner may depend on `work-item-source.ts` for the shared source-settlement diagnostic only; it retains ownership of documentation commit admission and settlement. UI modules never invoke Git directly.
-
-### 30.6 Exact path-scoped documentation commit
-
-The Git shell implements one explicit documentation-commit operation.
-
-Preconditions:
-
-- `HEAD` equals the operator-confirmed expected commit;
-- every included document still has the expected working-tree SHA-256;
-- every path is a canonical current document of that WorkItem;
-- no included path is unmerged or ignored;
-- the repository remains the exact WorkItem target.
-
-The effect is path-scoped. Unrelated staged and unstaged paths are legal and must remain excluded.
-
-For already tracked documents, `git commit --only -- <exact paths>` records current working-tree content while disregarding other staged paths.
-
-For a governed new/untracked document, the shell may first use `git add --intent-to-add -- <exact new paths>` so Git recognizes those paths, then executes the same path-scoped commit. If the commit fails, the shell removes only intent-to-add entries that it introduced for paths that were untracked before the operation; it must not reset or rewrite unrelated index entries.
-
-The commit uses the repository's normal hooks. Order never supplies `--no-verify`.
-
-The operation never performs push, pull, fetch, rebase, merge, branch checkout, branch creation or remote mutation.
-
-### 30.7 Git status semantics
-
-Documentation Git state compares current governed document bytes with the selected repository `HEAD`, independently of the browser editor dirty flag.
-
-The daemon reports enough canonical information for the UI to distinguish:
-
-- working-tree bytes equal `HEAD`;
-- tracked working-tree bytes differ from `HEAD`;
-- governed document is not yet tracked by `HEAD`;
-- governed path is missing/ignored/unmerged and therefore not committable.
-
-Unrelated repository changes are not part of this status result.
+Keep selected Project roots, manifest P2–P6 source/edition validation, retained Order authority bytes, repository Git identity repair, code baseline, candidate workspace/patch, installer account/configuration, release integrity and guarded governance registration at their existing owners. WorkItem file discovery, lifecycle/document Git stage/commit/status, root migration and former source/archive file mechanics retire after last consumer. A clone alone cannot create WorkItems or Approval in the new state.
 
 ### 30.8 Sign-off consequence
 
-The source no longer needs a separate filesystem authority boundary.
-
-At sign-off:
-
-- current `work-request.md` must exist at its deterministic repository path;
-- its working-tree bytes must equal the selected Git baseline bytes;
-- `sourceSha256` remains the exact source-byte binding in the Approval package;
-- current lifecycle ArtifactRefs retain their existing committed-baseline requirement.
-
-A package with WorkItem documentation that differs from `HEAD` is not signable.
-
-This preserves the existing Approval/domain shape while making its originating source provably project-Git-backed.
-
-### 30.9 v2 → v3 bounded migration
-
-The installer alone owns this v2 → v3 source relocation and installation-state transition. WorkItem format conversion follows §7.
-
-Before activating v3 it:
-
-1. quiesces the old daemon;
-2. reads the exact v2 config and external `workItemRoot`;
-3. scans/validates every v2 source through the existing canonical source parser;
-4. resolves each source `projectId` to exactly one configured target repository;
-5. computes `<project-doc-root>/<WorkItemId>/work-request.md`;
-6. fails before file mutation if any project is unresolved, any source id is duplicated, or a destination contains different bytes;
-7. writes/copies the exact source bytes atomically to the project repository and verifies the resulting hash;
-8. transactionally migrates persisted source paths to repository-relative v3 paths and advances SQLite `user_version`;
-9. writes config v3 without `workItemRoot`;
-10. starts v3 and requires normal health/source reconciliation before declaring success.
-
-The former external directory is retained as non-productive migration backup; v3 never reads it during ordinary operation. No dual source path exists after activation.
-
-Existing repository lifecycle ArtifactRefs are not moved by this migration.
-
-### 30.10 Architecture ownership
-
-The change preserves FCIS/SoC/DRY:
-
-- core source/document path policy remains pure;
-- `src/shell/work-item-source.ts` owns source filesystem effects;
-- `src/shell/repository.ts` owns Git effects;
-- the daemon source owner resolves/reconciles project-local sources;
-- a cohesive daemon documentation owner composes current source/lifecycle document identity with Git status/commit;
-- `server.ts` remains transport only;
-- `ui/src/http.ts` remains HTTP only;
-- UI consumes canonical typed state and never reconstructs repository paths or Git eligibility.
-
-No repository/document DTO family, Git service object, browser Git state store or second source scanner is introduced.
-
-### 30.11 Technical requirements
-
-#### GW-TR-036-REPOSITORY-NATIVE-WORKITEM-DOCUMENTS
-
-**Required behavior:** the selected target repository is the sole productive filesystem boundary for WorkItem source/lifecycle Markdown, with paths derived from one project-local documentation-root policy.
-
-**Acceptance criterion:** no productive `workItemRoot` exists outside target repositories; new Work requests and lifecycle roles resolve to deterministic repository-relative paths.
-
-**Failure/negative behavior:** an installation-local queue must not remain an alternate source reader/writer after v3 activation.
-
-#### GW-TR-037-PATH-SCOPED-DOCUMENTATION-GIT-PERSISTENCE
-
-**Required behavior:** explicit documentation Git save commits only the current WorkItem's canonical document paths using exact expected HEAD/document preconditions.
-
-**Acceptance criterion:** unrelated staged/unstaged repository changes remain unchanged and absent from the documentation commit; normal Git hooks execute.
-
-**Failure/negative behavior:** Order must not use `git add -A`, `git add .`, `git commit -a`, an unrestricted index commit, `--no-verify`, or any command that can sweep unrelated repository changes into the commit.
-
-#### GW-TR-038-PROJECT-SCOPED-SOURCE-DISCOVERY
-
-**Required behavior:** startup/refresh source discovery iterates exact configured repositories and only their resolved deterministic WorkItem source locations.
-
-**Acceptance criterion:** source discovery requires no parent-directory crawl, global source root or arbitrary repository Markdown scan.
-
-**Failure/negative behavior:** path search/inference must not substitute for the project manifest + deterministic WorkItem path owner.
-
-### 30.12 Deterministic lifecycle-draft rediscovery
-
-Repository-native portability includes the deterministic lifecycle Markdown, not only `work-request.md`.
-
-After the daemon establishes one valid WorkItem source, the same project-document path owner resolves the five lifecycle paths for that WorkItem. The source shell inspects those exact paths only; it does not glob/scan arbitrary Markdown.
-
-For each present regular lifecycle file:
-
-- hash the exact working-tree bytes;
-- resolve whether those exact bytes exist at current `HEAD`;
-- materialize/reuse one ArtifactRef for the role/path/hash snapshot, with `gitCommit = HEAD` only when the bytes exactly match the `HEAD` blob and otherwise `null`;
-- classify that ArtifactRef as a repository **draft**, with no conformance event/dependency closure implied by discovery.
-
-A fresh runtime projection still starts the WorkItem at IDEA. Repository-draft ArtifactRefs become available to Documents and, when their owning stage is actually reached, to `currentStageDraftArtifacts`/stage prompting. They never cause lifecycle promotion by themselves.
-
-This uses the existing ArtifactRef owner rather than introducing a document DTO/index.
-
-### 30.13 Documentation-commit eligibility and repository state
-
-The daemon computes documentation-commit eligibility before the Git shell effect.
-
-Eligibility requires:
-
-- WorkItem stage is one of `IDEA`, `R1`, `R2`, `DESIGN`, `PLAN`, `R3` or `AWAITING_SIGNOFF`;
-- WorkItem has no active Run;
-- current canonical documentation status has at least one `MODIFIED` or `UNTRACKED` path and no `MISSING`, `IGNORED` or `UNMERGED` path;
-- `HEAD` is attached to one local branch, proven by `git symbolic-ref -q HEAD` returning a ref under `refs/heads/`;
-- no Git operation is in progress.
-
-The Git shell proves the operation-state condition by resolving Git-internal paths through `git rev-parse --git-path` and rejecting presence of merge/cherry-pick/revert/rebase/sequencer/bisect state, including `MERGE_HEAD`, `CHERRY_PICK_HEAD`, `REVERT_HEAD`, `REBASE_HEAD`, `rebase-merge`, `rebase-apply`, `sequencer` and `BISECT_LOG`.
-
-Detached HEAD and in-progress Git operations are ordinary typed blockers. Order does not attempt to finish, abort or otherwise manipulate the external Git operation.
-
-Implementation/Acceptance/Complete are always ineligible even if WorkItem Markdown happens to differ in the working tree.
+The successor signs immutable SOURCE/PLAN/R3 revisions and frozen material graph plus committed external project/Order sources and exact task/criterion proof. No lifecycle documentation Git commit is needed. The installed pre-cutover runtime signs its separate delivery WorkItem from an existing committed Git PLAN on the exact adopted transitional baseline; successor code never signs its own implementation.
 
 ### 30.14 Repository-local Git identity
 
-Order deliberately keeps Git system/global configuration disabled on its correctness path.
+Retain repository-local Git identity/operation checks for actual authorized project authority, candidate and release Git effects. No lifecycle document Git commit or second Git owner remains.
 
-Documentation commits therefore require both non-empty repository-local:
+### 30.15 Approval migration boundary
 
-- `user.name`;
-- `user.email`.
+The legacy WorkItem/Approval and original source files remain read-only predecessor evidence, not material for successor execution. No conversion/import, re-sign, duplicate writer or productive fallback is permitted.
 
-The Git shell reads them with `git config --local --get ...` under the same explicit Git environment used for the commit. Order does not synthesize author/committer values from login name, hostname, `EMAIL` or ambient global/system config.
+### 30.16 Existing technical IDs
 
-The same resolved repository-local identity supplies author and committer identity for the documentation commit. Missing identity is returned as a typed, actionable blocker before any index/commit mutation.
+GW-TR-036 (repository WorkItem docs), GW-TR-037 (document Git persistence), GW-TR-038 (source discovery), GW-TR-045 (draft rediscovery), GW-TR-046 (document Git eligibility) and GW-TR-048 (old approval migration) are predecessor-only for the retired mechanism; their successor effects are respectively immutable SQLite roles, guarded role-head save, queue from selected SOURCE, durable drafts without implicit approval, pure action eligibility and preserved nonproductive historical provenance. GW-TR-047 retains independent repository-local Git identity.
 
-Order v3 does not add a second Git-identity store or silently edit `.git/config`. Repository-local Git identity remains repository-local operator setup.
+### 30.17 Offline backup and restore
 
-### 30.15 v2 approval/execution migration boundary
+The existing CLI supplies exactly: order backup --destination <new-absolute-bundle-directory> and order restore --bundle <absolute-bundle-directory> --state-root <new-absolute-state-root>. These are offline operator actions, not a service. Verify stopped writer and existing process/state-root custody, private canonical nonoverlapping paths, no symlinks and no uncertain external intent before accessing state. The existing SQLite snapshot mechanism captures committed WAL transactions; existing evidence, Git, account/configuration and Order-source custodians collect exact referenced material and actual Git objects/commits. One immutable inventory records source identity, version, safe members and readback SHA-256, without becoming productive authority. Restore to a newly empty private root only; prove entire bundle, SQLite/schema/foreign keys, lifecycle content/dependencies, Approval/PLAN/task/RunEvent/evidence, Project association and external objects before enabling use. On missing, corrupt, foreign or incomplete proof, refuse without activating an empty replacement, replaying human consent or touching originals. The operator explicitly chooses and starts the verified root. No cloud sync, migration framework, separate daemon, implicit switch or second state model.
 
-The v2→v3 migration must not reinterpret a v2 Approval as if its baseline had already contained repository-local `work-request.md`.
+### 30.18 Release and acceptance
 
-Migration therefore fails before repository/config/database mutation when any WorkItem is currently in `EXECUTION` or has an active post-signoff Run/task. The operator must finish/resolve that execution under the existing v2 installation before upgrading.
-
-For pre-signoff/Awaiting-signoff WorkItems, migration may proceed but their previous stage conformance/readiness cannot be used as v3 authority after document-path materialization. The installer:
-
-- copies the external Work request byte-identically to its deterministic v3 path;
-- for each current lifecycle role ArtifactRef, copies the exact current bytes to the corresponding deterministic v3 path when that differs, requiring destination absence or exact-identical bytes;
-- preserves all old ArtifactRefs/RunEvents as immutable history;
-- does not copy their conformance events/dependency closure onto the new deterministic-path ArtifactRefs;
-- after v3 startup/reconciliation, returns any non-IDE/non-COMPLETE pre-signoff WorkItem to `R1 / ACTIVE` for governed revalidation, with the deterministic lifecycle files available as drafts.
-
-A `COMPLETE` WorkItem remains terminal. Its historical Approval/Run state is preserved as provenance and is not rebound to the new repository source path. Deterministic document copies may be rediscovered on a future fresh installation as drafts, but that still does not reconstruct historical completion.
-
-This avoids a dual approval semantic and ensures every new v3 Approval is formed only after the complete deterministic WorkItem package has been committed to the selected Git baseline.
-
-### 30.16 Additional technical requirements
-
-#### GW-TR-045-REPOSITORY-LIFECYCLE-DRAFT-REDISCOVERY
-
-**Required behavior:** deterministic lifecycle Markdown is rediscovered through one project-path owner into existing ArtifactRef snapshots without fabricating lifecycle/conformance state.
-
-**Acceptance criterion:** fresh installation can display and reuse repository lifecycle drafts while the WorkItem still starts at IDEA and must traverse normal stage admission/completion.
-
-**Failure/negative behavior:** discovery must not scan arbitrary Markdown, synthesize RunEvents or infer stage completion from file presence.
-
-#### GW-TR-046-DOCUMENTATION-GIT-ELIGIBILITY
-
-**Required behavior:** daemon eligibility plus Git-shell repository-state probes reject documentation commits outside the permitted pre-signoff/no-active-Run/attached-clean-operation-state boundary.
-
-**Acceptance criterion:** detached HEAD, in-progress Git operations, active Run, Implementation/Acceptance/Complete and noncommittable document states cause no Git mutation and return a specific blocker.
-
-**Failure/negative behavior:** `git commit` process failure must not be used as the primary eligibility check.
-
-#### GW-TR-047-REPOSITORY-LOCAL-GIT-IDENTITY
-
-**Required behavior:** documentation commits use only explicit repository-local Git identity under Order's global/system-config-disabled environment.
-
-**Acceptance criterion:** missing `user.name` or `user.email` is detected before mutation; successful commits carry that exact repository-local identity for author and committer.
-
-**Failure/negative behavior:** Order must not fabricate identity or fall back to ambient host/global Git configuration.
-
-#### GW-TR-048-V2-V3-APPROVAL-MIGRATION-SAFETY
-
-**Required behavior:** v2→v3 migration never allows an old Approval to authorize v3 execution under a baseline that lacked the deterministic repository-local Work request.
-
-**Acceptance criterion:** active execution blocks migration; pre-signoff material is copied to deterministic paths as drafts and revalidated; completed history remains terminal provenance.
-
-**Failure/negative behavior:** migration must not rebind a v2 Approval, preserve pre-signoff readiness as if paths/baseline were unchanged, or maintain dual v2/v3 approval semantics.
+Retire WorkItem-only file scanning, lifecycle Git commands/UI, converters and packaging entries only after all callers including protected test/fixture dependencies are discharged. Preserve independent installer/configuration/Project Git and historical evidence. I9 checks the actual full producer-consumer graph, architecture cohesion, complete/incomplete restore, signed historical replay and net minimal diff, not module count or a speculative gate.
 
 ## 31. OpenCode saved-account management architecture
 
-This section is the P4 realization of the OpenCode account-management requirements owned by `GW-DOC-INSTALLATION-READINESS-V1`. It governs switching among multiple saved OpenCode login accounts in Order's private OpenCode namespace. It does **not** introduce provider/model routing.
+This section is the P4 realization of the OpenCode account-management requirements owned by `GW-DOC-INSTALLATION-READINESS-V2`. It governs switching among multiple saved OpenCode login accounts in Order's private OpenCode namespace. It does **not** introduce provider/model routing.
 
 ### 31.1 Ownership boundary
 
@@ -1774,50 +1130,17 @@ An account switch does not invalidate WorkItem domain queries because it mutates
 
 This section closes the former P7 prerequisite placeholders for title/archive semantics, typed API failure classification and provider diagnostic evidence.
 
-### 32.1 Direct title edit realization
+### 32.1 Direct title edit
 
-Title edit reuses the canonical source path rather than creating a management store.
+The existing pure SOURCE owner replaces the title field of the exact current typed SOURCE, preserving the human Markdown narrative and all other controlled metadata. Daemon guarded Save creates a new immutable revision under expected-head CAS, not an H1 rewrite in repository Markdown. The browser owns local draft/focus only.
 
-`src/core/work-item-source.ts` owns one pure helper:
+### 32.2 Archive/restore
 
-```text
-rewriteWorkItemTitle(markdown, title) -> exact Markdown
-```
+The existing WorkItem SQLite archive flag owns active queue visibility without deleting or changing history, stage, approval or SOURCE. The Workbench Show archived view and guarded daemon command use that one owner; no repository marker, Git status or second lifecycle state is introduced.
 
-It parses through the existing source grammar, replaces only the first canonical H1 line, preserves every other byte/line exactly, and returns bytes that reparse to the same WorkItem id/project/schema/concerns except for title.
+### 32.3 Independent Git
 
-The daemon title command reuses the existing expected-source-hash write/reconciliation path. Browser code never parses/rebuilds front matter or Markdown to perform a rename.
-
-### 32.2 Portable archive owner
-
-One pure path owner computes:
-
-```text
-<workItems.root>/<WorkItemId>/.order-archived
-```
-
-The marker bytes are exactly `archived\n`.
-
-The source filesystem shell owns marker existence/create/remove under the same repository containment/symlink rules as WorkItem source files. Reconciliation derives `WorkItem.archived` from marker existence.
-
-Archive state is therefore a portable projection, not independent SQLite authority. SQLite may persist the projection for query efficiency but startup/refresh reconciliation corrects it from repository facts.
-
-Default WorkItem listing excludes archived items; an explicit include-archived query exposes them for restore.
-
-### 32.3 Archive and Git status composition
-
-The existing WorkItem documentation Git-status owner expands its governed path set to include the deterministic archive marker.
-
-The status model must distinguish:
-
-- marker absent both in working tree and HEAD: no archive Git change;
-- marker present in working tree but absent at HEAD: `UNTRACKED`;
-- marker present and equal at HEAD: `MATCHES_HEAD`;
-- marker absent in working tree but present at HEAD: `DELETED`.
-
-`DELETED` is a committable WorkItem-management/documentation change. The path-scoped documentation commit operation may therefore contain expected paths whose working-tree hash is null only for an exact tracked deletion.
-
-This keeps archive/restore inside the same explicit **Save documentation to Git** mechanism and preserves unrelated index/working-tree state.
+Archive/title do not invoke WorkItem-document Git. The existing project/release/candidate Git effects and repository-local identity repair remain independently required.
 
 ### 32.4 HTTP error classification owner
 
@@ -1987,7 +1310,7 @@ The workflow uses minimum `contents: write` permission only for tag/release publ
 
 A repository-owned packaging script creates deterministic release content from the verified checkout.
 
-The archive top level is `order/`. It carries the bootstrap, version metadata, installer and separate conversion tools alongside the production application. Build the CLI and daemon together from `src/cli.ts` for Bun. The application consists of that bundle, production `dist/`, shipped instruction resources, the manifest, the verified authority catalog and each exact document selected by that catalog, plus license notices. Both checkout and archive installations use the same application selection. Exclude source trees, package directories and installation tools from the activated application. Record release identity in
+The archive top level is `order/`. It carries the bootstrap, version metadata and current-only installer alongside the production application. No WorkItem predecessor converter or codec is shipped. Build the CLI and daemon together from `src/cli.ts` for Bun. The application consists of that bundle, production `dist/`, shipped instruction resources, the manifest, the verified authority catalog and each exact document selected by that catalog, plus license notices. Both checkout and archive installations use the same application selection. Exclude source trees, package directories and installation tools from the activated application. Record release identity in
 
 ```text
 order/RELEASE.json
@@ -2049,7 +1372,7 @@ Floating `@main`, `@master` and mutable major-only action tags are not accepted 
 
 ## 34. Settings/configuration architecture
 
-This section is the P4 realization of the installation/configuration requirements owned by `GW-DOC-INSTALLATION-READINESS-V1` and the P6 contracts in `GW-DOC-CANONICAL-CONTRACTS §35`.
+This section is the P4 realization of the installation/configuration requirements owned by `GW-DOC-INSTALLATION-READINESS-V2` and the P6 contracts in `GW-DOC-CANONICAL-CONTRACTS §35`.
 
 The design preserves one canonical configuration/runtime ownership path rather than layering Settings behavior over independent state or file writes.
 
@@ -2134,28 +1457,9 @@ Disconnect repository:
 
 Ordinary queue/source projection uses current configured roots as its visibility/admission boundary so disconnected repository records do not remain falsely productive.
 
-### 34.5 Repository-owned document-root migration owner
+### 34.5 Installation-private WorkItem content
 
-The document-root change is not a config mutation.
-
-A cohesive shell effect owner in the project/document boundary owns the bounded repository mutation. It may be implemented in `src/shell/project.ts` or one narrowly named sibling if the operation would otherwise give `project.ts` two independent responsibilities.
-
-It owns:
-
-- exact manifest byte read/hash;
-- current/target root proof;
-- governed-document move staging;
-- byte/hash verification;
-- minimal manifest `[workItems].root` mutation;
-- atomic activation/rollback.
-
-`src/shell/work-item-source.ts` remains the WorkItem source/path effect owner and supplies deterministic governed paths; it does not become a TOML writer.
-
-`src/shell/repository.ts` remains Git effect owner and supplies operation-state/repository facts where migration admission needs them.
-
-The daemon settings owner composes these existing/new shell effects and invokes normal source reconciliation afterward.
-
-Because current WorkItem source paths are persisted, the migration also uses the existing SQLite effect owner for one transaction that updates only the affected `workItemSources.sourcePath` values to the new deterministic paths. This happens as part of the migration activation boundary before normal reconciliation. Historical ArtifactRefs are not rewritten; new-path lifecycle files are rediscovered as current drafts through the existing ArtifactRef owner.
+The successor has no repository WorkItem-document root, root migration or file-based role/source locator. Settings retains only independently necessary registered Project/Git configuration; current SOURCE and lifecycle role heads live in the selected private SQLite state root. Exclusive cutover and isolated state restore follow §30.17; no Settings command relocates WorkItem files or silently imports predecessors.
 
 ### 34.6 Readiness architecture
 
@@ -2205,25 +1509,9 @@ Settings model changes use the same canonical OpenCode model listing/preflight c
 
 A proposed Project model is preflighted before its Project-scoped save and again at each productive provider admission. A missing or unavailable model blocks only affected Project/role work; another Project is not substituted and no global default is consulted. Account selection remains semantically separate from every Project's model selection.
 
-### 34.9 WorkItem source authoring architecture
+### 34.9 Typed SOURCE authoring
 
-The exact source parser in `src/core/work-item-source.ts` gains pure operations for:
-
-- locating/projecting the exact body region from a validated complete source;
-- validating a proposed body;
-- recomposing the complete source from the unchanged exact metadata envelope plus proposed body.
-
-The shell source writer remains unchanged in authority: it writes exact complete source bytes under expected-hash protection.
-
-The daemon source command adds a body-write operation that:
-
-1. reloads the current exact source snapshot;
-2. proves `expectedSha256`;
-3. delegates body validation/recomposition to the core owner;
-4. writes the recomposed complete source through the existing shell effect;
-5. re-reads/reconciles the canonical source.
-
-The browser never parses/reassembles the metadata envelope itself.
+Pure SOURCE policy validates one canonical typed SOURCE, controlled identity/metadata and exact human Markdown narrative. Browser editing changes only allowed controlled fields/local drafts; daemon Save guards selected revision, active Run, Project and eligibility, then writes one new immutable SOURCE through the SQLite shell and returns its exact head or conflict. No front-matter/H1 recomposition, filesystem source writer, derived status store or alternate editor authority.
 
 ### 34.10 Daemon/server decomposition
 
@@ -2418,31 +1706,11 @@ An adopted permanent-authority proposal creates the ordinary immutable `GOVERNAN
 
 GW-DOC-CANONICAL-CONTRACTS §§11.1/37.3 owns the separation between human phase decisions and conversational input. The pure core validates exact batch/input/epoch lineage; daemon assistance retains prepared/confirmed request and advisory conformance evidence. Human receipt persistence uses the canonical WorkItem decision table, not an AI Run or conversational-authority surrogate. Do not infer semantic coverage from chronology, another write or rationale presence, and do not gate human progression on model review.
 
-### 35.4 Existing source, queue and Workbench owners are corrected in place
+### 35.4 Source, queue and Workbench ownership
 
-The following are realization corrections under already-binding P3/P4 ownership, not new architecture:
-
-- `src/daemon/work-item-source.ts` factors one daemon-local planner for a newly validated source snapshot. Both browser creation and repository discovery produce the existing REGISTERED `QueuePlan` and persist only through the existing `applyPlan` boundary.
-- `ui/src/app.tsx` owns active/include-archived query selection plus project/search derivation; `WorkItemQueue.tsx` receives the already-filtered rows and archive-toggle state while retaining row-local restore mutation presentation.
-- `DocumentWorkspace.tsx` reuses its existing canonical Git-status path set and renders the exact changed governed paths in the confirmation before commit.
-- Workbench current-attention derivation remains pure/canonical and independent of explicit historical/supporting material selection.
-- Readiness, Approval, Settings and terminal-result corrections remain projections of existing canonical state; no readiness, settings or result field is added.
+The existing pure SOURCE classifier and stage admission own meaning; daemon WorkItem creation/Save and queue commands consume them. SQLite owns immutable content, selection and existing phase/Run/Approval rows. Workbench uses admitted revision/refusal and keeps local drafts; project authority remains repository-Git. Retire lifecycle file scan, headings, documentation Git and converter after the final consumer, without adding another queue controller.
 
 ### 35.5 Module-boundary consequences
 
-No new production module is required.
+P1 and §§5–8 govern semantic cohesion. Changed lifecycle-schema cohorts, P3 declaration and R2 meaning, signed-task parsing in SQL, R3 semantic review versus generic stage policy, Git-vs-SQLite publication and Approval-versus-candidate proof must have separate pure/effect/daemon/browser responsibilities. A touched module with independently testable current concerns requires the smallest same-layer split, not a catch-all or facade. No module-name restriction or source topology sensor is an architectural rule. Compiler-resolved edges must be acyclic: core has no Order effect imports, shell consumes core, daemon consumes core/shell, UI consumes core/HTTP only. A new meaning, state, public API, effect or dependency direction is returned to DESIGN; an architecture-preserving physical split remains within the signed task.
 
-- `src/core/governance.ts`: pure authority/default/override/precedence resolution.
-- `src/core/lifecycle.ts`: pure stage/input/proposal/completion admission policy where lifecycle semantics are involved.
-- `src/core/contracts.ts`: canonical schemas/events only.
-- `src/core/execution.ts`: role/event admission for the one new checkpoint-request event.
-- `src/shell/project.ts`: deterministic repository-pattern expansion/manifest source proof only.
-- `src/daemon/authority.ts`: compose resolved authority material into stage/sign-off context.
-- `src/daemon/stage.ts`: stage interaction, proposal adoption and durable-decision completion admission.
-- `src/daemon/work-item-source.ts`: singular source-admission/reconciliation orchestration.
-- `src/daemon/execution.ts` + `src/daemon/validation.ts`: signed checkpoint request/reaction using the existing verification effect owner.
-- existing Workbench feature renderers remain presentation adapters over canonical values.
-
-Changes outside these resolved boundaries require DESIGN authority. The current human-control realization consumes the WorkItem decision carrier/table and commands owned by GW-DOC-CANONICAL-CONTRACTS §§11.1/15–18; it introduces no parallel workflow state, service/class abstraction or dependency.
-
-Signed operations (`GW-DOC-CANONICAL-CONTRACTS-V4` §40) stay inside these resolved responsibility boundaries: pure grammar, membership, proof and effect-key policy in core; exact array-form process execution and disposable-copy effects in shell; coordinator request/result admission, transactions and orchestration in daemon; read-only event and citation presentation in Workbench. No new semantic owner, module, DTO, service/repository/controller, generic workflow controller, event bus, dependency-injection framework, second representation or sandbox is introduced, and the production dependency graph remains acyclic by compiler-resolved review.

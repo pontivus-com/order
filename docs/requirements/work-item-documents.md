@@ -2,24 +2,14 @@
 
 **Status:** Binding functional design  
 **Canonical concern ID:** `GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM`  
-**Versioned concern ID:** `GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM-V2`  
+**Versioned concern ID:** `GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM-V3`  
 **Pyramid layer:** P3 functional requirements
 
 ## 1. Purpose
 
-Order must accept and govern software work as portable Markdown WorkItems instead of requiring operators to recreate work through installation-local free-text forms.
+For the prospective SQLite successor edition under `GW-DOC-SYSTEM-BRIEF-V2`, WorkItem identity, originating intent and immutable lifecycle revisions belong to **installation-local Order SQLite**; project Git retains code/governance/protected execution authority. The V2 predecessor edition remains productive in the legacy installed runtime until verified exclusive cutover. The stable `GW-FR-*` identifiers remain unchanged even where historical names contain “PORTABLE”.
 
-This document owns the functional behavior for:
-
-- repository-native WorkItem document roots selected through configured target projects;
-- portable WorkItem identity and metadata;
-- governed software-work kinds;
-- versioned WorkItem schemas/templates;
-- catalog-driven operator choices rather than free-text process metadata;
-- repository-local source and lifecycle-document discovery/reconciliation on a new installation;
-- source-change freshness behavior.
-
-It does not own the existing lifecycle stage semantics, stage decision boundaries, specification quality rules, post-sign-off execution policy, validation branches, persistence schema, HTTP contracts or exact filesystem/configuration grammar. Those remain owned by `GW-DOC-WORK-LIFECYCLE`, `GW-DOC-LIFECYCLE-CONTEXT`, `GW-DOC-SPECIFICATION-STANDARD`, `GW-DOC-EXECUTION-CONTROL-PLANE-V1`, `GW-DOC-VALIDATION-STANDARD-V1`, `GW-DOC-TECHNICAL-ARCHITECTURE` and `GW-DOC-CANONICAL-CONTRACTS`.
+This document owns four kinds, catalog/controlled authoring, SOURCE classification/provenance/freshness, revision and queue semantics. P6 owns typed schema/storage, the lifecycle owner owns phase decisions, and separate owners govern review, execution, verification, Git and recovery.
 
 ## 2. Reference basis
 
@@ -34,14 +24,9 @@ Order's own lifecycle and authority model remain controlling where any external 
 
 ## 3. Product model
 
-A queued WorkItem has two different owners that must not be conflated:
+One immutable WorkItem ID and selected typed SOURCE revision own originating request, project/schema, concerns, title and immutable linked-remediation parent. Existing WorkItem state owns phase, decisions, Run/Approval association and the derived Project/root projection, not a second writable source. Saved, proposed, selected, human-accepted and signed revisions are different facts; no file presence grants consent.
 
-1. **project-local portable source** — the operator-owned Markdown WorkItem stored inside the selected target Git repository and recording the originating software-work intent and stable portable classification;
-2. **Order runtime state** — the durable lifecycle/run/approval/execution/evidence state owned by Order.
-
-The Markdown source is not a second lifecycle database. Order runtime state is not a substitute for the originating source document.
-
-A new installation configured for an existing target repository must rediscover that repository's valid project-local WorkItem identities without requiring the operator to recreate them through the UI. The Git repository therefore carries the durable WorkItem documentation; Order runtime state still carries Runs, approvals, sign-offs and execution evidence. Rediscovery of repository documents does not fabricate historical runtime state that is absent from Order durable state.
+R1, R2, DESIGN, PLAN and R3 are immutable JSON revisions with exact WorkItem/role/revision identities and current-role selections. Human narrative remains Markdown within canonical values. A repository clone cannot reconstruct installation-local WorkItems; verified backup/restore is required. Original pre-cutover Markdown and approvals stay read-only predecessor evidence outside productive successor state.
 
 ## 4. WorkItem kinds
 
@@ -62,43 +47,19 @@ An `INVESTIGATION` or `AUDIT` finding that authorizes no code change must be all
 
 Linked remediation is same-project only. The completed investigation/audit remains terminal and unchanged; remediation is a distinct source-backed WorkItem. The portable `derivedFromWorkItemId` link is immutable provenance, not execution authority and not a general relationship graph. Creation may establish that link only from a currently completed same-project `INVESTIGATION`/`AUDIT` to a new `CHANGE`/`DEFECT`. Cross-project follow-up is created separately without overloading this lineage.
 
-## 5. Portable WorkItem metadata
+## 5. Canonical SOURCE identity and authoring
 
-Every discoverable WorkItem Markdown source carries machine-readable front matter sufficient to identify and classify the work independently of one Order installation.
+The typed SOURCE stores versioned content, projectId, pinned schemaId, concernIds, immutable optional derivedFromWorkItemId, a human title and exact Markdown intent. The existing WorkItem ID and SOURCE revision identity are system-owned; schemaId selects one of the four kinds. No repository path, file front matter or H1 is a productive identity. Stage/status/outcome/Run/Approval remain independently owned existing lifecycle facts.
 
-The required metadata concepts are:
-
-- WorkItem metadata format version, named `formatVersion`;
-- stable WorkItem identifier;
-- stable project identifier;
-- zero or more project-defined concern identifiers;
-- pinned WorkItem schema identifier/version;
-- optional immutable `derivedFromWorkItemId` provenance for separately governed remediation created from a completed investigation/audit.
-
-The portable source does **not** persist a second `kind` fact. The operator selects a work kind during authoring, but the source pins only `schemaId`; the canonical catalog derives `kind` from that pinned schema. `formatVersion` versions the portable metadata grammar, while `schemaId` pins workflow/template semantics.
-
-The document H1 is the canonical human-readable title. The Markdown body is the originating request/observation/question/audit instruction consumed by IDEA/R1 context.
-
-The metadata must not duplicate mutable runtime state. In particular, stage, status, outcome, current Run, approval, execution-task state and validation state remain Order-owned runtime data and are not portable WorkItem metadata.
-
-Installation-specific absolute repository paths are not portable WorkItem identity. The stable project identifier resolves to the current installation's validated repository under configured repository roots.
-
-The exact front-matter grammar, identifier formats and persisted source projection belong to P6.
+The operator selects Project/kind/concerns from the governed catalog and authors title/request, not process identifiers. A guarded SOURCE Save makes a new immutable revision, never changes past bytes or accepts a phase. P6 owns the exact schema, canonical encoding and conflict/Project guards.
 
 ## 6. Governed WorkItem schema and template catalog
 
 Order provides one canonical resolved authoring catalog. The UI, Markdown creator, source validator and agent-intake path consume that same catalog; none owns a parallel list.
 
-The built-in catalog exposes one current schema per WorkItem kind for creation, discovery and continued work. Under `GW-DOC-TECHNICAL-ARCHITECTURE` §7, discovery reports retired sources for standalone conversion without adopting or rewriting them.
+The canonical catalog selects one typed SOURCE and role schema per kind for creation and continuation. Retired repository formats remain historical predecessor evidence outside successor runtime; no discovery, converter or fallback is productive after cutover.
 
-The conversion inputs are:
-
-- `change-v1`;
-- `defect-v1`;
-- `investigation-v1`;
-- `audit-v1`.
-
-The conversational Readiness release replaces `change-v2` and `defect-v2` with `change-v3` and `defect-v3` at conversion. Only the delivery R3 template changes. Preserve all earlier stage structures and the original meaning of historical pins under `GW-DOC-CANONICAL-CONTRACTS` §31. Investigation and Audit remain on v2.
+The predecessor's v1/v2/v3 templates retain their recorded historical meaning; successor typed schemas do not interpret them or promote their content. Investigation/Audit terminate at R1 without delivery tasks.
 
 A WorkItem pins its schema when created or first adopted. A later Order release may offer a newer default schema, but it must not silently reinterpret an existing WorkItem under the newer schema.
 
@@ -115,17 +76,17 @@ Lifecycle prerequisite ordering and stage ownership remain governed solely by `G
 
 Templates guide content; they do not create a second definition of R1/R2/DESIGN/PLAN/R3 semantics. Stage templates must cite and conform to the canonical stage owner rather than restating those rules as an independent specification.
 
-Published schema identifiers are immutable semantic pins. A material template or structural validation change requires a new identifier. Conversion resolves the original pin, preserves WorkItem identity, source evidence, past consent and recorded outcomes, and validates the converted documents against the current schema before discovery. Ambiguous conversions leave the originals intact and identify the affected WorkItem. Historical negative R1 outcomes never authorize a new Change/Defect negative terminal admission.
+Published schema pins preserve exact original meaning; the successor rejects unsupported predecessor formats without migration. Earlier negative R1 outcomes never authorize a new Change/Defect terminal completion.
 
-### 6.1 Delivery schema v2 authority-hygiene correction
+### 6.1 Historical predecessor delivery schema v2 authority hygiene
 
 Conversion interprets `change-v1` and `defect-v1` with their original templates and validation semantics.
 
 The v2 Change and Defect templates preserve the existing intake and R1 evidence semantics and replace the shared generic downstream delivery templates with kind-specific R2/DESIGN/PLAN templates and one strengthened delivery R3 template. Their R1 templates preserve the v1 evidence-section structure while binding lifecycle-context V2. The same intake through PLAN templates apply to v3.
 
-Current Change/Defect v2 DESIGN templates are not reduced package-local design summaries. They carry the complete `GW-DOC-SPECIFICATION-STANDARD` S7 content obligations, including existing capability/reuse, behavior to replace/delete, necessary new concepts, decision rationale and rejected alternatives, so the productive design agent is told the same design-completeness contract later challenged by R3.
+Predecessor Change/Defect v2 DESIGN templates are not reduced package-local design summaries. They carry the complete `GW-DOC-SPECIFICATION-STANDARD` S7 content obligations, including existing capability/reuse, behavior to replace/delete, necessary new concepts, decision rationale and rejected alternatives, so the productive design agent is told the same design-completeness contract later challenged by R3.
 
-Current Change/Defect v2 PLAN templates are likewise not reduced wrappers around the signed task block. They carry the complete `GW-DOC-SPECIFICATION-STANDARD` S8-S10 planning obligations: explicit task objectives/dependencies/traceability, module ownership/decomposition constraints and any required architecture-feedback checkpoints, expected production and test/validation surface, required deletions/replacements, completion evidence, the minimum-change forecast, the logical verification contract, and exactly one canonical `order-tasks` block. The block remains the single executable-task representation; the surrounding PLAN Markdown supplies the binding planning context required by S8-S10 and must not create a second task model.
+Predecessor Change/Defect v2 PLAN templates are likewise not reduced wrappers around the signed task block. They carry the complete `GW-DOC-SPECIFICATION-STANDARD` S8-S10 planning obligations: explicit task objectives/dependencies/traceability, module ownership/decomposition constraints and any required architecture-feedback checkpoints, expected production and test/validation surface, required deletions/replacements, completion evidence, the minimum-change forecast, the logical verification contract, and exactly one canonical `order-tasks` block. The block remains the single executable-task representation; the surrounding PLAN Markdown supplies the binding planning context required by S8-S10 and must not create a second task model.
 
 The v2 R2 template contains a **functional authority disposition ledger**. Each material requirement is classified as exactly one of:
 
@@ -135,7 +96,7 @@ The v2 R2 template contains a **functional authority disposition ledger**. Each 
 
 These dispositions are requirement-authoring semantics, not new runtime state, persistence fields or WorkItem kinds. R3 independently challenges their correctness.
 
-### 6.2 Investigation/Audit v2 authority-hygiene correction
+### 6.2 Historical predecessor Investigation/Audit v2 authority hygiene
 
 Conversion interprets `investigation-v1` and `audit-v1` with their original intake/R1 templates and lifecycle-context V1 authority references.
 
@@ -156,182 +117,53 @@ A template may leave sections empty when the operator does not know the answer. 
 
 ## 8. Catalog-driven authoring interaction
 
-The ordinary "new WorkItem" interaction must not ask the operator to type process identifiers that Order or the selected project already owns.
+Select a configured Project, one governed kind, optional concerns, title and human request. Order derives WorkItem ID, schema and origin rather than asking for process identifiers or repository document paths. The single guarded create transaction persists the WorkItem, immutable SOURCE and its selected head. The Workbench opens the selected SOURCE; creating or saving it never selects a phase. Exact Markdown narrative remains a field in the canonical JSON value.
 
-The authoring surface begins with **Project** selection because repository selection determines the durable documentation boundary and the available concern catalog.
+## 9. Installation-local lifecycle content
 
-After the project is selected, the surface provides:
+The private SQLite store alone owns current and historical SOURCE/R1/R2/DESIGN/PLAN/R3. Address each role by WorkItem and immutable revision ID, not directory, document filename, title slug or file presence. A selected head is saved state, not human acceptance. Keep exact Markdown narrative inside the owning JSON revision.
 
-- **Title** — free text;
-- **WorkItem kind** — single selection from the Order work-kind catalog;
-- **Concerns** — zero-or-more selection from the selected project's `pontivus-order.toml` concern catalog.
+Project Git and manifest remain authoritative for P2–P6, code and protected evidence. No WorkItem document root, lifecycle file stage/commit/status, file title or archive marker becomes productive successor authority. Repository cloning cannot recover the queue; recovery requires a verified state/evidence bundle under `GW-DOC-INSTALLATION-READINESS`.
 
-The surface shows the resolved repository-relative documentation root before creation. The operator never selects an installation-global source directory for a project WorkItem.
+## 10. Queue and revision reconciliation
 
-The following are derived and are not free-text operator fields:
+Read the Project queue and selected SOURCE from the installation's SQLite state under Project access controls. Restarting or opening a saved/proposed/historical document changes no human decision and fabricates no stage. A clone or predecessor Markdown file cannot create a WorkItem in the successor runtime.
 
-- WorkItem ID;
-- project ID;
-- origin/provenance of creation/discovery;
-- schema/template identifier and version;
-- lifecycle stage/status;
-- artifact role/authority layer;
-- validation gates.
+Only an unprogressed IDEA with no STAGE Run may correct projectId or schemaId using the existing SOURCE classifier. Guard configured target Project/root, immutable WorkItem ID/remediation parent and original historical Project attribution; atomically update existing WorkItem projection and selected SOURCE in one transaction. Any progressed, stale, foreign, duplicate or ambiguous input fails without a partial mutation.
 
-Creating a WorkItem from the UI creates the Markdown source from the selected governed template first; Order then discovers/reconciles that file through the same path used for externally authored WorkItems. There is no separate browser-only WorkItem creation authority.
+## 11. SOURCE freshness and downstream identity
 
-The document body remains ordinary Markdown so a human or tool may edit the actual work narrative without editing raw database state.
+The selected SOURCE revision is the exact originating-intent root for queue, stage context, R3, Approval, execution and inspection. Any changed revision identity invalidates affected conformance/currentness even if rendered text is equal; independent valid judgments, previous revisions and the human-selected phase are retained.
 
-## 9. Repository-native WorkItem documentation location
+### 11.1 Stage context
 
-Every WorkItem belongs to exactly one selected target Git repository. Its durable Order-authored Markdown is stored inside that repository.
+R1 receives the exact selected request; R2 receives applicable originating intent. Later stages use the selected SOURCE and admitted upstream revisions and authority under `GW-DOC-LIFECYCLE-CONTEXT`, never reconstruction from a title or repository Markdown.
 
-Each target project resolves one repository-relative **Order documentation root**:
+### 11.2 Save/currentness
 
-- default: `docs/order/work-items`;
-- a project may explicitly replace that root through its validated `pontivus-order.toml`;
-- the root must remain inside the selected repository and must not resolve through symlinks outside it;
-- installation-local Order state/configuration does not choose a different document location for the same project.
+An admitted SAVE cannot compete with an active protected Run. SOURCE edits do not select Return/Advance; resumed stage work must revalidate the selected revision.
 
-Each new WorkItem owns one deterministic directory:
+### 11.3 Sign-off/inspection
 
-```text
-<repository>/<resolved Order documentation root>/<WorkItemId>/
-```
+Approval binds exact SOURCE/PLAN/R3 revisions, frozen dependencies and external Git/Order material. A later draft or identical bytes with another revision cannot change historical approval or authorize stale execution.
 
-The standard document set is:
+### 11.4 Durable clarification
 
-```text
-work-request.md
-research.md
-requirements.md
-solution-design.md
-implementation-plan.md
-readiness-review.md
-```
-
-`work-request.md` is the portable WorkItem source defined by this document. The later files are the ordinary repository-local outputs of R1/R2/DESIGN/PLAN/R3 respectively when those stages apply.
-
-The stable WorkItem id, not the mutable title, owns the directory name. Renaming a WorkItem therefore does not move its directory.
-
-Order computes these default lifecycle-document paths. A stage agent may propose document content, but it does not choose an arbitrary repository location for Order-owned lifecycle output. Project authority outside this WorkItem document set remains independently referenceable through the normal authority/artifact model and is not copied into the WorkItem directory merely to centralize files.
-
-The former installation-wide WorkItem-source root is not a valid productive owner for new project WorkItems under this design. A project WorkItem must not have its originating request outside the repository while its downstream lifecycle documents are inside it.
-
-## 10. Discovery and reconciliation
-
-Order reconciles the resolved WorkItem-document roots of the exact configured target repositories on daemon startup and on an explicit operator refresh. It does not recursively search arbitrary parent directories for repositories or WorkItems.
-
-For each configured repository, reconciliation inspects only the project-local WorkItem layout owned by §9. A valid WorkItem source must resolve to `<documentation-root>/<WorkItemId>/work-request.md` and its source metadata id must match the directory id.
-
-Repository-wide reconciliation is not sufficient evidence for a later productive action. Before stage start/resume, stage promotion, readiness/sign-off, or post-signoff V0/V1 preflight consumes a source-backed WorkItem, Order must revalidate that WorkItem's currently reconciled repository source identity/snapshot through the same source owner. This boundary check does not require a filesystem watcher or a full multi-repository rescan.
-
-For every supported Markdown source:
-
-- valid unknown stable ID at its deterministic project-local path -> register the local runtime projection for that same WorkItem ID;
-- known stable ID with unchanged source -> no-op;
-- source outside its deterministic project-local WorkItem directory -> visible blocking source diagnostic rather than path adoption;
-- duplicate stable ID in more than one configured repository/source -> visible blocking queue error;
-- invalid/unsupported metadata -> visible source diagnostic; do not silently invent or partially import the WorkItem;
-- source removed/unavailable -> preserve historical Order state but block source-dependent progression until resolved;
-- source changed -> do not silently continue against stale downstream work.
-
-A fresh installation with no prior Order state registers valid discovered repository-local source WorkItems as source-backed IDEA/intake records. After a valid `work-request.md` is established, Order also inspects only that WorkItem's deterministic lifecycle-document paths from §9.
-
-A present deterministic lifecycle file is rediscovered as a **repository draft for its canonical role**. Rediscovery makes it visible under `GW-DOC-MARKDOWN-WORKBENCH` without fabricating lifecycle or Run history. The WorkItem still enters at IDEA on a fresh runtime projection and follows `GW-DOC-WORK-LIFECYCLE` before a rediscovered draft can become current authority.
-
-This is the portability boundary: cloning/configuring the project repository is sufficient to recover the durable Work request and deterministic lifecycle Markdown, while Order runtime state remains the sole owner of historical workflow/execution facts.
-
-
-### 10.1 Existing repository lifecycle artifacts during v2→v3 migration
-
-Pre-v3 lifecycle ArtifactRefs remain immutable historical snapshots at their recorded repository paths, but productive v3 current-document placement is deterministic.
-
-During v2→v3 migration:
-
-- the external WorkItem source **must** be copied into the selected repository because v3 removes the external productive source boundary;
-- the current bytes for each existing lifecycle role are copied byte-identically to the deterministic §9 path when the historical path differs;
-- historical ArtifactRefs/RunEvents remain unchanged as provenance;
-- deterministic copies are rediscovered as drafts and must pass normal lifecycle revalidation before becoming current authority;
-- every newly created WorkItem and every lifecycle role first created under v3 uses the deterministic §9 layout.
-
-This bounded migration preserves history without retaining model-chosen/legacy paths as productive current-document ownership.
-
-## 11. Source freshness and reclassification
-
-The WorkItem source participates in lifecycle freshness.
-
-A changed validated source snapshot makes dependent material and any signed package stale. Phase consequences are owned by `GW-DOC-WORK-LIFECYCLE`: source reconciliation preserves the human-selected authoring phase; affected signed delivery pauses until the human directs correction and grants fresh approval.
-
-V1 does not ask deterministic code or an agent to decide that changed source bytes are "probably immaterial" to approved intent. Once the canonical P6 snapshot identity changes, source-backed conformance is stale.
-
-The productive source path is part of the deterministic project-local WorkItem layout. Moving `work-request.md` away from its computed §9 location is therefore an invalid/missing-source condition, not an identity-preserving relocation. The stable WorkItem ID remains identity, but productive discovery never adopts an alternate path for that ID.
-
-The stable WorkItem ID is identity and must not be repurposed for unrelated work.
-
-For a WorkItem already in `COMPLETE`, later source mutation or disappearance does not reinterpret or reopen the historical lifecycle result. Order preserves the completed runtime history and exposes a source-integrity diagnostic; changed intent requires a new WorkItem.
-
-Kind/schema reclassification may be corrected while the item remains an unprogressed IDEA. Once later lifecycle authority exists, reclassification must not silently reinterpret that history; the exact reset/linkage contract belongs to P6.
-
-### 11.1 Source-to-agent context
-
-The portable source is the authoritative producer of the originating work narrative. A runtime WorkItem projection may carry parsed identity/classification for durable coordination, but it is not a substitute for the Markdown body.
-
-Before a productive pre-signoff OpenCode turn, Order must resolve one current validated WorkItem source snapshot and the pinned authoring schema. The context resolver then supplies:
-
-- the exact originating source content where the current stage is entitled to receive the originating observation/request or P2 intent;
-- the source-derived WorkItem metadata needed by that stage;
-- the resolved stage template/instruction selected by the pinned WorkItem schema where an authored stage artifact is required;
-- the existing project authority/evidence selected by `GW-DOC-LIFECYCLE-CONTEXT`.
-
-R1 must receive the current source narrative. R2 must receive the source-backed P2 intent when it remains materially necessary to define the required outcome. Later stages receive raw source bytes only when `GW-DOC-LIFECYCLE-CONTEXT` requires them; validated upstream artifacts remain the normal minimum-context carrier otherwise.
-
-An OpenCode stage must not reconstruct the originating request from a database title/origin/concern projection, guess the selected template from prose, or independently discover a different WorkItem source file.
-
-### 11.2 Source identity in conformance
-
-The exact validated WorkItem source snapshot is a material root input to pre-signoff conformance identity even when its raw body is omitted from a later stage prompt for minimum-context reasons.
-
-If that source snapshot changes:
-
-- an active assistance turn must not use the previous context identity productively;
-- affected prior conformance becomes stale while the human-selected phase is preserved under `GW-DOC-WORK-LIFECYCLE`;
-- a resumed provider session must re-resolve the current source/context before productive continuation;
-- downstream stages must not treat unchanged database projection fields as proof that the originating intent is unchanged.
-
-The exact source-snapshot representation and hash composition belong to P6.
-
-### 11.3 Source identity at sign-off and execution
-
-An approval for a source-backed WorkItem must be bound to the exact source snapshot on which the approved package depends.
-
-After sign-off, the raw source body need not be injected into every builder/reviewer prompt when the signed requirements/design/plan provide sufficient execution context. However, execution validation must still prove that the approval remains bound to the current originating source before productive mutation or review proceeds.
-
-A material WorkItem source change after sign-off therefore makes the approval stale. The signed owner pauses; a human Return under `GW-DOC-WORK-LIFECYCLE` selects any earlier authoring phase before another productive execution Run.
-
-The exact approval-material representation is P6-owned; this functional requirement does not require the source file to masquerade as a repository `ArtifactRef`.
-
-### 11.4 Interactive clarification durability
-
-Interactive human input remains non-canonical conversation unless it is adopted into a canonical source.
-
-For a source-backed WorkItem, material intent becomes durable through explicit source Save or appropriate authority consent. `GW-DOC-MARKDOWN-WORKBENCH` owns its confirmation and `GW-DOC-CANONICAL-CONTRACTS` its write/custody guards. Material freshness is independent of human phase selection under `GW-DOC-WORK-LIFECYCLE`; neither transient chat nor source adoption chooses the next phase or starts AI assistance.
-
-Human input that supplies ephemeral evidence, answers an operational question, or selects among choices already authorized by current intent need not rewrite the WorkItem source merely because it occurred during an interactive Run.
-
-This preserves restartability: after provider/session loss, Order must be able to reconstruct material intent from durable canonical inputs rather than from a remembered conversation.
+Human dialogue materially changing intent requires explicit guarded SOURCE Save or independently authorized project authority adoption. Model output and chat do not themselves amend SOURCE.
 
 ## 12. Functional requirements
 
 ### GW-FR-009-PORTABLE-WORK-ITEM-SOURCE
+<!-- order-requirement:GW-FR-009-PORTABLE-WORK-ITEM-SOURCE -->
 
-**Required behavior:** every queued WorkItem is grounded in a portable Markdown source at its deterministic path inside the selected target Git repository, with stable machine-readable identity/classification and a human-readable title/body.
+**Required behavior:** Every WorkItem has one installation-local immutable typed SOURCE/identity owner.
 
-**Acceptance criterion:** a new Order installation configured for an existing valid target repository rediscovers the same WorkItem IDs from the project-local documentation root without browser re-entry, regenerated identities or an installation-global WorkItem directory.
+**Acceptance criterion:** Restart/verified restore recovers the same intent and ID; a clone alone creates none.
 
-**Failure/negative behavior:** Order must not make an installation-local form/SQLite row the sole source of WorkItem identity or originating intent.
+**Failure/negative behavior:** No fallback repository discovery or alternate writable SOURCE.
 
 ### GW-FR-010-GOVERNED-WORK-KIND-CATALOG
+<!-- order-requirement:GW-FR-010-GOVERNED-WORK-KIND-CATALOG -->
 
 **Required behavior:** authoring uses the fixed v1 `CHANGE`, `DEFECT`, `INVESTIGATION` and `AUDIT` kinds and resolves domain applicability separately through project concerns.
 
@@ -340,6 +172,7 @@ This preserves restartability: after provider/session loss, Order must be able t
 **Failure/negative behavior:** implementation/testing/review activities or domain concerns must not become ad-hoc WorkItem kinds that bypass the lifecycle.
 
 ### GW-FR-011-VERSIONED-AUTHORING-SCHEMAS
+<!-- order-requirement:GW-FR-011-VERSIONED-AUTHORING-SCHEMAS -->
 
 **Required behavior:** each WorkItem pins a versioned Order schema that resolves its intake template and applicable document route from one canonical catalog.
 
@@ -348,6 +181,7 @@ This preserves restartability: after provider/session loss, Order must be able t
 **Failure/negative behavior:** UI code, database rows, prompts and file parsers must not maintain divergent template/workflow catalogs.
 
 ### GW-FR-012-CATALOG-DRIVEN-AUTHORING
+<!-- order-requirement:GW-FR-012-CATALOG-DRIVEN-AUTHORING -->
 
 **Required behavior:** normal authoring presents controlled selections for kind, project and concerns and derives system-owned metadata automatically.
 
@@ -356,92 +190,103 @@ This preserves restartability: after provider/session loss, Order must be able t
 **Failure/negative behavior:** operators must not type repository paths, concern IDs, origin strings, schema IDs, lifecycle states or artifact roles into ordinary creation forms.
 
 ### GW-FR-013-PORTABLE-QUEUE-RECONCILIATION
+<!-- order-requirement:GW-FR-013-PORTABLE-QUEUE-RECONCILIATION -->
 
-**Required behavior:** startup/refresh reconciles valid WorkItem sources by stable identity and preserves source-backed work across reinstall or loss of installation-local projection state; every productive lifecycle/sign-off/execution boundary also revalidates the affected WorkItem source before relying on a prior projection.
+**Required behavior:** Queue selection comes from SQLite WorkItem/SOURCE, never repository source discovery.
 
-**Acceptance criterion:** unknown, unchanged, misplaced, invalid, duplicate, changed and missing sources receive deterministic visible dispositions without duplicate WorkItem creation, and a Markdown edit made while the daemon is running cannot remain invisible until the next repository-source refresh/revalidation boundary.
+**Acceptance criterion:** Archive, restart and same-base conflicts retain one identity and head.
 
-**Failure/negative behavior:** discovery must not adopt a moved source path, rewrite repository documents merely to make them discoverable, silently drop invalid files, assign new identities to known WorkItems or fabricate historical execution state.
+**Failure/negative behavior:** File presence never fabricates a WorkItem, stage or approval.
 
 ### GW-FR-014-SOURCE-FRESHNESS
+<!-- order-requirement:GW-FR-014-SOURCE-FRESHNESS -->
 
-**Required behavior:** the originating WorkItem source participates in context freshness and a changed canonical source snapshot cannot be ignored after downstream work exists.
+**Required behavior:** Selected SOURCE identity participates in freshness and dependent authorization.
 
-**Acceptance criterion:** downstream authority/execution cannot proceed on stale intent after a source snapshot identity change; a source moved away from its deterministic project-local path is blocked as missing/misplaced rather than silently rebound.
+**Acceptance criterion:** A changed revision invalidates dependent currentness even with equal title.
 
-**Failure/negative behavior:** source edits must not be absorbed by mutating runtime history to appear consistent with old approvals.
+**Failure/negative behavior:** Do not rewrite historical proof or infer a human Return.
 
 ### GW-FR-015-SOURCE-CONTEXT-PROJECTION
+<!-- order-requirement:GW-FR-015-SOURCE-CONTEXT-PROJECTION -->
 
-**Required behavior:** productive pre-signoff OpenCode Runs receive the current validated source-backed work narrative and the resolved pinned schema/template context required by their lifecycle stage.
+**Required behavior:** Stage inputs derive from exact selected SOURCE/upstream revisions and resolved authority.
 
-**Acceptance criterion:** R1 receives the exact current WorkItem source narrative; R2 receives source-backed P2 intent when materially required; later stages receive source bytes only when required by the lifecycle context policy, while all stage output-format guidance resolves from the pinned authoring schema.
+**Acceptance criterion:** R1 receives original human intent and later stages receive relevant admitted inputs.
 
-**Failure/negative behavior:** a database WorkItem projection, manually reconstructed prompt summary, or independently discovered file must not replace the canonical WorkItem source when originating intent is material to the stage.
+**Failure/negative behavior:** No title, prompt summary or repository-file reconstruction.
 
 ### GW-FR-016-SOURCE-CONFORMANCE-IDENTITY
+<!-- order-requirement:GW-FR-016-SOURCE-CONFORMANCE-IDENTITY -->
 
-**Required behavior:** the exact current WorkItem source snapshot participates in pre-signoff context/conformance identity independently of whether its full body is rendered into a particular later-stage prompt.
+**Required behavior:** SOURCE revision and frozen dependencies identify conformance inputs.
 
-**Acceptance criterion:** changing the source invalidates affected prior conformance and prevents productive assistance under the old source identity; it does not select a phase.
+**Acceptance criterion:** A different selected SOURCE stales dependent conformance without changing phase.
 
-**Failure/negative behavior:** unchanged title/project/concern projection fields must not allow downstream stages to remain valid after the source narrative materially changes.
+**Failure/negative behavior:** No title-only equality or stale evidence substitution.
 
 ### GW-FR-017-SOURCE-SIGNOFF-BINDING
+<!-- order-requirement:GW-FR-017-SOURCE-SIGNOFF-BINDING -->
 
-**Required behavior:** sign-off binds the approved package to the exact WorkItem source snapshot that supplied its originating intent, and post-signoff preflight checks that source freshness before productive execution/review.
+**Required behavior:** Approval binds exact SOURCE/PLAN/R3 dependency closure and external signed baseline.
 
-**Acceptance criterion:** a material source change after sign-off produces approval staleness and blocks builder/reviewer work until the package is re-resolved and re-approved through the existing lifecycle.
+**Acceptance criterion:** Identical content under different revisions cannot inherit Approval.
 
-**Failure/negative behavior:** execution must not remain authorized merely because repository authority and PLAN/R3 files are unchanged while the originating source changed.
+**Failure/negative behavior:** No current head or repository path can replace historical SOURCE.
 
 ### GW-FR-018-SOURCE-CONSUMER-CLOSURE
+<!-- order-requirement:GW-FR-018-SOURCE-CONSUMER-CLOSURE -->
 
-**Required behavior:** queue presentation, pre-signoff context resolution, conformance, readiness/sign-off and post-signoff freshness all observe one reconciled current WorkItem source identity and classification.
+**Required behavior:** Queue, stage, R3, sign-off, execution and history use one canonical selected SOURCE.
 
-**Acceptance criterion:** each consumer either uses the current validated source snapshot directly or a Order-signed derivative whose dependency/freshness chain includes that snapshot.
+**Acceptance criterion:** Same WorkItem/role/revision and Project attribution trace across all readers.
 
-**Failure/negative behavior:** no UI, prompt builder, lifecycle resolver, approval validator or execution preflight may maintain an independent parser/source lookup or bypass the source reconciliation/freshness result.
+**Failure/negative behavior:** No second parser or selection writer in shell/daemon/UI.
 
 ### GW-FR-019-SOURCE-CLARIFICATION-DURABILITY
+<!-- order-requirement:GW-FR-019-SOURCE-CLARIFICATION-DURABILITY -->
 
-**Required behavior:** material human clarification of the originating request/P2 intent becomes durable only through the WorkItem source or another canonical project authority before downstream promotion may rely on it.
+**Required behavior:** Material clarification becomes durable only through guarded SOURCE or project authority adoption.
 
-**Acceptance criterion:** after session/provider loss, every material intent fact required to reconstruct the WorkItem is available from durable canonical inputs; transient Run conversation is not the sole owner of changed intent.
+**Acceptance criterion:** Restart reconstructs all accepted intent from canonical sources.
 
-**Failure/negative behavior:** Order must not let a human chat answer silently redefine WorkItem intent for later stages or sign-off while the portable source remains unchanged.
+**Failure/negative behavior:** Chat cannot silently amend SOURCE or grant consent.
 
 ### GW-FR-096-LIFECYCLE-AUTHORITY-DISPOSITION
+<!-- order-requirement:GW-FR-096-LIFECYCLE-AUTHORITY-DISPOSITION -->
 
-**Required behavior:** delivery-schema R2 artifacts must classify every material functional requirement against the existing canonical P3 authority set before downstream design may consume it. The admissible dispositions are `REFERENCE` when an existing canonical requirement applies unchanged, `DELTA` when the WorkItem changes an existing canonical concern, and `LOCAL` when the WorkItem legitimately owns a package-local functional requirement for which no canonical owner already exists.
+**Required behavior:** R2 stores typed LOCAL/REFERENCE/DELTA obligations with stable IDs and selected P3 owners.
 
-**Acceptance criterion:** every current delivery R2 has a nonempty disposition ledger. Give each applicable project owner a separate REFERENCE or DELTA row and resolve its exact key against selected P3 in the resulting project registry under `GW-DOC-CANONICAL-CONTRACTS` §§11 and 37.2. Review the selected sources for applicable obligations missing from the index. A LOCAL row remains private to its WorkItem unless the human explicitly accepts its registration for project reuse. Selecting the file alone does not promote its rows. Preserve the non-overlap check for LOCAL requirements and reject malformed material and shadow `WF-FR-*` references. Preserve historical identities, structural meanings and human decisions.
+**Acceptance criterion:** An unknown key blocks recommendation and command consistently, with or without registration.
 
-**Failure/negative behavior:** a WorkItem must not silently create a parallel permanent requirement namespace for behavior already owned by canonical P3, weaken a referenced higher obligation through a local restatement, or proceed to DESIGN with unresolved product/authority ownership.
+**Failure/negative behavior:** No Markdown ledger/table/heading determines acceptance or permanent adoption.
 
 ### GW-FR-060-PROJECT-LOCAL-WORKITEM-DOCUMENTATION
+<!-- order-requirement:GW-FR-060-PROJECT-LOCAL-WORKITEM-DOCUMENTATION -->
 
-**Required behavior:** every new WorkItem source and its ordinary Order-owned lifecycle Markdown live inside the selected target Git repository under that project's resolved Order documentation root.
+**Required behavior:** Lifecycle SOURCE/R1/R2/DESIGN/PLAN/R3 are installation-local SQLite revisions.
 
-**Acceptance criterion:** cloning/configuring the selected repository makes the WorkItem source and lifecycle Markdown available from repository files without an installation-global WorkItem source directory.
+**Acceptance criterion:** Reopen role/revision after restart without lifecycle files.
 
-**Failure/negative behavior:** Order must not split one WorkItem's originating request into a home-directory/global queue while placing its lifecycle output in the project repository.
+**Failure/negative behavior:** No repository WorkItem root or dual productive storage.
 
 ### GW-FR-061-DETERMINISTIC-WORKITEM-DOCUMENT-LAYOUT
+<!-- order-requirement:GW-FR-061-DETERMINISTIC-WORKITEM-DOCUMENT-LAYOUT -->
 
-**Required behavior:** each new WorkItem owns the deterministic repository-relative directory and standard document names defined by §9, with project selection resolving the root before creation.
+**Required behavior:** WorkItem, role and immutable revision ID select saved content.
 
-**Acceptance criterion:** the WorkItem id deterministically identifies the directory; title edits do not move it; stage agents cannot select arbitrary target paths for Order-owned lifecycle documents.
+**Acceptance criterion:** History and proposed/current content resolve uniquely without filenames.
 
-**Failure/negative behavior:** lifecycle-document placement must not depend on model-chosen filenames, installation-local path preferences, title slugs or filesystem search.
+**Failure/negative behavior:** No title-derived, model-selected or file-layout identity.
 
 ### GW-FR-070-REPOSITORY-LIFECYCLE-DRAFT-REDISCOVERY
+<!-- order-requirement:GW-FR-070-REPOSITORY-LIFECYCLE-DRAFT-REDISCOVERY -->
 
-**Required behavior:** after a valid repository-local Work request is discovered, Order rediscovers lifecycle Markdown only from that WorkItem's deterministic Research/Requirements/Solution-design/Implementation-plan/Readiness paths and exposes present files as repository drafts.
+**Required behavior:** Saved and proposed revisions are distinguishable from human-accepted material.
 
-**Acceptance criterion:** a fresh Order runtime configured for a repository can reopen the durable lifecycle Markdown stored there, while the WorkItem itself still starts at IDEA and must re-run/revalidate the lifecycle before any rediscovered draft becomes conformant/current authority.
+**Acceptance criterion:** Restart reopens drafts without manufacturing stage/Run/Approval.
 
-**Failure/negative behavior:** discovering a lifecycle Markdown file must not fabricate a Run, completion event, conformance result, lifecycle stage, readiness decision, Approval or execution history, and Order must not scan arbitrary repository Markdown to infer lifecycle roles.
+**Failure/negative behavior:** No repository Markdown rediscovery or implicit adoption.
 
 ## 13. Explicit non-goals
 
@@ -454,143 +299,52 @@ This functional extension does not authorize:
 - arbitrary user-defined WorkItem kinds in v1;
 - a generic ticket/backlog system;
 - automatic reconstruction of missing approval/run history from files;
-- automatic/background Git commits, pushes, pull requests or merges; explicit human-triggered documentation commits are governed by `GW-DOC-MARKDOWN-WORKBENCH-V1`;
+- automatic/background Git commits, pushes, pull requests or merges; successor lifecycle Save does not invoke Git, and actual project Git remains separately governed;
 - new post-sign-off implementation/testing/review document types where the current signed task, RunEvent and validation evidence contracts already own the semantics.
 
-## 14. Downstream design obligations
+## 13.1 Downstream implementation boundaries
 
-P4/P5/P6 work following this document must resolve, without changing these functional requirements:
-
-1. exact project-manifest grammar for the repository-relative documentation-root override, the default `docs/order/work-items`, and removal of the installation-global productive WorkItem root;
-2. exact Markdown/front-matter grammar, deterministic WorkItem directory/file paths and source identity/hash contract;
-3. the canonical typed catalog representation and where built-in schemas/templates are packaged;
-4. source scanner/reconciliation effect boundary and persisted projection;
-5. database schema-version consequence and migration from the current DB-created WorkItem model;
-6. source-change invalidation and non-delivery terminal-state contracts for `INVESTIGATION`/`AUDIT`;
-7. HTTP/UI changes that replace raw text fields with resolved catalog/project selections;
-8. source-backed creation so UI-created and externally created WorkItems share one ingestion path;
-9. exact source-to-context projection for pre-signoff OpenCode Runs, including how the pinned schema resolves stage template/instruction content without duplicating stage authority;
-10. source snapshot participation in context hashes/conformance invalidation and resumed-session re-resolution;
-11. source snapshot participation in sign-off material/freshness and V0/V1 post-signoff preflight without forcing raw source bytes into every execution prompt;
-12. one canonical source parser/reconciliation result consumed by UI, context, approval and execution paths rather than parallel source readers;
-13. productive-boundary source revalidation so a source edit while the daemon is running is observed without requiring a watcher/full queue scan;
-14. durable adoption path for material interactive clarification of originating intent;
-15. tests proving fresh-install repository discovery, deterministic lifecycle-draft rediscovery without fabricated runtime state, reinstall preservation, duplicate/invalid/misplaced/changed/missing-source behavior, exact R1 source projection, context invalidation on source change, approval staleness after source change, mid-daemon source-edit detection, material-clarification restartability and no DB-only/source-bypass path;
-16. one bounded migration from the current external WorkItem-source root into deterministic project-local `work-request.md` paths without creating a second productive source path.
+The P4/P6 implementation must use one typed schema/codec, immutable SQL content and selected heads, one SOURCE-to-stage consumer chain, human-owned decisions and one guarded Save. Verify four kinds, conflict/restart, exact signed history, clean cutover and early Investigation/Audit terminal paths. Retire predecessor discovery after its last independent consumer, without replacing it with another queue source.
 
 ## 14. WorkItem title and active-queue management
 
 ### 14.1 Direct title edit
 
-The WorkItem source H1 remains the sole canonical human-readable title.
+The selected SOURCE title is the only meaning owner. Edit title produces one guarded replacement SOURCE revision and preserves other fields. An H1 in Markdown narrative has no machine identity meaning.
 
-The WorkItem header may offer **Edit title** without forcing the operator to locate/edit the H1 manually. That interaction is only a convenience mutation over the same source owner:
+### 14.2 Archive/restore
 
-- it requires the current source SHA-256;
-- Order rewrites only the canonical H1 line through the source core owner;
-- every other source byte remains unchanged;
-- the resulting source is parsed/read-back/hash-verified through the normal source-write boundary;
-- title change follows the existing source-change lifecycle reaction; it does not create a second title field/owner;
-- it is unavailable in `EXECUTION`, `AWAITING_ACCEPTANCE` and `COMPLETE`, matching direct source editing.
-
-### 14.2 Remove from active work / restore
-
-Removing a WorkItem from the active queue means **archive**, not deletion.
-
-Archive state is repository-native but semantically separate from the Work request/lifecycle Markdown. Each WorkItem owns one optional deterministic marker:
-
-```text
-<workItems.root>/<WorkItemId>/.order-archived
-```
-
-When present, the file bytes are exactly:
-
-```text
-archived
-```
-
-with one trailing LF.
-
-The marker owns only active-queue membership. It contains no title, lifecycle stage, outcome, reason, timestamp or other duplicated WorkItem semantics.
-
-Archive/restore:
-
-- follows the exact command-admission and settlement contract in `GW-DOC-CANONICAL-CONTRACTS` §34.3;
-- does not delete source/lifecycle Markdown, Runs, evidence, approvals or history;
-- does not change lifecycle stage/status/outcome;
-- does not change source/lifecycle artifact hashes;
-- is discovered with the repository on a fresh installation;
-- is visible through an explicit **Show archived** queue view;
-- restore removes the marker and returns the same WorkItem identity to the active queue.
-
-A completed WorkItem may be archived/restored because the marker does not modify its signed source/artifact bytes.
-
-Archive-marker creation/deletion participates in the existing WorkItem Git-status/Git-save surface so the operator can make the visibility choice durable in project history without committing unrelated repository changes.
+Archive is the existing SQLite WorkItem visibility flag, never deletion or a phase outcome. Show archived reopens the same WorkItem after restart. It neither rewrites history nor creates a repository marker.
 
 ### GW-FR-077-DIRECT-WORKITEM-TITLE-EDIT
+<!-- order-requirement:GW-FR-077-DIRECT-WORKITEM-TITLE-EDIT -->
 
-**Required behavior:** Edit title mutates only the canonical Work request H1 through the source owner using expected-hash protection.
-
-**Acceptance criterion:** the WorkItem/header title and source H1 remain one authority and normal source freshness/lifecycle reactions occur after the edit.
-
-**Failure/negative behavior:** no independent title field, browser-only override or source-bypassing rename store is permitted.
+**Required behavior:** edit title using one guarded SOURCE revision.
+**Acceptance criterion:** restart preserves the selected title and earlier revisions; stale Save refuses.
+**Failure/negative behavior:** no repository H1 edit or independent title writer.
 
 ### GW-FR-078-PORTABLE-WORKITEM-ARCHIVE
+<!-- order-requirement:GW-FR-078-PORTABLE-WORKITEM-ARCHIVE -->
 
-**Required behavior:** remove/restore active work is a repository-native archive-marker operation over the same stable WorkItem identity.
+**Required behavior:** archive/restore active work using the existing WorkItem archive flag.
+**Acceptance criterion:** identity, history and restart persistence survive either action.
+**Failure/negative behavior:** no deletion, new lifecycle state or repository marker.
 
-**Acceptance criterion:** archived work disappears from the default active queue, remains recoverable through Show archived, survives clone/reinstallation when committed, and leaves source/lifecycle/history bytes intact.
+## 15. Human-authored SOURCE and controlled metadata
 
-**Failure/negative behavior:** removal must not delete the WorkItem, use an installation-local hide flag, rewrite signed Markdown, or introduce a second lifecycle/status value.
-
-
-
-## 15. Human-authored WorkItem body and system-owned metadata
-
-The portable WorkItem source remains one canonical repository file, but its content has two distinct authoring responsibilities:
-
-1. the machine-readable metadata envelope identifies/classifies the WorkItem;
-2. the Markdown body contains the human-authored title and originating request/observation/question/audit instruction.
-
-Normal Order authoring must respect that ownership boundary.
-
-### 15.1 System-owned metadata in normal authoring
-
-The metadata concepts in §5 are portable repository authority, but they are **system-owned during ordinary Order UI authoring**.
-
-Order derives them from controlled project/kind/schema/concern/remediation choices and preserves them while the operator edits narrative content. The normal Markdown editor must not require an operator to understand or directly edit:
-
-- `formatVersion`;
-- WorkItem id;
-- project id;
-- concern ids;
-- schema id;
-- `derivedFromWorkItemId`.
-
-Repository authors outside Order may still edit the canonical file directly. Such edits remain subject to the same parser, validation, reconciliation and freshness rules; Order does not create a second hidden metadata authority.
-
-### 15.2 Human-authored body
-
-The WorkItem source body beginning with its H1 is the normal human-authored surface.
-
-Order may provide dedicated controls for metadata-owned choices and title editing, but body authoring must remain ordinary Markdown and must round-trip without unrelated normalization.
-
-Saving a body edit must preserve the current validated metadata envelope byte-for-byte unless the same explicit operator action also changes a metadata-owned choice through its canonical controlled interaction.
-
-The reconstituted repository file remains the one canonical WorkItem source and its complete bytes remain available for exact inspection.
+One canonical typed SOURCE carries system-owned ID, project, schema, concerns and immutable origin alongside operator-authored title and exact Markdown request. Normal editing emphasizes the human body; technical inspection can show the complete admitted SOURCE. A body Save preserves metadata absent a separately authorized controlled change; historical revisions remain immutable.
 
 ### GW-FR-087-WORKITEM-AUTHORING-OWNERSHIP
+<!-- order-requirement:GW-FR-087-WORKITEM-AUTHORING-OWNERSHIP -->
 
-**Required behavior:** normal Order authoring separates system-owned WorkItem metadata controls from the human-authored Markdown title/body while persisting one canonical portable source file.
-
-**Acceptance criterion:** operators can author the WorkItem narrative without editing machine metadata, and controlled project/schema/concern/lineage choices still deterministically produce the canonical metadata envelope.
-
-**Failure/negative behavior:** the browser must not create a second metadata store/authority, make machine identifiers ordinary free-text authoring fields, or hide metadata mutations from the resulting canonical repository file.
+**Required behavior:** keep system-controlled fields distinct from human Markdown while persisting one canonical SOURCE.
+**Acceptance criterion:** the operator edits narrative without changing process identifiers; controlled metadata changes are explicit.
+**Failure/negative behavior:** no browser-only metadata store or free-text process keys.
 
 ### GW-FR-088-WORKITEM-METADATA-PRESERVATION
+<!-- order-requirement:GW-FR-088-WORKITEM-METADATA-PRESERVATION -->
 
-**Required behavior:** saving a narrative/body edit preserves the current validated WorkItem metadata envelope unless an explicit canonical metadata-owning action is part of the same mutation.
+**Required behavior:** narrative Save preserves current SOURCE identity and metadata except explicit permitted changes.
+**Acceptance criterion:** same metadata and intended new text read back in a new immutable revision.
+**Failure/negative behavior:** prose edits cannot regenerate WorkItem ID or remap Project.
 
-**Acceptance criterion:** editing body prose changes only the intended human-authored source region; exact-file inspection after save shows the same metadata bytes and the edited body in the single canonical source.
-
-**Failure/negative behavior:** body editing must not regenerate, reorder, normalize or silently mutate metadata, and system-owned metadata must not disappear from the portable repository source.

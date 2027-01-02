@@ -2,7 +2,7 @@
 
 **Status:** Binding design standard
 **Canonical concern ID:** `GW-DOC-PROJECT-GOVERNANCE-INTEGRATION`  
-**Versioned concern ID:** `GW-DOC-PROJECT-GOVERNANCE-INTEGRATION-V1`  
+**Versioned concern ID:** `GW-DOC-PROJECT-GOVERNANCE-INTEGRATION-V2`  
 
 ## 1. Principle
 
@@ -220,6 +220,7 @@ A project may therefore use Order defaults where it is silent and preserve stric
 ## 13. Productive provider authority boundary
 
 ### GW-FR-099-PRODUCTIVE-PROVIDER-WORKSPACE-CONTAINMENT
+<!-- order-requirement:GW-FR-099-PRODUCTIVE-PROVIDER-WORKSPACE-CONTAINMENT -->
 
 **Required behavior:** every productive OpenCode Run operates inside a deterministic Order-admitted provider workspace whose internal file population is limited to project material for that Run; ambient ignored dependency/build/cache/install material from the user's physical repository must not become provider-visible merely because it exists below the repository root.
 
@@ -228,6 +229,7 @@ A project may therefore use Order defaults where it is silent and preserve stric
 **Failure/negative behavior:** Order must not solve this requirement by hard-coding node_modules, .venv, dist, target, vendor or another ecosystem-specific directory list. The boundary is repository/project material, not a package-manager blacklist.
 
 ### GW-FR-100-COMPLETE-REPOSITORY-INSTRUCTION-CLOSURE
+<!-- order-requirement:GW-FR-100-COMPLETE-REPOSITORY-INSTRUCTION-CLOSURE -->
 
 **Required behavior:** before productive provider admission, every AGENTS.md that can be activated by an internal provider read in the admitted workspace is known to Order and resolves through the canonical P1 authority mechanism with exact bytes.
 
@@ -236,6 +238,7 @@ A project may therefore use Order defaults where it is silent and preserve stric
 **Failure/negative behavior:** Order must not silently ignore a provider-visible project AGENTS.md, treat filesystem proximity/order as authority precedence, auto-promote an instruction file into P1, or accept an instruction merely because OpenCode would have loaded it.
 
 ### GW-FR-101-PRODUCTIVE-OPENCODE-PATH-CONSISTENCY
+<!-- order-requirement:GW-FR-101-PRODUCTIVE-OPENCODE-PATH-CONSISTENCY -->
 
 **Required behavior:** the same workspace/instruction admission law applies to every productive OpenCode role: Research, Requirements, Solution design, Implementation plan and Readiness review STAGE Runs, plus Builder, Reviewer and Remediator execution Runs.
 
@@ -244,6 +247,7 @@ A project may therefore use Order defaults where it is silent and preserve stric
 **Failure/negative behavior:** passing the Research path alone is insufficient certification.
 
 ### GW-FR-102-FAILURE-ORIGIN-CLASSIFICATION
+<!-- order-requirement:GW-FR-102-FAILURE-ORIGIN-CLASSIFICATION -->
 
 **Required behavior:** Order classifies a failure according to the boundary that actually failed.
 
@@ -258,6 +262,7 @@ At minimum:
 **Failure/negative behavior:** an exception thrown by a function located in opencode.ts is not sufficient evidence that the provider failed.
 
 ### GW-FR-103-OPENCODE-INTEGRATION-CERTIFICATION-COVERAGE
+<!-- order-requirement:GW-FR-103-OPENCODE-INTEGRATION-CERTIFICATION-COVERAGE -->
 
 **Required behavior:** the productive OpenCode boundary preserves the admitted installed-workspace permissions and instruction isolation for every productive role.
 
@@ -266,6 +271,7 @@ At minimum:
 **Failure/negative behavior:** a minimal fixture or a passing check must not be reported as proof of installed-workspace behavior it did not exercise.
 
 ### GW-FR-104-STAGE-WORKSPACE-FRESHNESS
+<!-- order-requirement:GW-FR-104-STAGE-WORKSPACE-FRESHNESS -->
 
 **Required behavior:** an interactive STAGE provider session is bound to the exact admitted repository snapshot and resolved canonical context from which it started.
 
@@ -275,6 +281,7 @@ At minimum:
 
 
 ### GW-FR-105-PRODUCTIVE-MODEL-CONTEXT-AUTHORITY-CLOSURE
+<!-- order-requirement:GW-FR-105-PRODUCTIVE-MODEL-CONTEXT-AUTHORITY-CLOSURE -->
 
 **Required behavior:** before productive inference, Order can classify every semantic/capability source that may influence the agent as either:
 

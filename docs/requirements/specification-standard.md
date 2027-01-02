@@ -2,7 +2,7 @@
 
 **Status:** Binding design standard
 **Canonical concern ID:** `GW-DOC-SPECIFICATION-STANDARD`  
-**Versioned concern ID:** `GW-DOC-SPECIFICATION-STANDARD-V2`  
+**Versioned concern ID:** `GW-DOC-SPECIFICATION-STANDARD-V3`  
 
 ## 1. Purpose
 
@@ -37,7 +37,7 @@ Required:
 - package revision;
 - artifact references;
 - authoring/review provenance;
-- for source-backed work, the exact current originating WorkItem source identity/snapshot required by `GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM`.
+- for successor SQLite work, the selected immutable SOURCE identity required by `GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM`; the legacy source snapshot remains the pre-cutover installed runtime's input.
 
 ### S2 — Proven problem or requested outcome
 
@@ -186,6 +186,7 @@ The readiness record identifies the reviewed package. In the conversational deli
 Use `GW-DOC-CANONICAL-CONTRACTS` for versioned structure and admission, `GW-DOC-LIFECYCLE-CONTEXT` for assessment and `GW-DOC-WORK-LIFECYCLE` for human readiness and Return.
 
 ### GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW
+<!-- order-requirement:GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW -->
 
 **Required behavior:** readiness review covers the complete P1-P7 authority topology, including canonical-owner uniqueness, WorkItem requirement dispositions, lifecycle-document completeness/currentness and bidirectional traceability. The stage assessment supports the human's decision under `GW-DOC-WORK-LIFECYCLE`.
 
