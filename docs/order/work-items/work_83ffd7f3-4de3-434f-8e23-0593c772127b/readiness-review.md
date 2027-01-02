@@ -3,13 +3,13 @@
 
 ## Readiness verdict
 
-**Implementation withheld.** This author-prepared review records the corrected planning package and its remaining admission conditions. It carries no independent reviewer attestation, human decision or execution grant.
+**Implementation withheld; authority text published, acceptance still pending.** Prospective P2–P6 target editions were published on `release/v0.6.0` at `b45bdf70f9460a958f59c2f003d5ba006aa75c9a` with 112 selected P3 markers and exact retained predecessor editions. This record remains author-prepared and has **no independent R3 attestation, persisted human R2/Readiness decision, legacy-runtime signability proof or executable Approval**. The technical A0 source-level review is complete; it does not grant those separate decisions.
 
 ## Findings
 
-1. **Authority adoption.** The [design](solution-design.md#decisions-required-before-implementation) specifies the proposed replacement. Current P2–P6 still require repository-backed behavior. Implementing against those editions would violate selected authority. A1–A3 require explicit adoption at the named owners.
-2. **Verification authority.** The [proof map](implementation-plan.md#verification-contract) identifies four unregistered targets and the [affected test consumers](implementation-plan.md#expected-production-and-testvalidation-surface). Existing conversion assertions cannot establish clean cutover. Delivery requires authorized checks and matching manifest entries before task admission.
-3. **Consent and scope.** The [request](work-request.md#constraintsnon-goals) covers documentation. R2 acceptance, independent review of the adopted package and a human delivery decision are absent. A4 withholds delegation. No absence of reviewer findings can substitute for consent.
+1. **Authority-edition publication.** The existing [DESIGN ownership set](solution-design.md#decisions-required-before-implementation) is represented in the published current P2–P6 successor editions. Their retained versioned predecessors preserve the installed Git-native runtime's pre-cutover signing authority. **Human R2 acceptance and actual installed legacy-runtime baseline/signoff compatibility are still unproved.** Git publication alone is not a human lifecycle decision.
+2. **Verification authority.** The [proof map](implementation-plan.md#verification-contract) identifies four previously proposed but still unregistered targets and the [affected test consumers](implementation-plan.md#expected-production-and-testvalidation-surface). Existing conversion assertions cannot establish clean cutover. Delivery requires authorized checks and matching manifest entries before task admission.
+3. **Consent and scope.** The [request](work-request.md#constraintsnon-goals) covers design/planning only. The separate delivery WorkItem, human R2 acceptance, independent review of the exact selected adopted package, sign-off and executed proof binding are not supplied by the Git documents. A4 continues to withhold delegation. No absence of reviewer findings can substitute for consent.
 
 ## Authority topology review
 
@@ -29,23 +29,23 @@ I9 verifies the integrated candidate against all rows. None of I1–I9 is delega
 
 ## Lifecycle package completeness
 
-The reviewed WorkItem is `work_83ffd7f3-4de3-434f-8e23-0593c772127b`. These Git blob identities pinpoint its five inputs under the current document format. A changed input requires fresh review.
+The reviewed WorkItem is `work_83ffd7f3-4de3-434f-8e23-0593c772127b`. These Git blob identities identify its current five WorkItem inputs for **author-prepared context only**; none is a persisted R3 selection or independent human decision. A changed input requires the actual reviewing authority to re-resolve the complete package.
 
 | Input | Blob |
 |---|---|
 | [SOURCE](work-request.md) | `549c3959de693cfe3496c0b3273a6184d87c5b9b` |
-| [R1](research.md) | `8003b1ca64a06aaff8e6af8ad00b59166de0a29d` |
-| [R2](requirements.md) | `f0100f377346f6dca4101bcfa042eb2cd29ac7b1` |
-| [DESIGN](solution-design.md) | `6159902deaac443344d9911cebfd46b6e705441f` |
-| [PLAN](implementation-plan.md) | `8f62b654e03a186371a47d132345c4c8bead6c0e` |
+| [R1](research.md) | `121d630bdefc08be763101d20f89cfcae451ae36` |
+| [R2](requirements.md) | `4838d52c35a38dcb4e52df6a07853cc82d0e2cce` |
+| [DESIGN](solution-design.md) | `a386db408eaade6fcf8ef844b6e8d1ee47e6f953` |
+| [PLAN](implementation-plan.md) | `981ffa422af3787c8df728bf9b597755e3a78f7f` |
 
 ## Open decision/conflict ledger
 
-The [research conclusions](research.md#unresolved-facts), editor assignment, cutover policy and hash projection leave no choice of storage, editor, correction policy or signing algorithm to the implementer. The outstanding findings require upstream action. Rejection of a proposed decision returns it to its owner.
+R1, R2, SD01–SD13 and the published versioned P2–P6 target leave no implementation-worker choice of storage, editor, correction policy or signing algorithm. Outstanding matters are **external acceptance, real legacy-runtime signing compatibility and independently authorized changed-behavior proof**, not permission to invent architecture, tests, criteria or an implementation task. A failed authority/signoff check returns to its actual owner.
 
 ## Evidence
 
-The [research record](research.md#affected-producerconsumer-path) identifies source-level evidence at `9a5beddca286372eee04537263ef61ace634e110`. The selected manifest at that revision supplies the current authority and gate names. No candidate behavior, restore, browser reproduction or independent execution has been certified.
+The [research record](research.md#affected-producerconsumer-path) traces unchanged production code at `3241995695e16926f8483b6844e3aff4caef7b86`. The current manifest at `b45bdf70` selects versioned P2–P6 and the same existing verification catalog; four proposed SQLite gate names remain absent. The A0 design audit is complete; no future candidate behavior, restore, browser timing or independent execution has been certified.
 
 ## Adversarial findings
 
@@ -53,7 +53,7 @@ A same-text replacement can have a new dependency graph. The proposed hash binds
 
 | planTaskId pair | shared mutation/contract/effect or verification coupling | safe-overlap evidence |
 |---|---|---|
-| None | The [specialist assignments](implementation-plan.md#assignment-and-file-custody) operate inside one prospective candidate. | No separate candidate can run in parallel. Internal overlap requires disjoint grants and stable inputs under the [execution waves](implementation-plan.md#execution-waves). |
+| None | The [bounded code-domain delegation](implementation-plan.md#context-and-handoff) operates inside one prospective cumulative candidate; old S1–S8 roster is retired. | No separate candidate can run in parallel. Internal overlap requires settled inputs and exclusive disjoint paths under the I1–I9 handoffs. |
 
 | planTaskId dependency | real prerequisite | no candidate-byte transfer? |
 |---|---|---|
@@ -61,4 +61,4 @@ A same-text replacement can have a new dependency graph. The proposed hash binds
 
 ## Exact defective layer/return stage when not ready
 
-Delivery requires explicit scope at SOURCE, acceptance at R2, adoption of the P4–P6 changes at DESIGN and registered proof bindings at PLAN. Obtain independent R3 on that package before sign-off. This record does not issue a Return or select a phase.
+The prospective P2–P6 editions are in Git, not a signed delivery package. Before implementation, obtain the **actual human R2 decision, independent R3 on current accepted inputs, authorized existing or specifically approved proof oracles and a separate nonempty Git-native delivery PLAN**. Prove legacy GET signoff-package/artifacts at the exact transitional baseline before human sign-off; then verify post-Approval task reconstruction before any Builder Run. An unknown runtime or missing gate is BLOCKED at A4, not a waiver. This record does not issue a Return, Advance or Approval.
