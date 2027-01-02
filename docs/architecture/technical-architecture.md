@@ -930,7 +930,9 @@ GW-TR-036 (repository WorkItem docs), GW-TR-037 (document Git persistence), GW-T
 
 ### 30.17 Offline backup and restore
 
-The existing CLI supplies exactly: order backup --destination <new-absolute-bundle-directory> and order restore --bundle <absolute-bundle-directory> --state-root <new-absolute-state-root>. These are offline operator actions, not a service. Verify stopped writer and existing process/state-root custody, private canonical nonoverlapping paths, no symlinks and no uncertain external intent before accessing state. The existing SQLite snapshot mechanism captures committed WAL transactions; existing evidence, Git, account/configuration and Order-source custodians collect exact referenced material and actual Git objects/commits. One immutable inventory records source identity, version, safe members and readback SHA-256, without becoming productive authority. Restore to a newly empty private root only; prove entire bundle, SQLite/schema/foreign keys, lifecycle content/dependencies, Approval/PLAN/task/RunEvent/evidence, Project association and external objects before enabling use. On missing, corrupt, foreign or incomplete proof, refuse without activating an empty replacement, replaying human consent or touching originals. The operator explicitly chooses and starts the verified root. No cloud sync, migration framework, separate daemon, implicit switch or second state model.
+The existing CLI exposes only `order backup --destination <new-absolute-bundle-directory>` and `order restore --bundle <absolute-bundle-directory> --state-root <new-absolute-state-root>`. Reuse the existing process/state-root, SQLite, evidence, Git, account/configuration and Order-byte owners; no additional service. Both operations require exclusive stopped-writer proof, private canonical nonoverlapping paths, no symlinks and settled or fully evidenced external intents. SQLite backup captures committed WAL; one immutable inventory hashes each retained member and binds original state root, Project/root, Order edition and signed material identities.
+
+**Isolated signed Git evidence:** At backup enumerate each committed project Git commit/path/digest required by selected or historical Approval, signed material, candidate proof or retained external intent. Retain the actual commit/tree/blob closure (including commits no longer reachable from branch tips) in a private Project-identity-keyed Git evidence object store or verified Git bundle; ref tips, recorded OIDs and copied text alone are insufficient. Restore into a private **read-only historical Git object store under the new state root**. Using the existing Git shell, independently prove original `commit:path` bytes/digests and commit identity against the inventory, together with SQLite/schema/foreign keys, immutable SOURCE/edges, Approval/PLAN/tasks/RunEvents, evidence and Order material. These retained objects are **historical evidence, not a newly registered Git Project or another WorkItem authority**. For historical signed reads, the existing immutable-artifact byte reader may use that verified object store by original Project/root, commit and path when the original checkout is missing; it must not silently substitute it for current Git inspection, project authority, provider work, candidate checkout or new execution. Productive work still requires a separately valid configured repository and current signed baseline. Restore never edits an original Git repo, infers human consent, imports predecessor WorkItems or switches service automatically. Missing/foreign/corrupt required object or source identity fails closed with the target root unactivated and original untouched; operator explicitly selects/starts only a fully proved root.
 
 ### 30.18 Release and acceptance
 
@@ -1381,9 +1383,9 @@ The design preserves one canonical configuration/runtime ownership path rather t
 The Settings/configuration path has four architectural ownership requirements:
 
 1. `config.json` is changed only through the canonical shell configuration owner and activated as one coherent daemon runtime snapshot.
-2. repository identity/document-root information is exposed through one canonical installation-level projection rather than a second registry.
+2. configured Git repository/Project identity is exposed through one canonical installation-level projection; lifecycle content and heads remain installation-local SQLite, not a document-root setting.
 3. OpenCode account mechanics remain owned by the existing OpenCode account boundary while Settings provides the complete management surface.
-4. WorkItem Source authoring preserves the human/system metadata boundary and complete-file conflict protection.
+4. WorkItem SOURCE authoring preserves human/system field ownership and exact selected-revision conflict protection.
 
 These are owner-boundary requirements. UI composition must not introduce independent state or file-write paths.
 
@@ -1403,7 +1405,7 @@ A new cohesive daemon settings owner (for example `src/daemon/settings.ts`) comp
 
 The daemon does **not** mutate `CoordinatorRuntime.config`. Instead, the process-level daemon composition owns one replaceable reference to an otherwise immutable `CoordinatorRuntime`.
 
-All request handlers obtain the current runtime through that process-level owner. Configuration activation builds a candidate runtime, proves/reconciles it, persists the config and swaps the runtime reference only after the candidate is trustworthy.
+All request handlers obtain the current runtime through that process-level owner. Configuration activation builds a candidate runtime, verifies configured Project identity and existing selected SQLite SOURCE associations without rewriting revisions, persists config, then swaps the runtime reference after proof.
 
 The swap is serialized with all settings mutations and scheduler ownership. No request may observe a half-updated config/runtime pair.
 
@@ -1419,7 +1421,7 @@ At minimum, reconfiguration is blocked while:
 - any Run is `RUNNING` or `WAITING_FOR_INPUT`;
 - an OpenCode account login attempt is active;
 - an OpenCode account mutation is active;
-- another settings activation/document-root migration is active.
+- another settings activation is active.
 
 The blocker computation is owned once in the daemon and reused by readiness/settings responses. UI must not reimplement it.
 
@@ -1427,14 +1429,15 @@ The blocker computation is owned once in the daemon and reused by readiness/sett
 
 `src/shell/project.ts` continues to prove exact Git roots and validated project manifests.
 
-The manifest shell delegates non-mutating structural WorkItem-root containment to `src/shell/work-item-source.ts` through the single `assertWorkItemsDirectory` import. That filesystem owner proves every existing directory component and rejects dangling or intermediate symbolic links; absent directories remain valid until explicitly created. Manifest observation does not require productive authority material to be present. The daemon settings owner derives `ConnectedRepositoryState` directly from:
+The project shell validates exact configured Git roots and manifests without importing the WorkItem file-directory owner (`assertWorkItemsDirectory` is predecessor-only). Retire its WorkItem-specific call while retaining independent manifest, Git-root, project-authority and security checks. The Settings projection is:
 
 ```text
 OrderConfig.repositoryRoots
   -> loadConfiguredProjects()
-  -> exact repository root + validated ProjectManifest
-  -> effective workItems.root
+  -> exact Git repository root + validated ProjectManifest
 ```
+
+No `workItemsRoot`, `WORKITEM_ROOT_INVALID` or lifecycle-file path is productive. Queue visibility is a separate existing SQLite WorkItem/selected SOURCE projection filtered by configured Project/root. Neither a clone nor a filesystem scan creates a WorkItem.
 
 No repository registry/database table is added. The **only** installation Project set is the currently configured `OrderConfig.repositoryRoots` resolved by `loadConfiguredProjects()` and the existing `ConnectedRepositoryState` READY/ATTENTION projection. `GET /api/projects` returns validated manifests for that configured set. Effective workflow prompt/skill/method choices and productive default/assignment models must resolve against the exact admitted WorkItem `projectId` and the Project-scoped Settings configuration; the shared skill/prompt catalog and provider model catalog do not create cross-Project choices. No source checkout becomes an internal Order Project. A Project with no concerns still admits Project-wide settings; unknown/unregistered/ATTENTION Projects cannot become new effective settings targets. The daemon and UI use the one installed registry and one pure effective-setting selector, not a product-name fallback, source manifest guess, browser registry or duplicate matching rule.
 
@@ -1522,13 +1525,13 @@ src/core/contracts.ts
   canonical Settings/readiness/source-authoring schemas
 
 src/core/work-item-source.ts
-  pure source body projection/recomposition
+  pure typed SOURCE classification and exact human Markdown-field preservation
 
 src/shell/config.ts
   config read/hash/atomic write effects
 
 src/shell/project*.ts
-  exact repository/project-manifest and document-root migration effects
+  exact repository Git-root, Project-manifest and independent authority checks; no WorkItem document-root migration
 
 src/shell/opencode.ts
   OpenCode provider/account effects
@@ -1540,7 +1543,7 @@ src/daemon/opencode-account.ts
   account composition
 
 src/daemon/work-item-source.ts
-  source query/body-save composition
+  selected typed SOURCE/WorkItem query and guarded expected-revision Save composition
 
 src/daemon/server.ts
   authenticated HTTP transport only
@@ -1558,10 +1561,10 @@ The Settings implementation preserves these boundary obligations:
 - connect/disconnect repository visibility with historical DB retention;
 - active-run/account-login blockers;
 - model preflight failure leaves config/runtime unchanged;
-- document-root migration success, conflict, rollback and unrelated-manifest preservation;
+- configured repository/Project identity without WorkItem document-root migration, preserving independent manifest/configuration bytes;
 - readiness blocker combinations;
-- full-source body projection/recomposition preserving metadata bytes exactly;
-- stale body-save conflict after external metadata/body edit;
+- selected SOURCE/WorkItem view projection preserving controlled metadata and exact human Markdown field;
+- stale expected-SOURCE-revision Save refusal after another metadata/body edit, preserving the unsaved draft;
 - retained account upgrade and missing-account readiness;
 - no second config writer/repository registry/source parser.
 
@@ -1579,7 +1582,7 @@ The Settings implementation preserves these boundary obligations:
 
 **Required behavior:** connected repositories and productive readiness are canonical daemon projections derived from config/project/account/model owners. Productive OpenCode trust/admission follows `GW-DOC-OPENCODE-INTEGRATION-V1`: exact Order authority is closed separately from explicitly selected trusted integration context.
 
-**Acceptance criterion:** browser Settings can render repository/document-root/account/model/readiness state without reconstructing it from unrelated APIs. A selected usable OpenCode Console account is a valid trusted integration input; its provider-native Library/MCP semantics are not a separate readiness blocker.
+**Acceptance criterion:** browser Settings can render repository/account/Project model/readiness state without a WorkItem document-root field or duplicate registry. A selected usable OpenCode Console account is a valid trusted integration input; its provider-native Library/MCP semantics are not a separate readiness blocker.
 
 **Failure/negative behavior:** no settings database, browser readiness policy, duplicate repository registry or browser-owned provider-instruction inference is permitted.
 
@@ -1593,20 +1596,19 @@ The Settings implementation preserves these boundary obligations:
 
 #### GW-TR-061-ATOMIC-DOCUMENT-ROOT-MIGRATION
 
-**Required behavior:** repository document-root changes preserve governed bytes/identities and manifest authority through one bounded atomic/rollback-capable shell operation.
+**Successor disposition:** the former WorkItem document-root migration is retired; this identifier remains for historical traceability under the separately retained V4 edition. Configured Project/Git roots keep their existing independent Settings owner, while selected WorkItem SOURCE and history stay in SQLite.
 
-**Acceptance criterion:** success leaves one productive root, matching validated manifest, matching persisted current source paths and rediscovered current lifecycle drafts; failure leaves the old root authoritative.
+**Acceptance criterion:** the successor exposes no WorkItem-root setting, migration endpoint, repository file reconciliation or clone-discovered queue.
 
-**Failure/negative behavior:** path-only edits, dual productive roots, whole-manifest semantic rewrites or orphaned WorkItems are prohibited.
+**Failure/negative behavior:** no converter, dual writer, file-root redirect, orphaned WorkItem or destructive migration.
 
 #### GW-TR-062-WORKITEM-BODY-AUTHORING-CORE
 
-**Required behavior:** core source parsing owns body projection/recomposition while the shell continues to persist complete exact source bytes.
+**Required behavior:** the existing pure SOURCE owner validates canonical typed SOURCE and preserves exact human Markdown; the SQLite shell saves immutable content through guarded expected-revision selection.
 
-**Acceptance criterion:** normal Source editing can save body-only changes with complete-file expected-hash protection and unchanged metadata bytes.
+**Acceptance criterion:** title/narrative changes retain controlled metadata and historical revisions; stale edits refuse without losing the browser draft.
 
-**Failure/negative behavior:** browser metadata parsing/recomposition or a second body/source persistence path is prohibited.
-
+**Failure/negative behavior:** no repository Markdown recomposition, file-hash Save, browser metadata parser or second SOURCE writer.
 
 ### 34.13 Configuration-capable daemon startup and installer continuity
 

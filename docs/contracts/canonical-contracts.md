@@ -110,16 +110,30 @@ Exact repository-file identity passes the exact file bytes to `sha256Hex`. Canon
 
 ## 4. WorkItem
 
-Existing WorkStage, WorkStatus and WorkOutcome enums, human phase/terminal rules, Run and WorkItemDecision streams remain unchanged. The stable WorkItem ID, creation/initial origin and immutable remediation parent are never repurposed. One current WorkItem row retains phase/status/outcome, archive visibility and registered Project association/root. The latter is a derived projection of **selected SOURCE** and changes only by the guarded unprogressed IDEA/no-STAGE-Run correction in §31. No independent mutable title, kind/schema, concern or source-path field is canonical: title, kind/schema, concerns, linked parent and human request are read from the exact selected immutable SOURCE. The Workbench may render a read-only joined projection; that projection is not a second persisted or writable semantic owner.
+The successor retains the existing one `WorkItem` domain/API schema, now as a **read-only joined projection** of the existing WorkItem row, the selected `SOURCE` head and its validated canonical `SourceContent` (§31). No new DTO or stored copy of title/kind/concerns/originating intent exists:
 
-Invariants: stage COMPLETE iff status COMPLETE; terminal outcome iff COMPLETE; sign-off alone moves the WorkItem to EXECUTION; WAITING_FOR_INPUT stays a Run status; active/reached/historical projection is pure from existing streams. Archive changes queue visibility only and never deletes or changes revisions/Approval. The legacy source-projection format, including file path/hash and marker archive, remains valid **only** under retained V4 for the installed pre-cutover runtime.
+~~~ts
+type WorkItem = Readonly<{
+  id: WorkItemId;
+  projectId: ProjectId; repositoryRoot: AbsoluteDirectoryPath;
+  origin: string; stage: WorkStage; status: WorkStatus;
+  outcome: WorkOutcome | null; archived: boolean; createdAt: IsoDateTime;
+  sourceRevisionId: ArtifactRefId;
+  title: WorkItemTitle; schemaId: WorkItemSchemaId;
+  concernIds: readonly ConcernId[]; derivedFromWorkItemId: WorkItemId | null;
+}>;
+~~~
+
+`id`, original `origin`, stage/status/outcome, archive and creation time come from the existing `workItems` row; `projectId`/repositoryRoot are its guarded association and must resolve to the **exact** selected SOURCE project and configured historical/current Project-root identity. `sourceRevisionId` is the existing `lifecycleHeads(SOURCE)` artifact ID. Title, schemaId, concerns and optional remediation parent derive **only** from that selected immutable SOURCE content, with omission mapped to null in the read projection; no independent table/update maintains them. The old `sourcePath` and `sourceSha256` WorkItem API fields disappear: callers use `sourceRevisionId` for selection/currentness and the matching ArtifactRef.sha256 for the content digest. `Approval.sourceSha256` remains the existing signed digest, verified against the approved SOURCE revision, not an extra WorkItem field.
+
+`GET /api/work-items` and exact `GET /api/work-items/:id` share this one closed shape. At the pure core/daemon read boundary, join the selected role head and validate content schema, SHA, WorkItem/role/Project equality, remediation parent and historical access; failure refuses the affected read rather than returning a fabricated empty item or extracting metadata from the repository. Queue filters the existing archive flag and configured Project/root; historical inspection retains original immutable SOURCE Project attribution. The Workbench consumes these derived fields without computing its own meaning. Retain existing WorkStage/WorkStatus/WorkOutcome, Run/WorkItemDecision/Approval/task/terminal rules: selected saved content alone never asserts consent, completion or reached history.
 
 ## 5. ArtifactRef
 
 The one closed P6 ArtifactRef union has three mutually exclusive origin variants. All share existing ArtifactRefId, WorkItemId, role and SHA-256 identity:
 
 1. **LIFECYCLE:** role SOURCE, R1, R2, DESIGN, PLAN or R3, with no repositoryPath, gitCommit, authorityLayer or orderSource fields. Its existing ArtifactRefId is the immutable revision ID; canonical typed JSON content and frozen edges are persisted under §16. A new revision with identical bytes but different dependency identities is **not** the same approved material.
-2. **PROJECT:** external repositoryPath, role, authorityLayer (when applicable), digest and original gitCommit provenance (nullable before commit); orderSource is absent. Path and commit remain meaningful only for actual project-Git material.
+2. **PROJECT:** external repositoryPath, role, authorityLayer (when applicable), digest and original gitCommit provenance (nullable before commit); orderSource is absent. Path and commit remain meaningful only for actual project-Git material. Historical **committed** sources may be read from independently verified restored private Git evidence (§6/§18); never use it for current project authority or Git operations.
 3. **ORDER:** external GOVERNANCE with nonnull admitted P1/P3/P4/P6 layer, repositoryPath, sha256, nonnull gitCommit and existing orderSource {ref, ownerVersion, ranges}. Retained Order bytes and exact original edition remain immutable independent source evidence.
 
 Reject unknown/duplicate members, conflicting origin fields, foreign WorkItem/role/project identity, unsupported schemas, missing source bytes and ambiguous authority. All variants use one canonical identity/codec; there is no pathless placeholder file, document ID, DTO family, second hash or parallel source store. Lifecycle current head and historical read use separate purposes; content existence or the head never establishes acceptance.
@@ -141,7 +155,7 @@ For direct dependencies order targets by the position of their lifecycle member 
 
 A reviewed PROJECT source retains its original gitCommit provenance (including null or a different earlier commit), **not** a rematerialized baseline commitment. Before new Approval, prove its exact path/role/layer/digest and selected manifest/authority/verification bytes against committed repository tree at the selected baseline; refuse uncommitted-only, remapped or changed material. Retained ORDER source uses its original exact edition commit/bytes. Neither source kind gains a new authority by being included in Approval. The installed pre-cutover legacy runtime still signs the committed Git PLAN using V4; it is not asked to interpret these lifecycle refs or to sign the successor with itself.
 
-The human signs one displayed current hash and explicit actor; daemon rechecks all current heads, Run/decision sequences, committed external material and tasks under custody before atomically persisting Approval and materialized task rows. Historical reconstruction verifies the **original** Approval roots, graph, external committed bytes and package hash even after later edits; never replaces them with current heads or rendered files. A missing or corrupted member blocks proof rather than fabricating a new signed task or re-signing history. Task definitions remain in exactly one signed PLAN, mutable task progress in the existing task state rows. Builder, reviewer and QA use exact approved membership and independently verified candidate/proof; no builder self-approval or secondary Approval store.
+The human signs one displayed current hash and explicit actor; daemon rechecks all current heads, Run/decision sequences, committed external material and tasks under custody before atomically persisting Approval and materialized task rows. Historical reconstruction verifies the **original** Approval roots, graph, external committed bytes and package hash even after later edits; never replaces them with current heads or rendered files. For a verified restored installation, committed historical PROJECT bytes are read by original Project/root, Git commit and repository path through the existing Git/object shell owner from the isolated read-only Git evidence material when the original project checkout is unavailable. Prove original commit/tree/blob identity and source SHA; do not substitute current HEAD or another Project. Live Project authority, preflight, new execution and candidate Git still require the real validated configured repository. Absence or corruption of an indispensable historical object refuses proof, not approval reconstruction by a file fallback. A missing or corrupted member blocks proof rather than fabricating a new signed task or re-signing history. Task definitions remain in exactly one signed PLAN, mutable task progress in the existing task state rows. Builder, reviewer and QA use exact approved membership and independently verified candidate/proof; no builder self-approval or secondary Approval store.
 
 ## 7. ExecutionTask
 
@@ -757,7 +771,7 @@ Exact schema:
 - optional `refDependencies`: a map from exactly resolvable `AuthorityRef` keys to unique arrays of exactly resolvable `AuthorityRef` keys (default empty). It owns explicit project-declared dependency edges, not a second registry or semantic precedence. Both ends must resolve by the explicit-reference law below. A visited-set transitive closure includes each reachable dependency once; cycles alone do not define precedence.
 - canonical documentation concern references follow `GW-P1-DOC-CANONICALITY`: stable/versioned `GW-DOC-*` identifiers resolve through `refs`, while the referenced document remains the sole semantic owner;
 - explicit stage/task refs resolve by exact valid project binding when declared, otherwise by exact applicable admitted Order catalog ref. Mandatory kernel, inherited defaults, pinned authoring and current runtime refs always use the Order catalog, not target aliases. R2 canonical owners, concern sources, precedence, overrides and extensions are project-only. Invalid project mappings never fall back; unresolved or ambiguous refs fail. No filename search, prose scan, nearest match or local alias inference. Preserve purpose through resolution before deduplicating by source identity;
-- For each current lifecycle template use its first-line `<!-- Order template: ...; authority: ... -->` as explicit reference carrier. Require the exact template identity, every pinned reference and additional governing references used by that artifact. Encode tokens with canonical encodeURIComponent and decode once. Reject malformed, duplicate, missing or unresolved declarations. Unite these with R2 REFERENCE/DELTA owners and PLAN signed task acceptance/authority arrays before lookup, without filtering unknowns. Semantic review verifies complete declaration. Return missing declarations to the owning stage. Preserve original evidence during conversion.
+- The successor's selected lifecycle JSON uses its exact typed `authorityRefs` (§31) together with pinned role/schema, R2 REFERENCE/DELTA owners and signed PLAN task acceptance/authority references. Resolve those keys by the same existing manifest/Order closure before admission, without filtering unknowns. The predecessor's `<!-- Order template: ... -->` Markdown first-line declaration remains relevant only to the installed pre-cutover runtime and retained history; it does not authorize a fallback parser or a second source of lifecycle role refs.
 - a referenced source becomes material context/approval input when the task/stage uses that ref, so its exact ArtifactRef participates in conformance dependency/freshness handling;
 - optional `precedence.p1` through `precedence.p6`: arrays of literal RepositoryPath values, highest authority first, declaring same-layer precedence only among the listed sources;
 - every precedence path must resolve from the matching `authority.<layer>` set;
@@ -980,7 +994,7 @@ GET /api/work-items -> WorkItem[] (current configured Project/active queue)
 GET /api/work-items/:workItemId -> WorkItem
 GET /api/work-item-schemas -> WorkItemSchemaCatalogEntry[]
 GET /api/projects -> ProjectManifest[]
-GET /api/work-items/:workItemId/source -> exact selected SOURCE ArtifactRef and SourceContent
+GET /api/work-items/:workItemId/source -> { artifactRef: selected SOURCE ArtifactRef, content: SourceContent }
 GET /api/work-items/:workItemId/lifecycle-artifacts -> selected canonical lifecycle ArtifactRef[]
 GET /api/work-items/:workItemId/artifacts -> canonical ArtifactRef[]
 GET /api/artifacts/:artifactRefId/content -> exact canonical content bytes, or separately proved external Git/Order bytes
@@ -999,7 +1013,7 @@ GET /api/run-events/:proposalEventId/proposal-target -> immutable selected base 
 GET /api/run-events/:proposalEventId/proposal-target?view=adoption-eligibility&expectedRunId=<RunId>&expectedRunEventSequence=<n> -> current typed proposal observation
 ~~~
 
-GETs are strictly observational and verify exact WorkItem/Project/role/revision/source/approval scope before returning bytes. A selected SOURCE/role query reads only the current head; an explicit ArtifactRefId read is historical and never falls back to the head. Reject foreign, corrupt, missing, stale or ambiguous identities. No query scans WorkItem Markdown, creates a queue/draft/conformance/phase/Approval/task, invokes provider, mutates SQLite or writes Git. Old source diagnostics and repository-file reconciliation endpoints are retired for the successor. Existing browser session and CLI Bearer authentication, typed HTTP failure classification, read-only evidence byte access and transport protections remain unchanged.
+GETs are strictly observational and verify exact WorkItem/Project/role/revision/source/approval scope before returning bytes. The queue/item queries return §4's single joined WorkItem schema; the source query returns exactly the selected SOURCE ArtifactRef plus its validated typed content, with no repository `path`/`markdown` snapshot. A selected SOURCE/role query reads only the current head; an explicit ArtifactRefId read is historical and never falls back to the head. For LIFECYCLE artifact content, return the canonical JSON UTF-8 bytes (§31); for signed historical PROJECT material, the read-only evidence path below applies without granting current authority. Reject foreign, corrupt, missing, stale or ambiguous identities. No query scans WorkItem Markdown, creates a queue/draft/conformance/phase/Approval/task, invokes provider, mutates SQLite or writes Git. Old source diagnostics and repository-file reconciliation endpoints are retired for the successor. Existing browser session and CLI Bearer authentication, typed HTTP failure classification, read-only evidence byte access and transport protections remain unchanged.
 
 The tasks GET without query parameters resolves only the current/final Approval under §6; return an empty array only if that observation lawfully returns null. The selected-Approval list read accepts exactly one canonical `approvalId` and no other query parameter, including historical inspection. Prove exact same-WorkItem membership and reconstruct only the selected Approval's persisted task rows against its verified signed PLAN at the Approval baseline; never reconstruct another Approval to answer this request. Validate signed PLAN identity/hash, task definition identities and complete materialized membership. An explicitly selected historical Approval with no task rows may return an empty array under §6, but only where historical identity and absence of rows are proved, never because signed bytes are unavailable; current/final missing or partial membership fails. No partial, inferred or placeholder task definitions. Unavailable bytes retain their actual operational error; inconsistent canonical identity retains its integrity/conflict boundary. Missing or foreign WorkItem/Approval uses the existing not-found boundary; mixed/duplicate/malformed/unknown keys refuse as INVALID_REQUEST. Recheck current/final owner for the unqualified read and exact selected membership after awaited proof before returning the coherent canonical array. These reads never authorize mutation; historical selection does not require current source freshness. The distinct current action observation variant is:
 
@@ -1506,13 +1520,18 @@ Any required change to those items returns to DESIGN/P6.
 ### 31.1 Canonical SOURCE and shared role envelope
 
 ~~~ts
-SourceContent = {
-  formatVersion: 2, projectId: ProjectId, schemaId: WorkItemSchemaId,
-  concernIds: ConcernId[], derivedFromWorkItemId?: WorkItemId,
-  title: WorkItemTitle, body: Intake
-};
-OutputContent = {
-  formatVersion: 2, authorityRefs: AuthorityRef[], body: OutputFor(role, source.schemaId)
+type SourceContent = {
+  formatVersion: 2; projectId: ProjectId; concernIds: readonly ConcernId[];
+  derivedFromWorkItemId?: WorkItemId; title: WorkItemTitle;
+} & (
+  | { schemaId: "change-v3" | "defect-v3";
+      body: { outcome: Text; narrative?: Text } }
+  | { schemaId: "investigation-v2" | "audit-v2";
+      body: { narrative: Text } }
+);
+type OutputContent = {
+  formatVersion: 2; authorityRefs: readonly AuthorityRef[];
+  body: RoleBodyForSelectedSourceAndArtifactRole;
 };
 ~~~
 
@@ -1522,7 +1541,7 @@ Human prose is exact Markdown text **inside** a declared field. Required Text is
 
 ### 31.2 Four kind variants and exact stage bodies
 
-For CHANGE and DEFECT, the SOURCE body has required outcome Text and optional narrative; for INVESTIGATION and AUDIT it has required narrative Text. R1 body has required narrative Text and preserves independent factual judgment; terminal Investigation/Audit produce no R2/DESIGN/PLAN/R3 or execution. R2, DESIGN, PLAN and R3 apply only to the delivery kinds.
+The closed `RoleBodyForSelectedSourceAndArtifactRole` selection is determined **only** by ArtifactRef.role and the dependency-bound selected SOURCE.schemaId (no repeated `role`/`schemaId` member inside OutputContent): for **all four kinds R1** is `{narrative:Text}`; for **CHANGE/DEFECT only**, **R2** is `R2Body`, **DESIGN** is `DesignBody`, **PLAN** is `PlanBody`, and **R3** is `Review` (§31.3). For INVESTIGATION/AUDIT every other role refuses. The SOURCE body is the closed discriminated union above. All objects reject unknown members, invalid schema editions, duplicated semantic IDs and missing required nonblank Text; exact Markdown lives inside the declared Text/narrative fields. No field is selected by display headings, JSON key order or file path.
 
 ~~~ts
 Disposition = { kind:"LOCAL" }
@@ -1571,9 +1590,11 @@ TEXT locations resolve using one closed role-schema-derived path, validated uniq
 
 ### 31.4 Immutable role heads, API and editing
 
-Use the existing authenticated daemon WorkItem/artifact/command/query boundary, replacing lifecycle path arguments with validated WorkItem, role, selected revision/expected-base ID or explicit absence. Exact foreign/ambiguous/stale roles refuse before content return or head mutation. A submitted new candidate is immutable with exact same-role base ancestry and frozen upstream material edges; it may be proposed without changing current head. Only an authorized guarded Save or human adoption selects a head; it never manufactures a phase, conformance, task, Approval or Run. Read history by exact revision, distinct from current selected head. SOURCE title/archive commands reuse the same SOURCE/WorkItem owners and return a guarded conflict retaining local drafts. Browser never touches SQLite or reconstructs a source by filename.
+Use the existing authenticated daemon WorkItem/artifact/command/query boundary, replacing lifecycle path arguments with validated WorkItem, role, selected revision/expected-base ID or explicit absence. The selected `SOURCE` query has the sole `{artifactRef, content}` carrier defined in §18; the joined WorkItem query uses §4. Exact foreign/ambiguous/stale roles refuse before content return or head mutation. A new candidate is immutable with exact same-role ancestry and frozen upstream material edges; it may be proposed without changing its current head. Only an authorized guarded Save or human adoption selects the head and never manufactures a phase, conformance, task, Approval or Run. Historical reads use exact revision/Approval roots, not today's selection. SOURCE title/archive and guarded Save reuse the same core/daemon/SQLite owners, preserving browser drafts on conflict.
 
-A governance proposal still targets the exact registered project repository path/role/layer/base and retains its separate guarded Git publication intent; current lifecycle revisions never gain repositoryPath, Git commit, file staging or documentation status. The existing selected Project identity, external authority and Git security rules remain mandatory. Provider/HTTP payloads transport these same canonical types without shadow DTOs. Resource prompts follow the selected role/schema, not repository Markdown headings. Invalid unsupported predecessor content refuses with recovery guidance; no runtime conversion, compatibility read or clone import.
+**Committed project-byte read selection:** Existing `src/shell/authority-bytes.ts` / `src/shell/repository.ts` own actual Git object byte verification. Current authority, builder/candidate, preflight and unsigned/project working-tree reads always resolve through the validated real configured repository and original Git semantics. For **historical signed inspection only**, a verified restored root may resolve a PROJECT ArtifactRef with an original nonnull Git commit through its separately inventoried private read-only Git evidence object store when the original repository is absent. Bind original Project ID/root, exact commit, path and expected SHA-256; prove commit/tree/blob identity on every read. The retained evidence never supplies live Git HEAD, clone permission or project authority. If historical proof is absent/foreign/corrupt, return unavailable/integrity error rather than selecting today's files, remapping a Project, inventing a WorkItem or silently accepting incomplete restore. Retained ORDER material still uses the existing independent `authority/sha256` byte owner. No second ArtifactRef union, repository registry or mutable evidence state is introduced.
+
+A governance proposal still targets the exact registered project repository path/role/layer/base and retains its separate guarded Git publication intent. Provider/HTTP payloads transport the same canonical role types without shadow DTOs. Resource prompts follow the selected role/schema, not Markdown headings. Unsupported predecessor WorkItems refuse after cutover; no legacy reader, converter, dual write or runtime import.
 
 ## 32. Legacy repository WorkItem v3 contracts — historical boundary
 
@@ -2109,7 +2130,7 @@ Authenticated same-origin Settings endpoints are limited to canonical queries/co
 - connect/disconnect repository;
 - update a selected registered READY Project's default/assignment model through the existing versioned instruction-Settings expected-SHA command (remove the installation-global model mutation);
 - update STAGE reference roots for an exact selected READY Project through the existing versioned OrderConfig expected-SHA command;
-- migrate repository document root.
+- no WorkItem document-root migration endpoint; project-root configuration remains at its existing Settings owner.
 
 The server remains transport-only and calls daemon command/query owners. UI `http.ts` parses canonical P6 schemas and owns no configuration policy.
 
