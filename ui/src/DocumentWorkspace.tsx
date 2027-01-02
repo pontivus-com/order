@@ -1,555 +1,438 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { MetadataList, MetadataListItem } from "@astryxdesign/core/MetadataList";
-import { Markdown } from "@astryxdesign/core/Markdown";
-
-import {
-  MarkdownTextSchema,
-  type ArtifactRef,
-  type Sha256,
-  type WorkItem,
+import { RadioList, RadioListItem } from "@astryxdesign/core/RadioList";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
+import { canonicalJson } from "../../src/core/canonical.ts";
+import type {
+  ArtifactRef,
+  ExpectedHashWriteResult,
+  LifecycleArtifactRef,
+  Sha256,
+  WorkItem,
 } from "../../src/core/contracts.ts";
 import { artifactDirectEditIsAllowed } from "../../src/core/lifecycle.ts";
+import { decodeLifecycleContent, type LifecycleContent } from "../../src/core/lifecycle-content.ts";
+import {
+  changeRequirementAuthority,
+  editLifecycleMarkdown,
+  lifecycleMarkdown,
+} from "../../src/core/lifecycle-document.ts";
+import { workItemKindForSchema } from "../../src/core/work-item-source.ts";
+import type { SettledStageWriteFence } from "../../src/core/stage-admission.ts";
+import type { MaterialPresentationState } from "../../src/core/workflow-observation.ts";
 import * as api from "./http.ts";
-import { invalidateWorkbenchMutation, workbenchQueryKeys } from "./query-keys.ts";
 import { MarkdownEditor } from "./MarkdownEditor.tsx";
-import { lifecycleArtifactLabel } from "./workbench-presentation.ts";
 import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
-import { WorkbenchConfirmation } from "./primitives/WorkbenchConfirmation.tsx";
+import { WorkbenchProse } from "./primitives/WorkbenchDialogue.tsx";
+import { WorkbenchDocument } from "./primitives/WorkbenchDocument.tsx";
+import { WorkbenchFacts } from "./primitives/WorkbenchFacts.tsx";
 import { WorkbenchNotice } from "./primitives/WorkbenchNotice.tsx";
 import { WorkbenchState } from "./primitives/WorkbenchState.tsx";
 import { WorkbenchStatus } from "./primitives/WorkbenchStatus.tsx";
+import { WorkbenchTaskPanel } from "./primitives/WorkbenchTaskPanel.tsx";
+import { invalidateWorkbenchMutation, workbenchQueryKeys } from "./query-keys.ts";
+import type { useWorkItemCoreObservation } from "./useWorkItemObservation.ts";
+import { lifecycleArtifactLabel, materialPresentationStateLabel } from "./workbench-presentation.ts";
 
-const errorText = (value: unknown): string =>
-  value instanceof Error ? value.message : String(value);
-
-const gitBlockerText = (blocker: string): string => {
-  switch (blocker) {
-    case "LIFECYCLE_INELIGIBLE":
-      return "Documentation can only be saved to Git before Implementation or Complete.";
-    case "ACTIVE_RUN":
-      return "Finish or cancel the active activity before saving documentation to Git.";
-    case "DETACHED_HEAD":
-      return "Check out a local branch before saving documentation to Git.";
-    case "GIT_OPERATION_ACTIVE":
-      return "Finish the in-progress Git operation before saving documentation to Git.";
-    case "MISSING_GIT_IDENTITY":
-      return "Set repository-local Git user.name and user.email before saving documentation to Git.";
-    case "MISSING_DOCUMENT":
-      return "A governed WorkItem document is missing.";
-    case "IGNORED_DOCUMENT":
-      return "A governed WorkItem document is ignored by Git.";
-    case "UNMERGED_DOCUMENT":
-      return "Resolve the unmerged governed document before saving documentation to Git.";
-    default:
-      return blocker;
-  }
+type DocumentProps = Readonly<{
+  workItem: WorkItem;
+  readOnly?: boolean;
+  mutationsDisabled?: boolean;
+  pendingSave?: boolean;
+  mutationRefreshPending?: boolean;
+  settledWriteFence?: SettledStageWriteFence | null;
+  authoringBlockedReason?: string;
+  authoringLocked?: boolean;
+  onDirtyChange: (dirty: boolean) => void;
+  onContextDocumentChange: (path: string | null, sha256: Sha256 | null, artifactId?: string | null) => void;
+  onMutationError?: (error: unknown, settled?: boolean) => void;
+}>;
+type MaterialProps = DocumentProps & {
+  artifact: ArtifactRef;
+  materialState: MaterialPresentationState | null;
+  embeddedReadOnly?: boolean;
+  onOpenArtifactEvidence: (artifactId: string) => void;
 };
 
-const decodeCanonicalMarkdown = (bytes: Uint8Array): string | null => {
-  try {
-    const parsed = MarkdownTextSchema.safeParse(
-      new TextDecoder("utf-8", { fatal: true }).decode(bytes),
-    );
-    return parsed.success ? parsed.data : null;
-  } catch {
-    return null;
-  }
-};
+export const RevisionProse = ({ content }: { content: LifecycleContent }) => (
+  <WorkbenchProse>{lifecycleMarkdown(content)}</WorkbenchProse>
+);
 
-const useDocumentationGitState = (
-  workItem: WorkItem,
-  dirty: boolean,
-  selectedRepositoryPath: string | null,
-) => {
-  const queryClient = useQueryClient();
-  const [confirmGitSave, setConfirmGitSave] = useState(false);
-  const sourceQuery = useQuery({
-    queryKey: workbenchQueryKeys.workItemSource(workItem.id),
-    queryFn: () => api.getWorkItemSource(workItem.id),
-  });
-  const gitStatusQuery = useQuery({
-    queryKey: workbenchQueryKeys.workItemDocumentationGitStatus(workItem.id),
-    queryFn: () => api.getWorkItemDocumentationGitStatus(workItem.id),
-  });
-
-  const changedGitPaths =
-    gitStatusQuery.data?.paths.filter((path) => path.state !== "MATCHES_HEAD") ?? [];
-  const selectedGitPath = selectedRepositoryPath === null
-    ? null
-    : gitStatusQuery.data?.paths.find(
-        (path) => path.repositoryPath === selectedRepositoryPath,
-      ) ?? null;
-  const sourcePath = sourceQuery.data?.path ?? workItem.sourcePath;
-  const workItemDirectory = sourcePath.includes("/")
-    ? sourcePath.slice(0, sourcePath.lastIndexOf("/"))
-    : sourcePath;
-  const gitStateLabel = dirty
-    ? "Unsaved edits"
-    : gitStatusQuery.isPending
-      ? "Checking Git…"
-      : gitStatusQuery.isError || gitStatusQuery.data === undefined
-        ? "Git state unavailable"
-        : changedGitPaths.length === 0
-          ? "Saved to Git"
-          : "Saved to project, not Git";
-
-  const invalidateDocumentation = (): Promise<void> =>
-    invalidateWorkbenchMutation(queryClient, workItem.id);
-
-  const commitDocumentation = useMutation({
-    mutationFn: async () => {
-      const status = gitStatusQuery.data;
-      if (!status) throw new TypeError("Documentation Git status is unavailable");
-      return api.commitWorkItemDocumentation(workItem.id, {
-        expectedHeadCommit: status.headCommit,
-        expectedPaths: status.paths
-          .filter((path) =>
-            path.state === "MODIFIED" ||
-            path.state === "UNTRACKED" ||
-            path.state === "DELETED")
-          .map((path) => ({
-            repositoryPath: path.repositoryPath,
-            sha256: path.state === "DELETED" ? null : path.workingTreeSha256,
-          })),
-      });
-    },
-    onSuccess: async () => {
-      setConfirmGitSave(false);
-      await invalidateDocumentation();
-    },
-    onError: invalidateDocumentation,
-  });
-
-  return {
-    changedGitPaths,
-    commitDocumentation,
-    confirmGitSave,
-    gitStateLabel,
-    gitStatusQuery,
-    invalidateDocumentation,
-    selectedGitPath,
-    setConfirmGitSave,
-    sourceQuery,
-    workItemDirectory,
-  };
-};
-
-type DocumentationGitState = ReturnType<typeof useDocumentationGitState>;
-
-const DocumentationControls = ({
-  dirty,
-  state,
-  mutationsDisabled = false,
-}: Readonly<{ dirty: boolean; state: DocumentationGitState; mutationsDisabled?: boolean }>) => {
-  const blockers = state.gitStatusQuery.data?.blockers ?? [];
-  const tone =
-    dirty ? "warning" :
-    state.gitStatusQuery.isError ? "danger" :
-    state.changedGitPaths.length === 0 ? "success" : "info";
+const RequirementChange = ({
+  content,
+  disabled,
+  onApply,
+}: {
+  content: LifecycleContent;
+  disabled: boolean;
+  onApply: (value: LifecycleContent) => void;
+}) => {
+  const [draft, setDraft] = useState<LifecycleContent | null>(null);
+  const { body } = draft ?? content;
+  if (!("requirements" in body)) return null;
+  const linked = body.requirements.filter((row) => row.disposition.kind !== "LOCAL");
+  if (linked.length === 0) return null;
   return (
-    <div className="order-document-controls" data-testid="document-git-controls">
-      <span data-testid="document-git-state"><WorkbenchStatus tone={tone} label={state.gitStateLabel} /></span>
-      {state.changedGitPaths.length > 0 ? (
-        <WorkbenchAction
-          label="Save documentation to Git"
-          tone="primary"
-          disabled={
-            mutationsDisabled ||
-            dirty ||
-            state.gitStatusQuery.data === undefined ||
-            blockers.length > 0 ||
-            state.commitDocumentation.isPending
+    <>
+      <WorkbenchAction label="Change requirement" disabled={disabled} onClick={() => setDraft(content)} />
+      {draft && (
+        <WorkbenchTaskPanel
+          open
+          title="Change requirement"
+          description="Choose how the work uses each linked project requirement. To change the link itself, request a revision in the conversation."
+          onOpenChange={(open) => {
+            if (!open) setDraft(null);
+          }}
+          body={linked.map(({ id, statement, disposition }) => (
+            <RadioList
+              key={id}
+              label={statement}
+              value={disposition.kind}
+              onChange={(kind) => {
+                if ((kind === "REFERENCE" || kind === "DELTA") && "authorityRef" in disposition)
+                  setDraft(changeRequirementAuthority(draft, id, kind, disposition.authorityRef));
+              }}
+            >
+              <RadioListItem value="REFERENCE" label="Use the existing project requirement" />
+              <RadioListItem value="DELTA" label="Change the project requirement" />
+            </RadioList>
+          ))}
+          footer={
+            <>
+              <WorkbenchAction label="Cancel" onClick={() => setDraft(null)} />
+              <WorkbenchAction
+                label="Apply"
+                tone="primary"
+                disabled={disabled || canonicalJson(content) === canonicalJson(draft)}
+                onClick={() => {
+                  onApply(draft);
+                  setDraft(null);
+                }}
+              />
+            </>
           }
-          loading={state.commitDocumentation.isPending}
-          onClick={() => state.setConfirmGitSave(true)}
         />
-      ) : null}
-      {state.gitStatusQuery.isError ? (
-        <WorkbenchNotice
-          tone="danger"
-          title="Git state unavailable"
-          description={errorText(state.gitStatusQuery.error)}
-        />
-      ) : null}
-      {blockers.map((blocker) => (
-        <WorkbenchNotice
-          key={blocker}
-          tone="warning"
-          title="Documentation cannot be saved to Git"
-          description={gitBlockerText(blocker)}
-        />
-      ))}
-      {state.commitDocumentation.error ? (
-        <WorkbenchNotice
-          tone="danger"
-          title="Documentation Git save failed"
-          description={errorText(state.commitDocumentation.error)}
-        />
-      ) : null}
+      )}
+    </>
+  );
+};
+
+const RevisionEditor = (
+  props: DocumentProps & { artifact: LifecycleArtifactRef; content: LifecycleContent; unavailable?: boolean },
+) => {
+  const { artifact, content, workItem, readOnly, onDirtyChange, onMutationError } = props;
+  const client = useQueryClient();
+  const [dirty, setDirty] = useState(false);
+  const [draft, setDraft] = useState<LifecycleContent | null>(null);
+  const base = useRef(artifact.id);
+  const disabled = Boolean(props.mutationsDisabled || props.authoringLocked || props.unavailable);
+  const source = artifact.role === "SOURCE";
+  const original = lifecycleMarkdown(draft ?? content);
+  const fence = props.settledWriteFence;
+  const discardKey = fence?.discardProposalEventId ? canonicalJson([artifact.id, fence]) : null;
+  useEffect(() => {
+    if (!dirty) base.current = artifact.id;
+  }, [dirty, artifact.id]);
+
+  return (
+    <MarkdownEditor
+      sourceLabel={source ? "WorkItem source" : lifecycleArtifactLabel(artifact.role) + " document"}
+      sha256={artifact.sha256}
+      markdown={draft ? lifecycleMarkdown(content) : original}
+      draftMarkdown={draft ? original : undefined}
+      readOnly={!!readOnly}
+      saveDisabled={disabled}
+      discardKey={discardKey}
+      externalConflict={dirty && base.current !== artifact.id}
+      currentReadbackUnavailable={props.unavailable}
+      pendingSave={props.pendingSave}
+      mutationRefreshPending={props.mutationRefreshPending}
+      saveConsequence={
+        source && workItem.stage === "IDEA"
+          ? undefined
+          : "Saving keeps the current step and marks affected later work for review. Earlier versions remain available." +
+            (artifact.role === "PLAN" ? " Request changes to task relationships in the conversation." : "")
+      }
+      toolbarAccessory={
+        artifact.role === "R2" && !readOnly ? (
+          <RequirementChange key={artifact.id} content={content} disabled={disabled || dirty} onApply={setDraft} />
+        ) : undefined
+      }
+      onDirtyChange={(value) => {
+        setDirty(value);
+        if (!value) setDraft(null);
+        onDirtyChange(value);
+      }}
+      onSave={async (expected, value) => {
+        if (expected !== artifact.sha256 || base.current !== artifact.id)
+          return { tag: "STALE", currentSha256: artifact.sha256 };
+        const parsed = editLifecycleMarkdown(draft ?? content, original, value);
+        const command = {
+          expectedBaseRevisionId: artifact.id,
+          ...(fence
+            ? {
+                expectedRunId: fence.expectedRunId,
+                expectedRunEventSequence: fence.expectedRunEventSequence,
+                discardProposalEventId: fence.discardProposalEventId,
+              }
+            : {}),
+        };
+        let accepted: LifecycleArtifactRef | undefined;
+        try {
+          accepted =
+            "schemaId" in parsed
+              ? await api.saveWorkItemSource(workItem.id, { ...command, content: parsed })
+              : await api.saveArtifactContent(artifact.id, { ...command, content: parsed });
+        } catch (error) {
+          if (api.isOrderHttpRequestFailure(error) && error.status < 500) {
+            await invalidateWorkbenchMutation(client, workItem.id);
+            onMutationError?.(error, true);
+            throw error;
+          }
+        }
+        // A lost response can follow a committed revision. Recheck the exact
+        // submitted content without ever replaying the write or its consent.
+        const observe = async (): Promise<ExpectedHashWriteResult | null> => {
+          let selected: ArtifactRef | undefined;
+          let raw: string;
+          try {
+            selected = source
+              ? (await api.getWorkItemSource(workItem.id)).artifactRef
+              : (await api.listLifecycleArtifacts(workItem.id)).find((ref) => ref.role === artifact.role);
+            if (!selected || selected.workItemId !== workItem.id) return null;
+            raw = new TextDecoder("utf-8", { fatal: true }).decode(await api.readArtifactContent(selected.id));
+            await invalidateWorkbenchMutation(client, workItem.id);
+          } catch {
+            return null;
+          }
+          if (selected.id === artifact.id && !accepted)
+            throw new Error("The saved document is unchanged. Your draft is retained. Retry Save when ready.");
+          if (
+            (accepted &&
+              (accepted.id !== selected.id ||
+                accepted.role !== artifact.role ||
+                accepted.workItemId !== workItem.id)) ||
+            raw !== canonicalJson(parsed)
+          )
+            return { tag: "STALE", currentSha256: selected.sha256 };
+          base.current = selected.id;
+          return { tag: "UPDATED", sha256: selected.sha256 };
+        };
+        return (await observe()) ?? { tag: "PENDING", observe };
+      }}
+    />
+  );
+};
+
+export const SourceDocumentMaterial = (
+  props: DocumentProps & { sourceQuery: ReturnType<typeof useWorkItemCoreObservation>["sourceQuery"] },
+) => {
+  const { workItem, sourceQuery, onContextDocumentChange } = props;
+  const current = sourceQuery.data;
+  useEffect(() => {
+    onContextDocumentChange(current?.artifactRef.id ?? null, current?.artifactRef.sha256 ?? null);
+  }, [current, onContextDocumentChange]);
+  if (!current)
+    return (
+      <WorkbenchState
+        kind={sourceQuery.error ? "error" : "loading"}
+        title={sourceQuery.error ? "Work request unavailable" : "Loading work request…"}
+      />
+    );
+  const kind = workItemKindForSchema(current.content.schemaId);
+  const readOnly = props.readOnly || ["EXECUTION", "AWAITING_ACCEPTANCE", "COMPLETE"].includes(workItem.stage);
+  const unavailable = sourceQuery.isError || current.artifactRef.id !== workItem.sourceRevisionId;
+  return (
+    <div className="order-document-material" data-testid="source-document-material">
+      <WorkbenchDocument
+        title="Work request"
+        description={props.authoringBlockedReason}
+        status={readOnly ? <WorkbenchStatus tone="neutral" label="Read-only" /> : undefined}
+        details={{
+          label: "Work request context",
+          content: (
+            <WorkbenchFacts
+              label="Work request context"
+              items={[
+                { id: "kind", label: "Work type", value: kind.charAt(0) + kind.slice(1).toLowerCase() },
+                { id: "project", label: "Project", value: current.content.projectId },
+                { id: "concerns", label: "Concerns", value: current.content.concernIds.join(", ") || "—" },
+              ]}
+            />
+          ),
+        }}
+        content={
+          <>
+            {unavailable && (
+              <WorkbenchNotice
+                tone="warning"
+                title="The latest work request is unavailable"
+                description="Your current document remains open while Order checks for updates."
+              />
+            )}
+            <RevisionEditor
+              key={workItem.id}
+              {...props}
+              artifact={current.artifactRef}
+              content={current.content}
+              unavailable={unavailable}
+              readOnly={readOnly}
+            />
+          </>
+        }
+      />
     </div>
   );
 };
 
-const DocumentationTechnicalDetails = ({
-  selectedRepositoryPath,
-  state,
-  children,
-}: Readonly<{
-  selectedRepositoryPath: string | null;
-  state: DocumentationGitState;
-  children?: ReactNode;
-}>) => (
-  <>
-    <MetadataList columns="single">
-      <MetadataListItem label="Selected path">
-        <code>{selectedRepositoryPath ?? state.workItemDirectory}</code>
-      </MetadataListItem>
-      {state.selectedGitPath ? (
-        <MetadataListItem label="Working tree">
-          <code>{state.selectedGitPath.state.replaceAll("_", " ").toLowerCase()}</code>
-        </MetadataListItem>
-      ) : null}
-      <MetadataListItem label="WorkItem directory">
-        <code>{state.workItemDirectory}</code>
-      </MetadataListItem>
-      {state.gitStatusQuery.data ? (
-        <>
-          <MetadataListItem label="Branch">
-            <code>{state.gitStatusQuery.data.branch ?? "detached HEAD"}</code>
-          </MetadataListItem>
-          <MetadataListItem label="HEAD">
-            <code>{state.gitStatusQuery.data.headCommit}</code>
-          </MetadataListItem>
-        </>
-      ) : null}
-    </MetadataList>
-    {children}
-  </>
-);
-
-const DocumentationGitConfirmation = ({
-  state,
-}: Readonly<{ state: DocumentationGitState }>) => (
-  <WorkbenchConfirmation
-    open={state.confirmGitSave}
-    onOpenChange={state.setConfirmGitSave}
-    title="Save WorkItem documentation to Git?"
-    description={[
-      "Only the exact governed paths reviewed in WorkItemDocumentationGitStatus will be committed.",
-      ...state.changedGitPaths.map((path) => `${path.repositoryPath} [${path.state}]`),
-    ].join(" ")}
-    confirmLabel="Save documentation to Git"
-    actionTone="primary"
-    pending={state.commitDocumentation.isPending}
-    onConfirm={() => state.commitDocumentation.mutate()}
-  />
-);
-
-const gitSourcePath = (
-  workItem: WorkItem,
-  repositoryPath: string | null,
-): string => repositoryPath ?? workItem.sourcePath;
-
-export const SourceDocumentMaterial = ({
-  workItem,
-  readOnly = false,
-  mutationsDisabled = false,
-  onDirtyChange,
-  onContextDocumentChange,
-  onMutationError,
-}: Readonly<{
-  workItem: WorkItem;
-  readOnly?: boolean;
-  mutationsDisabled?: boolean;
-  onDirtyChange: (dirty: boolean) => void;
-  onContextDocumentChange: (path: string | null, sha256: Sha256 | null) => void;
-  onMutationError?: (error: unknown) => void;
-}>) => {
-  const queryClient = useQueryClient();
-  const [dirty, setDirty] = useState(false);
-  const sourceReadOnly =
-    readOnly ||
-    workItem.stage === "EXECUTION" ||
-    workItem.stage === "COMPLETE";
-  const git = useDocumentationGitState(workItem, dirty, gitSourcePath(workItem, null));
-  const selectedRepositoryPath = git.sourceQuery.data?.path ?? workItem.sourcePath;
-
+export const LifecycleDocumentMaterial = (props: MaterialProps) => {
+  const { artifact, onContextDocumentChange, materialState, workItem } = props;
+  const dirty = useRef(false);
+  const retained = useRef<{ artifact: LifecycleArtifactRef; content: LifecycleContent } | null>(null);
+  const query = useQuery({
+    queryKey: workbenchQueryKeys.artifactContent(artifact.id),
+    queryFn: () => api.readArtifactContent(artifact.id),
+  });
+  const path = "repositoryPath" in artifact ? artifact.repositoryPath : artifact.id;
   useEffect(() => {
-    onContextDocumentChange(selectedRepositoryPath, git.sourceQuery.data?.sha256 ?? null);
-  }, [git.sourceQuery.data?.sha256, onContextDocumentChange, selectedRepositoryPath]);
-
-  if (git.sourceQuery.isPending) {
-    return (
-      <section className="order-document-material" data-testid="source-document-material">
-        {!sourceReadOnly ? <DocumentationControls dirty={dirty} state={git} /> : null}
-        <WorkbenchState kind="loading" title="Loading work request…" />
-      </section>
-    );
+    onContextDocumentChange(path, artifact.sha256, artifact.id);
+  }, [artifact.id, artifact.sha256, path, onContextDocumentChange]);
+  let revision: typeof retained.current = null;
+  let raw: string | undefined;
+  if (query.data) {
+    try {
+      raw = new TextDecoder("utf-8", { fatal: true }).decode(query.data);
+      if (!("repositoryPath" in artifact))
+        revision = {
+          artifact,
+          content: decodeLifecycleContent(
+            artifact.role,
+            artifact.role === "SOURCE" ? undefined : workItem.schemaId,
+            raw,
+          ),
+        };
+    } catch {
+      raw = undefined;
+    }
   }
-  if (git.sourceQuery.isError || !git.sourceQuery.data) {
+  useEffect(() => {
+    if (revision) retained.current = revision;
+  }, [revision]);
+  const previous = retained.current;
+  const shown =
+    revision ??
+    (dirty.current && previous?.artifact.role === artifact.role && previous.artifact.workItemId === artifact.workItemId
+      ? previous
+      : null);
+  if (!shown && !query.data)
     return (
-      <section className="order-document-material" data-testid="source-document-material">
-        <WorkbenchState
-          kind="error"
-          title="Work request unavailable"
-          description={errorText(git.sourceQuery.error)}
-        />
-      </section>
-    );
-  }
-
-  return (
-    <section className="order-document-material" data-testid="source-document-material">
-      <MarkdownEditor
-        key={"source-" + workItem.id}
-        title="Work request"
-        editingTitle="WorkItem source"
-        description={
-          readOnly
-            ? "Read-only supporting Work request context."
-            : sourceReadOnly
-              ? "Read-only in execution/completed state."
-              : "Canonical human-authored work definition."
-        }
-        sha256={git.sourceQuery.data.sha256}
-        markdown={git.sourceQuery.data.bodyMarkdown}
-        readOnly={sourceReadOnly}
-        saveDisabled={mutationsDisabled}
-        onDirtyChange={(value) => {
-          setDirty(value);
-          onDirtyChange(value);
-        }}
-        onSave={async (expectedSha256, value) => {
-          try {
-            return await api.saveWorkItemSourceBody(workItem.id, {
-              expectedSha256,
-              bodyMarkdown: value,
-            });
-          } catch (error) {
-            onMutationError?.(error);
-            throw error;
-          } finally {
-            await invalidateWorkbenchMutation(queryClient, workItem.id);
-          }
-        }}
-        toolbarAccessory={
-          sourceReadOnly ? undefined : <DocumentationControls dirty={dirty} state={git} mutationsDisabled={mutationsDisabled} />
-        }
-        viewAside={
-          <dl className="order-work-request-meta">
-            <div><dt>Work type</dt><dd>{git.sourceQuery.data.metadata.schemaId.replace("-v1", "").replace(/^./, (value) => value.toUpperCase())}</dd></div>
-            <div><dt>Project</dt><dd>{git.sourceQuery.data.metadata.projectId}</dd></div>
-            <div><dt>Concerns</dt><dd>{git.sourceQuery.data.metadata.concernIds.length === 0 ? "—" : git.sourceQuery.data.metadata.concernIds.join(", ")}</dd></div>
-          </dl>
-        }
-        technicalDetails={
-          <DocumentationTechnicalDetails
-            selectedRepositoryPath={selectedRepositoryPath}
-            state={git}
-          >
-            <div className="order-source-technical">
-              <strong>Complete portable source</strong>
-              <pre><code>{git.sourceQuery.data.markdown}</code></pre>
-            </div>
-          </DocumentationTechnicalDetails>
-        }
+      <WorkbenchState
+        kind={query.error ? "error" : "loading"}
+        title={query.error ? "Document unavailable" : "Loading document…"}
       />
-      {!sourceReadOnly ? <DocumentationGitConfirmation state={git} /> : null}
-    </section>
-  );
-};
-
-export const LifecycleDocumentMaterial = ({
-  workItem,
-  artifactId,
-  readOnly = false,
-  mutationsDisabled = false,
-  onDirtyChange,
-  onOpenArtifactEvidence,
-  onContextDocumentChange,
-  onMutationError,
-  embeddedReadOnly = false,
-  historicalArtifact,
-}: Readonly<{
-  workItem: WorkItem;
-  artifactId: ArtifactRef["id"];
-  readOnly?: boolean;
-  mutationsDisabled?: boolean;
-  embeddedReadOnly?: boolean;
-  historicalArtifact?: ArtifactRef;
-  onDirtyChange: (dirty: boolean) => void;
-  onOpenArtifactEvidence: (artifactId: ArtifactRef["id"]) => void;
-  onContextDocumentChange: (path: string | null, sha256: Sha256 | null) => void;
-  onMutationError?: (error: unknown) => void;
-}>) => {
-  const queryClient = useQueryClient();
-  const [dirty, setDirty] = useState(false);
-  const artifactsQuery = useQuery({
-    queryKey: workbenchQueryKeys.lifecycleArtifacts(workItem.id),
-    queryFn: () => api.listLifecycleArtifacts(workItem.id),
-    enabled: historicalArtifact === undefined,
-  });
-  const selectedArtifact =
-    historicalArtifact ??
-    (artifactsQuery.data ?? []).find((artifact) => artifact.id === artifactId) ??
-    null;
-  const contentQuery = useQuery({
-    queryKey: workbenchQueryKeys.artifactContent(selectedArtifact?.id ?? null),
-    queryFn: () => {
-      if (!selectedArtifact) throw new TypeError("lifecycle artifact selection required");
-      return api.readArtifactContent(selectedArtifact.id);
-    },
-    enabled: selectedArtifact !== null,
-  });
-  const selectedRepositoryPath = selectedArtifact?.repositoryPath ?? null;
-  const git = useDocumentationGitState(
-    workItem,
-    dirty,
-    gitSourcePath(workItem, selectedRepositoryPath),
-  );
-
-  useEffect(() => {
-    onContextDocumentChange(
-      selectedArtifact?.repositoryPath ?? null,
-      selectedArtifact?.sha256 ?? null,
     );
-  }, [
-    onContextDocumentChange,
-    selectedArtifact?.repositoryPath,
-    selectedArtifact?.sha256,
-  ]);
-
-  if (
-    (historicalArtifact === undefined && artifactsQuery.isPending) ||
-    contentQuery.isPending
-  ) {
-    return <section className="order-document-material" data-testid="lifecycle-document-material"><WorkbenchState kind="loading" title="Loading lifecycle document…" /></section>;
-  }
-  if (
-    (historicalArtifact === undefined && artifactsQuery.isError) ||
-    contentQuery.isError
-  ) {
-    const error = historicalArtifact === undefined
-      ? artifactsQuery.error ?? contentQuery.error
-      : contentQuery.error;
-    return <section className="order-document-material" data-testid="lifecycle-document-material"><WorkbenchState kind="error" title="Lifecycle document unavailable" description={errorText(error)} /></section>;
-  }
-  if (!selectedArtifact || !contentQuery.data) {
-    return <section className="order-document-material" data-testid="lifecycle-document-material"><WorkbenchState kind="empty" title="Lifecycle document is no longer current" /></section>;
-  }
-
-  const markdown = decodeCanonicalMarkdown(contentQuery.data);
-  const artifactReadOnly =
-    readOnly ||
-    mutationsDisabled ||
-    !artifactDirectEditIsAllowed(workItem, selectedArtifact);
-
+  if (!shown && raw === undefined)
+    return <WorkbenchAction label="Inspect original bytes" onClick={() => props.onOpenArtifactEvidence(artifact.id)} />;
+  const readOnly =
+    props.readOnly ||
+    !materialState ||
+    ["DRAFT", "HISTORICAL", "SIGNED_LOCKED"].includes(materialState.tag) ||
+    !artifactDirectEditIsAllowed(workItem, artifact);
+  const content = shown ? (
+    <RevisionEditor
+      key={workItem.id + shown.artifact.role}
+      {...props}
+      artifact={shown.artifact}
+      content={shown.content}
+      onDirtyChange={(value) => {
+        dirty.current = value;
+        props.onDirtyChange(value);
+      }}
+      readOnly={readOnly}
+      unavailable={query.isError || !revision}
+    />
+  ) : (
+    <WorkbenchProse>{raw ?? ""}</WorkbenchProse>
+  );
   return (
-    <section className="order-document-material" data-testid="lifecycle-document-material">
-      {markdown === null ? (
-        <WorkbenchNotice
-          tone="warning"
-          title="Lifecycle document is not canonical editable Markdown"
-          description={
-            <span>
-              The exact bytes remain inspection-only and will not be normalized or overwritten.
-              <span className="order-inline-actions">
-                <WorkbenchAction
-                  label="Inspect exact bytes"
-                  onClick={() => onOpenArtifactEvidence(selectedArtifact.id)}
+    <div className="order-document-material" data-testid="lifecycle-document-material">
+      <WorkbenchDocument
+        title={lifecycleArtifactLabel(artifact.role) + " document"}
+        description={props.authoringBlockedReason}
+        status={
+          <>
+            {materialState && (
+              <span data-testid="document-maturity">
+                <WorkbenchStatus
+                  tone={
+                    materialState.tag === "CURRENT"
+                      ? "success"
+                      : materialState.tag === "STALE" || materialState.tag === "UPDATED_VALIDATION_REQUIRED"
+                        ? "warning"
+                        : "neutral"
+                  }
+                  label={materialPresentationStateLabel(materialState)}
                 />
-                {!artifactReadOnly ? <DocumentationControls dirty={dirty} state={git} mutationsDisabled={mutationsDisabled} /> : null}
               </span>
-            </span>
-          }
-        />
-      ) : embeddedReadOnly && artifactReadOnly ? (
-        <div
-          className="order-readiness-governed-material"
-          data-testid="markdown-readonly"
-        >
-          <Markdown contentWidth="var(--order-prose-max-width)" contentAlign="start">
-            {markdown}
-          </Markdown>
-        </div>
-      ) : (
-        <MarkdownEditor
-          key={selectedArtifact.id}
-          title={lifecycleArtifactLabel(selectedArtifact.role) + " document"}
-          description={
-            artifactReadOnly
-              ? "Read-only in the current lifecycle state."
-              : "Canonical governed lifecycle document."
-          }
-          sha256={selectedArtifact.sha256}
-          markdown={markdown}
-          readOnly={artifactReadOnly}
-          onDirtyChange={(value) => {
-            setDirty(value);
-            onDirtyChange(value);
-          }}
-          onSave={async (expectedSha256, value) => {
-            try {
-              return await api.saveArtifactContent(selectedArtifact.id, {
-                expectedSha256,
-                markdown: value,
-              });
-            } catch (error) {
-              onMutationError?.(error);
-              throw error;
-            } finally {
-              await invalidateWorkbenchMutation(queryClient, workItem.id);
-            }
-          }}
-          toolbarAccessory={
-            artifactReadOnly ? undefined : <DocumentationControls dirty={dirty} state={git} mutationsDisabled={mutationsDisabled} />
-          }
-          viewAside={
-            selectedArtifact.role === "R2" ? (
-              <dl className="order-lifecycle-authority-summary">
-                <div>
-                  <dt>Status</dt>
-                  <dd><WorkbenchStatus tone="success" label={artifactReadOnly ? "Reviewed governed material" : "Current governed material"} /></dd>
-                </div>
-                <div>
-                  <dt>Authority</dt>
-                  <dd>
-                    <span>Requirements document</span>
-                    <code>{selectedArtifact.authorityLayer === null
-                      ? "Lifecycle authority"
-                      : selectedArtifact.authorityLayer + " lifecycle authority"}</code>
-                  </dd>
-                </div>
-              </dl>
-            ) : undefined
-          }
-          technicalDetails={
-            <DocumentationTechnicalDetails
-              selectedRepositoryPath={selectedArtifact.repositoryPath}
-              state={git}
-            />
-          }
-        />
-      )}
-      {!artifactReadOnly ? <DocumentationGitConfirmation state={git} /> : null}
-    </section>
+            )}
+            {readOnly && <WorkbenchStatus tone="neutral" label="Read-only" />}
+          </>
+        }
+        omitHeader={props.embeddedReadOnly}
+        content={content}
+      />
+    </div>
   );
 };
-
-export const ReadOnlyLifecycleDocumentMaterial = (
-  props: Readonly<{
-    workItem: WorkItem;
-    artifactId: ArtifactRef["id"];
-    onOpenArtifactEvidence: (artifactId: ArtifactRef["id"]) => void;
-    onContextDocumentChange: (path: string | null, sha256: Sha256 | null) => void;
-    embeddedReadOnly?: boolean;
-    historicalArtifact?: ArtifactRef;
-  }>,
-) => (
-  <LifecycleDocumentMaterial
-    {...props}
-    readOnly
-    onDirtyChange={() => {}}
-  />
+export const ReadOnlyLifecycleDocumentMaterial = (props: Omit<MaterialProps, "onDirtyChange">) => (
+  <LifecycleDocumentMaterial {...props} readOnly onDirtyChange={() => {}} />
 );
+
+import { DocumentChangeView } from "./DocumentChangeView.tsx";
+export const ProposalContent = ({
+  proposal,
+  workItem,
+  base,
+}: {
+  proposal: import("../../src/core/contracts.ts").ArtifactProposalCreatedContent;
+  workItem: WorkItem;
+  base?: string | null;
+}) => {
+  const target = proposal.target;
+  const id = target.kind === "LIFECYCLE" ? target.candidateRevisionId : null;
+  const query = useQuery({
+    queryKey: workbenchQueryKeys.artifactContent(id),
+    enabled: id !== null,
+    queryFn: () => api.readArtifactContent(id!),
+  });
+  if (target.kind === "PROJECT")
+    return base === undefined ? (
+      <WorkbenchProse>{target.content}</WorkbenchProse>
+    ) : (
+      <DocumentChangeView content={target.content} base={base} />
+    );
+  if (!query.data)
+    return (
+      <WorkbenchState
+        kind={query.isError ? "error" : "loading"}
+        title={query.isError ? "Proposal unavailable" : "Loading proposal…"}
+      />
+    );
+  const role = proposal.role;
+  if (role === "GOVERNANCE" || role === "PROJECT_MANIFEST" || role === "VERIFICATION_MATERIAL") return null;
+  try {
+    const raw = new TextDecoder("utf-8", { fatal: true }).decode(query.data);
+    const proposed = decodeLifecycleContent(role, workItem.schemaId, raw);
+    if (base === undefined) return <RevisionProse content={proposed} />;
+    let original: string | null = null;
+    if (base !== null) {
+      try {
+        original = lifecycleMarkdown(decodeLifecycleContent(role, workItem.schemaId, base));
+      } catch {
+        return <RevisionProse content={proposed} />;
+      }
+    }
+    return <DocumentChangeView content={lifecycleMarkdown(proposed)} base={original} />;
+  } catch {
+    return <WorkbenchState kind="error" title="Proposal content is invalid" />;
+  }
+};

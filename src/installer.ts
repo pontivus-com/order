@@ -1,23 +1,42 @@
-import { createInterface } from "node:readline/promises";
 import {
   chmodSync,
+  closeSync,
+  constants,
   copyFileSync,
   existsSync,
+  fchmodSync,
+  fstatSync,
+  fsyncSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
+  readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { createInterface } from "node:readline/promises";
 import { pathToFileURL } from "node:url";
+import type { InstallerDatabaseCustody } from "./shell/installer-database.ts";
+import { isSupportedOpenCodeVersion, openCodeVersionPolicy } from "./shell/opencode-version.ts";
+import type { InstalledServiceContainment, ServiceContainmentEffects } from "./shell/process.ts";
+import type {
+  InstallerConfigPublication,
+  InstallerConfigSnapshot,
+  InstallerManifestCustody,
+  InstallerManifestEffects,
+} from "./shell/setup.ts";
 
-import type { LegacyDatabaseArchive } from "./shell/sqlite.ts";
+import { applicationEntry, installerToolsEntry } from "./installer/layout.ts";
+type InstallerTools = typeof import("../scripts/installer-tools.ts");
 
 const bunVersion = "1.4.4";
 const nodeVersion = "26.13.0";
-const openCodeVersion = "2.2.6";
+const openCodeInstallSpec = `^${openCodeVersionPolicy.baseline.join(".")}`;
 
 type InstallerArguments = Readonly<{
   sourceRoot: string;
@@ -57,8 +76,8 @@ const runCommand = (
   });
   if (result.exitCode !== 0) {
     const stderr = terminal ? "" : decode(result.stderr).trim();
-    const detail = stderr.length === 0 ? "" : ": " + stderr;
-    fail("command failed (" + argv.join(" ") + ")" + detail);
+    const detail = stderr.length === 0 ? "" : `: ${stderr}`;
+    fail(`command failed (${argv.join(" ")})${detail}`);
   }
   return terminal ? "" : decode(result.stdout);
 };
@@ -79,14 +98,14 @@ const commandSucceeds = (
 };
 
 const requireHostCommand = (name: string, cwd: string): void => {
-  if (!commandSucceeds(["sh", "-c", "command -v " + name], cwd)) {
-    fail("required host command is unavailable: " + name);
+  if (!commandSucceeds(["sh", "-c", `command -v ${name}`], cwd)) {
+    fail(`required host command is unavailable: ${name}`);
   }
 };
 
 const requireAbsolute = (name: string, value: string): string => {
   if (!isAbsolute(value) || value.includes("\0") || value.includes("\n") || value.includes("\r")) {
-    fail(name + " must be a safe absolute path");
+    fail(`${name} must be a safe absolute path`);
   }
   return value;
 };
@@ -143,7 +162,7 @@ const resolveLocations = (environment: NodeJS.ProcessEnv): InstallerLocations =>
 const downloadBytes = async (url: string): Promise<Uint8Array> => {
   const response = await fetch(url, { redirect: "follow" });
   if (!response.ok) {
-    fail("download failed: " + url + " (HTTP " + response.status + ")");
+    fail(`download failed: ${url} (HTTP ${response.status})`);
   }
   return new Uint8Array(await response.arrayBuffer());
 };
@@ -157,28 +176,26 @@ const sha256Hex = (bytes: Uint8Array): string => {
   return hasher.digest("hex");
 };
 
-const shellQuote = (value: string): string =>
-  "'" + value.replaceAll("'", "'\"'\"'") + "'";
+const shellQuote = (value: string): string => `'${value.replaceAll("'", "'\"'\"'")}'`;
 
 const systemdQuote = (value: string): string =>
-  '"' + value.replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("%", "%%") + '"';
+  `"${value.replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("%", "%%")}"`;
 
 export const buildLauncherScript = (
   locations: Pick<InstallerLocations, "installRoot" | "stateRoot" | "bind">,
 ): string => {
   const bun = join(locations.installRoot, "runtime", "bun", "bin", "bun");
-  const nodeBin = join(locations.installRoot, "runtime", "node", "bin");
   const bunBin = join(locations.installRoot, "runtime", "bun", "bin");
   const openCode = join(locations.installRoot, "runtime", "opencode", "opencode");
-  const cli = join(locations.installRoot, "app", "src", "cli.ts");
+  const cli = join(locations.installRoot, "app", applicationEntry);
   return [
     "#!/usr/bin/env bash",
     "set -euo pipefail",
-    "export PATH=" + shellQuote(nodeBin) + ":" + shellQuote(bunBin) + ':"$PATH"',
-    "export PONTIVUS_ORDER_OPENCODE_BIN=" + shellQuote(openCode),
-    "export PONTIVUS_ORDER_STATE_ROOT=" + shellQuote(locations.stateRoot),
-    "export PONTIVUS_ORDER_BIND=" + shellQuote(locations.bind),
-    "exec " + shellQuote(bun) + " " + shellQuote(cli) + ' "$@"',
+    `export PATH=${shellQuote(bunBin)}:"$PATH"`,
+    `export PONTIVUS_ORDER_OPENCODE_BIN=${shellQuote(openCode)}`,
+    `export PONTIVUS_ORDER_STATE_ROOT=${shellQuote(locations.stateRoot)}`,
+    `export PONTIVUS_ORDER_BIND=${shellQuote(locations.bind)}`,
+    `exec ${shellQuote(bun)} --no-install ${shellQuote(cli)} "$@"`,
     "",
   ].join("\n");
 };
@@ -191,7 +208,9 @@ export const buildUserServiceUnit = (launcher: string): string =>
     "",
     "[Service]",
     "Type=simple",
-    "ExecStart=" + systemdQuote(launcher) + " daemon",
+    `ExecStart=${systemdQuote(launcher)} daemon`,
+    "KillMode=control-group",
+    "SendSIGKILL=yes",
     "Restart=on-failure",
     "RestartSec=2",
     "",
@@ -201,16 +220,25 @@ export const buildUserServiceUnit = (launcher: string): string =>
   ].join("\n");
 
 const terminalQuestion = async (prompt: string): Promise<string> => {
-  const input = createInterface({ input: process.stdin, output: process.stdout });
+  const input = createInterface({
+    input: process.stdin,
+    output: process.stdout,
+  });
+  const cancellation = new AbortController();
+  const cancel = () => cancellation.abort();
+  input.once("close", cancel);
+  input.once("SIGINT", cancel);
   try {
-    return await input.question(prompt);
+    return await input.question(prompt, { signal: cancellation.signal });
   } finally {
+    input.removeListener("close", cancel);
+    input.removeListener("SIGINT", cancel);
     input.close();
   }
 };
 
 const step = (message: string): void => {
-  process.stdout.write("\nOrder installer — " + message + "\n");
+  process.stdout.write(`\nOrder installer — ${message}\n`);
 };
 
 const writeProfilePath = (home: string, binDir: string): void => {
@@ -220,10 +248,6 @@ const writeProfilePath = (home: string, binDir: string): void => {
   if (existsSync(profile)) {
     const current = readFileSync(profile, "utf8");
     if (current.includes(marker)) return;
-    if (current.includes("# Gateweft user-local launcher")) {
-      writeFileSync(profile, current.replace("# Gateweft user-local launcher", marker), "utf8");
-      return;
-    }
   }
   const addition = [
     "",
@@ -238,60 +262,31 @@ const writeProfilePath = (home: string, binDir: string): void => {
   writeFileSync(profile, addition, { encoding: "utf8", flag: "a" });
 };
 
-const runtimeEnvironment = (
-  locations: InstallerLocations,
-): NodeJS.ProcessEnv => ({
+const runtimeEnvironment = (locations: InstallerLocations): NodeJS.ProcessEnv => ({
   ...process.env,
-  PATH:
-    join(locations.installRoot, "runtime", "node", "bin") +
-    ":" +
-    join(locations.installRoot, "runtime", "bun", "bin") +
-    ":" +
-    (process.env.PATH ?? ""),
-  PONTIVUS_ORDER_OPENCODE_BIN: join(
-    locations.installRoot,
-    "runtime",
-    "opencode",
-    "opencode",
-  ),
+  PATH: join(locations.installRoot, "runtime", "bun", "bin") + ":" + (process.env.PATH ?? ""),
+  PONTIVUS_ORDER_OPENCODE_BIN: join(locations.installRoot, "runtime", "opencode", "opencode"),
   PONTIVUS_ORDER_STATE_ROOT: locations.stateRoot,
   PONTIVUS_ORDER_BIND: locations.bind,
 });
 
-const verifySource = (
-  sourceRoot: string,
-  sourceCommit: string,
-): InstallerSourceKind => {
+const verifySource = (sourceRoot: string, sourceCommit: string): InstallerSourceKind => {
   if (!/^[0-9a-f]{40}$/.test(sourceCommit)) {
     fail("installer source commit must be an exact lowercase Git commit");
   }
 
-  const repositoryRoot = commandSucceeds(
-    ["git", "-C", sourceRoot, "rev-parse", "--show-toplevel"],
-    sourceRoot,
-  )
-    ? runCommand(
-        ["git", "-C", sourceRoot, "rev-parse", "--show-toplevel"],
-        sourceRoot,
-      ).trim()
+  const repositoryRoot = commandSucceeds(["git", "-C", sourceRoot, "rev-parse", "--show-toplevel"], sourceRoot)
+    ? runCommand(["git", "-C", sourceRoot, "rev-parse", "--show-toplevel"], sourceRoot).trim()
     : null;
 
   if (repositoryRoot === sourceRoot) {
-    if (
-      runCommand(["git", "-C", sourceRoot, "rev-parse", "HEAD"], sourceRoot).trim() !==
-        sourceCommit
-    ) {
+    if (runCommand(["git", "-C", sourceRoot, "rev-parse", "HEAD"], sourceRoot).trim() !== sourceCommit) {
       fail("installer source commit changed after bootstrap");
     }
     if (!commandSucceeds(["git", "-C", sourceRoot, "diff", "--quiet", "--"], sourceRoot)) {
       fail("refusing to install from a checkout with unstaged changes");
     }
-    if (
-      !commandSucceeds(
-        ["git", "-C", sourceRoot, "diff", "--cached", "--quiet", "--"],
-        sourceRoot,
-      )
-    ) {
+    if (!commandSucceeds(["git", "-C", sourceRoot, "diff", "--cached", "--quiet", "--"], sourceRoot)) {
       fail("refusing to install from a checkout with staged changes");
     }
     return "GIT_CHECKOUT";
@@ -308,11 +303,7 @@ const verifySource = (
   } catch {
     fail("release bundle contains an invalid RELEASE.json");
   }
-  if (
-    releaseManifest === null ||
-    typeof releaseManifest !== "object" ||
-    Array.isArray(releaseManifest)
-  ) {
+  if (releaseManifest === null || typeof releaseManifest !== "object" || Array.isArray(releaseManifest)) {
     fail("release bundle contains an invalid RELEASE.json");
   }
   const releaseRecord = releaseManifest as Record<string, unknown>;
@@ -351,40 +342,43 @@ const verifySource = (
 };
 
 const installNode = async (staging: string, sourceRoot: string): Promise<string> => {
-  const nodeArch = process.arch === "x64"
-    ? "x64"
-    : process.arch === "arm64"
-      ? "arm64"
-      : fail("unsupported Linux architecture: " + process.arch);
-  const archive = "node-v" + nodeVersion + "-linux-" + nodeArch + ".tar.xz";
-  const base = "https://nodejs.org/dist/v" + nodeVersion;
+  const nodeArch =
+    process.arch === "x64"
+      ? "x64"
+      : process.arch === "arm64"
+        ? "arm64"
+        : fail(`unsupported Linux architecture: ${process.arch}`);
+  const archive = `node-v${nodeVersion}-linux-${nodeArch}.tar.xz`;
+  const base = `https://nodejs.org/dist/v${nodeVersion}`;
   const downloads = join(staging, "downloads");
+  mkdirSync(downloads, { recursive: true });
   const archivePath = join(downloads, archive);
-  const manifest = await downloadText(base + "/SHASUMS256.txt");
-  const line = manifest.split(/\r?\n/).find((value) => value.endsWith("  " + archive));
+  const manifest = await downloadText(`${base}/SHASUMS256.txt`);
+  const line = manifest.split(/\r?\n/).find((value) => value.endsWith(`  ${archive}`));
   const expected = line?.trim().split(/\s+/)[0];
   if (expected === undefined || !/^[0-9a-f]{64}$/.test(expected)) {
-    fail("Node checksum manifest does not contain " + archive);
+    fail(`Node checksum manifest does not contain ${archive}`);
   }
-  const bytes = await downloadBytes(base + "/" + archive);
+  const bytes = await downloadBytes(`${base}/${archive}`);
   if (sha256Hex(bytes) !== expected) fail("Node archive SHA-256 verification failed");
   writeFileSync(archivePath, bytes);
   const nodeRoot = join(staging, "runtime", "node");
   mkdirSync(nodeRoot, { recursive: true });
   runCommand(["tar", "-xJf", archivePath, "--strip-components=1", "-C", nodeRoot], sourceRoot);
   const node = join(nodeRoot, "bin", "node");
-  if (runCommand([node, "--version"], sourceRoot).trim() !== "v" + nodeVersion) {
-    fail("installed Node version does not match v" + nodeVersion);
+  if (runCommand([node, "--version"], sourceRoot).trim() !== `v${nodeVersion}`) {
+    fail(`installed Node version does not match v${nodeVersion}`);
   }
   return node;
 };
 
 const installOpenCode = (
+  materialized: string,
   staging: string,
   sourceRoot: string,
   bun: string,
   node: string,
-): string => {
+): void => {
   const runtime = join(staging, "runtime");
   const home = join(runtime, "home");
   const config = join(runtime, "config");
@@ -399,47 +393,38 @@ const installOpenCode = (
     BUN_INSTALL_GLOBAL_DIR: global,
     BUN_INSTALL_BIN: bin,
     BUN_INSTALL_CACHE_DIR: cache,
-    PATH: dirname(bun) + ":" + dirname(node) + ":" + (process.env.PATH ?? ""),
+    PATH: `${dirname(bun)}:${dirname(node)}:${process.env.PATH ?? ""}`,
   };
-  runCommand(
-    [bun, "install", "-g", "--trust", "@opencode/cli@" + openCodeVersion],
-    sourceRoot,
-    environment,
-    true,
-  );
+  runCommand([bun, "install", "-g", "--trust", `@opencode/cli@${openCodeInstallSpec}`], sourceRoot, environment, true);
   const installed = join(bin, "opencode");
   if (!existsSync(installed)) fail("OpenCode install did not produce the expected binary");
-  const materialized = join(runtime, "opencode", "opencode");
+  mkdirSync(dirname(materialized), { recursive: true });
   copyFileSync(installed, materialized);
   chmodSync(materialized, 0o755);
-  if (runCommand([materialized, "--version"], sourceRoot).trim() !== "opencode v" + openCodeVersion) {
-    fail("installed OpenCode version does not match opencode v" + openCodeVersion);
+  const installedVersion = runCommand([materialized, "--version"], dirname(materialized), {
+    HOME: home,
+    XDG_CONFIG_HOME: config,
+    PATH: dirname(materialized),
+  }).trim();
+  if (!isSupportedOpenCodeVersion(installedVersion)) {
+    fail(`installed OpenCode version ${installedVersion} is not a supported ${openCodeVersionPolicy.label} release`);
   }
-  return materialized;
 };
 
-const buildApplication = (
+const prepareDistribution = (
   staging: string,
   sourceRoot: string,
   sourceCommit: string,
   sourceKind: InstallerSourceKind,
   bun: string,
   node: string,
-): void => {
-  const app = join(staging, "app");
-  const downloads = join(staging, "downloads");
+): string => {
+  if (sourceKind === "RELEASE_BUNDLE") return sourceRoot;
+  const app = join(staging, "source");
+  const media = join(staging, "media");
   mkdirSync(app, { recursive: true });
-  mkdirSync(downloads, { recursive: true });
-  const archive = join(downloads, "source.tar");
-
-  if (sourceKind === "GIT_CHECKOUT") {
-    runCommand(
-      ["git", "-C", sourceRoot, "archive", "--format=tar", "--output=" + archive, sourceCommit],
-      sourceRoot,
-    );
-  } else {
-    runCommand(["tar", "-cf", archive, "-C", sourceRoot, "."], sourceRoot);
-  }
+  const archive = join(staging, "downloads", "source.tar");
+  runCommand(["git", "-C", sourceRoot, "archive", "--format=tar", `--output=${archive}`, sourceCommit], sourceRoot);
   runCommand(["tar", "-xf", archive, "-C", app], sourceRoot);
 
   const environment: NodeJS.ProcessEnv = {
@@ -457,62 +442,275 @@ const buildApplication = (
       (process.env.PATH ?? ""),
   };
   runCommand([bun, "ci"], app, environment, true);
-
-  if (sourceKind === "GIT_CHECKOUT") {
-    runCommand([node, "node_modules/vite/bin/vite.js", "build"], app, environment, true);
-  }
-  if (!existsSync(join(app, "dist", "index.html"))) {
-    fail(
-      sourceKind === "RELEASE_BUNDLE"
-        ? "release bundle lost certified dist/index.html during installation"
-        : "production build did not create dist/index.html",
-    );
-  }
-  writeFileSync(join(staging, "SOURCE_COMMIT"), sourceCommit + "\n", "utf8");
+  runCommand([node, "node_modules/vite/bin/vite.js", "build"], app, environment, true);
+  runCommand(
+    [bun, "--no-install", "scripts/build-application.ts", sourceRoot, media, sourceCommit],
+    app,
+    environment,
+    true,
+  );
+  return media;
 };
 
 const configureOrder = async (
+  tools: InstallerTools,
   locations: InstallerLocations,
-  projectManifestCreated: (path: string) => void,
+  established: boolean,
+  publication: InstallerConfigPublication,
+  projectManifestCreated: (custody: InstallerManifestCustody) => void,
+  question: typeof terminalQuestion,
+  manifestEffects?: InstallerManifestEffects,
+  identityWritten?: Parameters<typeof import("./shell/setup.ts").runInstallerGuidedSetup>[7],
 ) => {
-  const setupUrl = pathToFileURL(
-    join(locations.installRoot, "app", "src", "shell", "setup.ts"),
-  ).href;
-  const setupModule = await import(setupUrl) as typeof import("./shell/setup.ts");
-  const legacyV2Config = setupModule.readLegacyOrderConfigV2ForInstall(
-    locations.stateRoot,
-  );
+  const { setupModule } = tools;
+  let selectedProject: import("./shell/project.ts").ConfiguredProject | undefined;
   const code = await setupModule.runInstallerGuidedSetup(
     runtimeEnvironment(locations),
     (value) => process.stdout.write(value),
-    terminalQuestion,
+    question,
+    established,
+    publication,
     projectManifestCreated,
+    manifestEffects,
+    identityWritten,
+    (project) => {
+      selectedProject = project;
+    },
   );
   if (code !== 0) fail("Order guided configuration did not complete");
-  return { setupModule, legacyV2Config } as const;
+  const currentConfig = setupModule.readInstalledOrderConfigForInstall(locations.stateRoot);
+  if (currentConfig.version !== 5) fail("installer requires the current v5 OrderConfig");
+  return {
+    setupModule,
+    currentConfig,
+    selectedProject,
+  } as const;
 };
 
-const activateService = async (
-  locations: InstallerLocations,
-  launcher: string,
-): Promise<Readonly<{ unitPath: string; previousUnit: string | null }>> => {
-  const unitDir = join(locations.userConfigHome, "systemd", "user");
-  const unitPath = join(unitDir, "pontivus-order.service");
-  mkdirSync(unitDir, { recursive: true });
-  const previousUnit = existsSync(unitPath) ? readFileSync(unitPath, "utf8") : null;
-  const temporary = unitPath + ".tmp." + process.pid;
-  writeFileSync(temporary, buildUserServiceUnit(launcher), { encoding: "utf8", mode: 0o644 });
-  renameSync(temporary, unitPath);
-  runCommand(["systemctl", "--user", "daemon-reload"], locations.home);
-  runCommand(["systemctl", "--user", "enable", "pontivus-order.service"], locations.home);
-  runCommand(["systemctl", "--user", "restart", "pontivus-order.service"], locations.home);
-  return { unitPath, previousUnit };
+// Invocation-local proof shared by installer-owned regular file effects.
+const captureInstallerFile = (path: string) => {
+  if (realpathSync(path) !== path) fail(`installer file path is not canonical: ${path}`);
+  const entry = lstatSync(path, { bigint: true });
+  if (!entry.isFile()) fail(`installer file is not a regular file: ${path}`);
+  const descriptor = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const before = fstatSync(descriptor, { bigint: true });
+    if (
+      !before.isFile() ||
+      before.dev !== entry.dev ||
+      before.ino !== entry.ino ||
+      before.mode !== entry.mode ||
+      before.uid !== entry.uid
+    )
+      fail(`installer file identity changed: ${path}`);
+    const bytes = readFileSync(descriptor);
+    const after = lstatSync(path, { bigint: true });
+    if (
+      before.dev !== after.dev ||
+      before.ino !== after.ino ||
+      before.mode !== after.mode ||
+      before.uid !== after.uid ||
+      before.size !== after.size ||
+      before.mtimeNs !== after.mtimeNs ||
+      before.ctimeNs !== after.ctimeNs
+    ) {
+      fail(`installer file changed during observation: ${path}`);
+    }
+    return {
+      device: before.dev,
+      inode: before.ino,
+      mode: before.mode,
+      uid: before.uid,
+      bytes,
+    };
+  } finally {
+    closeSync(descriptor);
+  }
 };
 
-const waitForHealthyDaemon = async (
+type InstallerFileIdentity = ReturnType<typeof captureInstallerFile>;
+
+const sameInstallerFile = (observed: InstallerFileIdentity, expected: InstallerFileIdentity): boolean =>
+  observed.device === expected.device &&
+  observed.inode === expected.inode &&
+  observed.mode === expected.mode &&
+  observed.uid === expected.uid &&
+  observed.bytes.equals(expected.bytes);
+
+const requireInstallerFile = (path: string, expected: InstallerFileIdentity | null): void => {
+  if (expected === null) {
+    if (footprintEntryExists(path)) fail(`unexpected installer file at ${path}`);
+  } else if (!footprintEntryExists(path) || !sameInstallerFile(captureInstallerFile(path), expected)) {
+    fail(`installer file identity or bytes changed: ${path}`);
+  }
+};
+
+// The installed application is a managed directory namespace. Prove the
+// root identity before moving or recursively removing it; do not adopt
+// a replacement root merely because it occupies the expected pathname.
+const captureInstallerDirectory = (path: string) => {
+  if (realpathSync(path) !== path) throw new TypeError(`installer directory is not canonical: ${path}`);
+  const entry = lstatSync(path, { bigint: true });
+  if (!entry.isDirectory()) throw new TypeError(`installer directory is not a real directory: ${path}`);
+  const descriptor = openSync(path, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+  try {
+    const opened = fstatSync(descriptor, { bigint: true });
+    const after = lstatSync(path, { bigint: true });
+    if (
+      !opened.isDirectory() ||
+      opened.dev !== entry.dev ||
+      opened.ino !== entry.ino ||
+      opened.dev !== after.dev ||
+      opened.ino !== after.ino ||
+      opened.uid !== entry.uid ||
+      opened.uid !== after.uid ||
+      opened.mode !== entry.mode ||
+      opened.mode !== after.mode
+    ) {
+      throw new TypeError(`installer directory changed during inspection: ${path}`);
+    }
+    return {
+      device: opened.dev,
+      inode: opened.ino,
+      uid: opened.uid,
+      mode: opened.mode,
+    };
+  } finally {
+    closeSync(descriptor);
+  }
+};
+type InstallerDirectoryIdentity = ReturnType<typeof captureInstallerDirectory>;
+
+const requireInstallerDirectory = (path: string, expected: InstallerDirectoryIdentity | null): void => {
+  if (expected === null) {
+    if (footprintEntryExists(path)) throw new TypeError(`unexpected installer directory at ${path}`);
+    return;
+  }
+  const observed = captureInstallerDirectory(path);
+  if (
+    observed.device !== expected.device ||
+    observed.inode !== expected.inode ||
+    observed.uid !== expected.uid ||
+    observed.mode !== expected.mode
+  ) {
+    throw new TypeError(`installer directory identity changed: ${path}`);
+  }
+};
+
+const writeExclusiveInstallerFile = (path: string, bytes: Uint8Array, mode: number): InstallerFileIdentity => {
+  const descriptor = openSync(
+    path,
+    constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
+    0o600,
+  );
+  let expected: InstallerFileIdentity;
+  try {
+    writeFileSync(descriptor, bytes);
+    fchmodSync(descriptor, mode);
+    fsyncSync(descriptor);
+    const stat = fstatSync(descriptor, { bigint: true });
+    expected = {
+      device: stat.dev,
+      inode: stat.ino,
+      mode: stat.mode,
+      uid: stat.uid,
+      bytes: Buffer.from(bytes),
+    };
+  } catch (error) {
+    throw new Error(`installer file write incomplete; inspect ${path}: ${String(error)}`, { cause: error });
+  } finally {
+    closeSync(descriptor);
+  }
+  requireInstallerFile(path, expected);
+  return expected;
+};
+
+type ServiceRecovery = Readonly<{
+  path: string;
+  identity: InstallerFileIdentity;
+}>;
+
+const releaseServiceRecovery = (recovery: ServiceRecovery, remove: typeof rmSync = rmSync): void => {
+  requireInstallerFile(recovery.path, recovery.identity);
+  remove(recovery.path);
+  requireInstallerFile(recovery.path, null);
+};
+
+const captureServiceState = (locations: InstallerLocations, environment: NodeJS.ProcessEnv) => {
+  const unitPath = join(locations.userConfigHome, "systemd", "user", "pontivus-order.service");
+  const previousUnit = footprintEntryExists(unitPath) ? captureInstallerFile(unitPath) : null;
+  const enablement = runCommand(
+    ["systemctl", "--user", "show", "--property=UnitFileState", "--value", "pontivus-order.service"],
+    locations.home,
+    environment,
+  ).trim();
+  if (enablement !== "enabled" && enablement !== "disabled" && !(previousUnit === null && enablement === "")) {
+    fail(`unsupported prior service enablement: ${enablement}`);
+  }
+  const activity = observeServiceActivity("pontivus-order.service", locations.home, environment);
+  if (previousUnit === null && (activity === "active" || enablement === "enabled")) {
+    fail(`service exists outside the supported unit path: ${unitPath}`);
+  }
+  return { unitPath, previousUnit, enablement, activity } as const;
+};
+
+const activateService = (
   locations: InstallerLocations,
   launcher: string,
-): Promise<void> => {
+  prior: ReturnType<typeof captureServiceState>,
+  environment: NodeJS.ProcessEnv,
+  unitPublished: (identity: InstallerFileIdentity) => void,
+  recoveryCreated: (recovery: ServiceRecovery) => void,
+  restartAttempted: () => void,
+  rename: typeof renameSync,
+): void => {
+  const unitPath = prior.unitPath;
+  mkdirSync(dirname(unitPath), { recursive: true });
+  requireInstallerFile(unitPath, prior.previousUnit);
+  if (prior.previousUnit !== null) {
+    const path = `${unitPath}.previous.${crypto.randomUUID()}`;
+    const identity = writeExclusiveInstallerFile(
+      path,
+      prior.previousUnit.bytes,
+      Number(prior.previousUnit.mode & 0o777n),
+    );
+    recoveryCreated({ path, identity });
+  }
+  const temporary = `${unitPath}.tmp.${crypto.randomUUID()}`;
+  const identity = writeExclusiveInstallerFile(temporary, Buffer.from(buildUserServiceUnit(launcher)), 0o644);
+  try {
+    requireInstallerFile(unitPath, prior.previousUnit);
+    requireInstallerFile(temporary, identity);
+    rename(temporary, unitPath);
+    unitPublished(identity);
+    requireInstallerFile(unitPath, identity);
+  } catch (error) {
+    try {
+      if (footprintEntryExists(temporary)) {
+        requireInstallerFile(temporary, identity);
+        rmSync(temporary);
+      }
+    } catch (failure) {
+      throw new AggregateError(
+        [error, failure],
+        "service unit publication failed: " +
+          String(error) +
+          "; temporary unit retained at " +
+          temporary +
+          ": " +
+          String(failure),
+      );
+    }
+    throw error;
+  }
+  runCommand(["systemctl", "--user", "daemon-reload"], locations.home, environment);
+  runCommand(["systemctl", "--user", "enable", "pontivus-order.service"], locations.home, environment);
+  requireInstallerFile(unitPath, identity);
+  restartAttempted();
+  runCommand(["systemctl", "--user", "restart", "pontivus-order.service"], locations.home, environment);
+};
+
+const waitForHealthyDaemon = async (locations: InstallerLocations, launcher: string): Promise<void> => {
   const environment = runtimeEnvironment(locations);
   for (let attempt = 0; attempt < 60; attempt += 1) {
     if (commandSucceeds([launcher, "status"], locations.home, environment)) return;
@@ -523,407 +721,887 @@ const waitForHealthyDaemon = async (
 
 const restoreUnit = (
   locations: InstallerLocations,
-  unitPath: string,
-  previousUnit: string | null,
-): void => {
-  try {
-    runCommand(["systemctl", "--user", "stop", "pontivus-order.service"], locations.home);
-  } catch {
-    // Rollback continues even if the newly started service already exited.
-  }
-  if (previousUnit === null) {
-    rmSync(unitPath, { force: true });
-  } else {
-    writeFileSync(unitPath, previousUnit, { encoding: "utf8", mode: 0o644 });
-  }
-  try {
-    runCommand(["systemctl", "--user", "daemon-reload"], locations.home);
-  } catch {
-    // Preserve the original installation bytes even if host supervision cannot be reloaded.
-  }
-};
-
-const restoreConfigSnapshot = (
-  snapshot: Readonly<{ path: string; bytes: Uint8Array | null }>,
-): void => {
-  if (snapshot.bytes === null) {
-    rmSync(snapshot.path, { force: true });
-    return;
-  }
-  writeFileSync(snapshot.path, snapshot.bytes, { mode: 0o600 });
-  chmodSync(snapshot.path, 0o600);
-};
-
-
-type LegacyGateweftLocations = Readonly<{
-  installRoot: string;
-  stateRoot: string;
-  launcher: string;
-  unitPath: string;
-}>;
-
-export type LegacyGateweftMigration = Readonly<{
-  locations: LegacyGateweftLocations;
-  detected: boolean;
-  installMoved: boolean;
-  stateMoved: boolean;
-  serviceWasActive: boolean;
-}>;
-
-const legacyGateweftLocations = (
-  locations: InstallerLocations,
+  prior: ReturnType<typeof captureServiceState>,
+  published: InstallerFileIdentity,
+  recovery: ServiceRecovery | null,
   environment: NodeJS.ProcessEnv,
-): LegacyGateweftLocations => ({
-  installRoot: join(locations.home, ".local", "share", "gateweft"),
-  stateRoot: join(
-    environment.XDG_STATE_HOME ?? join(locations.home, ".local", "state"),
-    "gateweft",
-  ),
-  launcher: join(locations.binDir, "gateweft"),
-  unitPath: join(locations.userConfigHome, "systemd", "user", "gateweft.service"),
-});
-
-const legacyGateweftFootprintExists = (
-  locations: LegacyGateweftLocations,
-): boolean =>
-  existsSync(locations.installRoot) ||
-  existsSync(locations.stateRoot) ||
-  existsSync(locations.launcher) ||
-  existsSync(locations.unitPath);
-
-const currentOrderFootprintExists = (locations: InstallerLocations): boolean =>
-  existsSync(locations.installRoot) ||
-  existsSync(locations.stateRoot) ||
-  existsSync(join(locations.binDir, "order")) ||
-  existsSync(join(locations.userConfigHome, "systemd", "user", "pontivus-order.service"));
-
-const renameDatabaseNamespace = (
-  stateRoot: string,
-  fromName: "gateweft.sqlite3" | "order.sqlite3",
-  toName: "gateweft.sqlite3" | "order.sqlite3",
+  rename: typeof renameSync,
 ): void => {
-  for (const suffix of ["", "-wal", "-shm"] as const) {
-    const from = join(stateRoot, fromName + suffix);
-    if (!existsSync(from)) continue;
-    const to = join(stateRoot, toName + suffix);
-    if (existsSync(to)) {
-      fail("legacy/current database namespaces both exist in " + stateRoot);
+  requireInstallerFile(prior.unitPath, published);
+  const failures: unknown[] = [];
+  const compensate = (label: string, operation: () => void): boolean => {
+    try {
+      operation();
+      return true;
+    } catch (error) {
+      failures.push(new Error(`${label}: ${String(error)}`, { cause: error }));
+      return false;
     }
-    renameSync(from, to);
-  }
-};
-
-export const migrateLegacyGateweftInstallation = (
-  locations: InstallerLocations,
-  environment: NodeJS.ProcessEnv,
-): LegacyGateweftMigration => {
-  const legacy = legacyGateweftLocations(locations, environment);
-  const detected = legacyGateweftFootprintExists(legacy);
-  const empty: LegacyGateweftMigration = {
-    locations: legacy,
-    detected,
-    installMoved: false,
-    stateMoved: false,
-    serviceWasActive: false,
   };
-  if (!detected) return empty;
-
-  if (currentOrderFootprintExists(locations)) {
-    fail("Gateweft predecessor and Order productive roots both exist; resolve the conflict before installing");
+  if (prior.enablement !== "enabled") {
+    compensate("prior service disablement", () =>
+      runCommand(["systemctl", "--user", "disable", "pontivus-order.service"], locations.home, environment),
+    );
   }
-
-  const serviceWasActive = commandSucceeds(
-    ["systemctl", "--user", "is-active", "--quiet", "gateweft.service"],
-    locations.home,
-    environment,
-  );
-  if (serviceWasActive) {
-    step("quiescing Gateweft predecessor service");
-    runCommand(["systemctl", "--user", "stop", "gateweft.service"], locations.home, environment);
+  const unitRestored = compensate(`prior unit bytes/mode at ${prior.unitPath}`, () => {
+    requireInstallerFile(prior.unitPath, published);
+    if (prior.previousUnit === null) {
+      rmSync(prior.unitPath);
+      requireInstallerFile(prior.unitPath, null);
+    } else {
+      if (recovery === null) throw new TypeError(`prior service recovery copy unavailable: ${prior.unitPath}`);
+      requireInstallerFile(recovery.path, recovery.identity);
+      const temporary = `${prior.unitPath}.restore.${crypto.randomUUID()}`;
+      try {
+        const restored = writeExclusiveInstallerFile(
+          temporary,
+          prior.previousUnit.bytes,
+          Number(prior.previousUnit.mode & 0o777n),
+        );
+        requireInstallerFile(prior.unitPath, published);
+        requireInstallerFile(temporary, restored);
+        rename(temporary, prior.unitPath);
+        requireInstallerFile(prior.unitPath, restored);
+      } catch (error) {
+        throw new Error(
+          "service restoration failed: " +
+            String(error) +
+            "; original recovery at " +
+            recovery.path +
+            (footprintEntryExists(temporary) ? `; restore temporary retained at ${temporary}` : ""),
+          { cause: error },
+        );
+      }
+    }
+  });
+  if (unitRestored) {
+    const reloaded = compensate("prior service daemon-reload", () =>
+      runCommand(["systemctl", "--user", "daemon-reload"], locations.home, environment),
+    );
+    if (reloaded && prior.enablement === "enabled") {
+      compensate("prior service enablement", () =>
+        runCommand(["systemctl", "--user", "enable", "pontivus-order.service"], locations.home, environment),
+      );
+    }
+    if (reloaded)
+      compensate("prior service enablement observation", () => {
+        const observed = runCommand(
+          ["systemctl", "--user", "show", "--property=UnitFileState", "--value", "pontivus-order.service"],
+          locations.home,
+          environment,
+        ).trim();
+        if (observed !== prior.enablement) fail(`prior enablement not restored: ${observed}`);
+      });
   }
+  if (failures.length > 0)
+    throw new AggregateError(failures, `service restoration incomplete: ${failures.map(String).join("; ")}`);
+};
 
-  let installMoved = false;
-  let stateMoved = false;
+const completeDeploymentFootprint = (root: string, launcher: string, unit: string): boolean => {
   try {
-    if (existsSync(legacy.installRoot)) {
-      mkdirSync(dirname(locations.installRoot), { recursive: true });
-      renameSync(legacy.installRoot, locations.installRoot);
-      installMoved = true;
-    }
-    if (existsSync(legacy.stateRoot)) {
-      mkdirSync(dirname(locations.stateRoot), { recursive: true });
-      renameSync(legacy.stateRoot, locations.stateRoot);
-      stateMoved = true;
-      renameDatabaseNamespace(locations.stateRoot, "gateweft.sqlite3", "order.sqlite3");
-    }
-    return { locations: legacy, detected: true, installMoved, stateMoved, serviceWasActive };
-  } catch (error) {
-    if (stateMoved && existsSync(locations.stateRoot)) {
-      renameDatabaseNamespace(locations.stateRoot, "order.sqlite3", "gateweft.sqlite3");
-      renameSync(locations.stateRoot, legacy.stateRoot);
-    }
-    if (installMoved && existsSync(locations.installRoot)) {
-      renameSync(locations.installRoot, legacy.installRoot);
-    }
-    if (serviceWasActive) {
-      runCommand(["systemctl", "--user", "restart", "gateweft.service"], locations.home, environment);
-    }
-    throw error;
+    const readRegular = (path: string, executable = false): string | null => {
+      if (realpathSync(path) !== path) return null;
+      const entry = lstatSync(path);
+      if (!entry.isFile() || (executable && (entry.mode & 0o111) === 0)) return null;
+      const descriptor = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+      try {
+        const opened = fstatSync(descriptor);
+        if (!opened.isFile() || opened.dev !== entry.dev || opened.ino !== entry.ino || opened.mode !== entry.mode)
+          return null;
+        return path === join(root, "SOURCE_COMMIT") ? readFileSync(descriptor, "utf8") : "";
+      } finally {
+        closeSync(descriptor);
+      }
+    };
+    const marker = readRegular(join(root, "SOURCE_COMMIT"));
+    return (
+      realpathSync(root) === root &&
+      lstatSync(root).isDirectory() &&
+      marker !== null &&
+      /^[0-9a-f]{40}\n$/.test(marker) &&
+      readRegular(join(root, "app", applicationEntry)) !== null &&
+      readRegular(join(root, "app", "dist", "index.html")) !== null &&
+      readRegular(join(root, "runtime", "bun", "bin", "bun"), true) !== null &&
+      readRegular(launcher, true) !== null &&
+      readRegular(unit) !== null
+    );
+  } catch {
+    return false;
   }
 };
 
-export const rollbackLegacyGateweftMigration = (
-  migration: LegacyGateweftMigration,
-  locations: InstallerLocations,
-  environment: NodeJS.ProcessEnv = process.env,
-): void => {
-  if (!migration.detected) return;
-  if (migration.stateMoved && existsSync(locations.stateRoot)) {
-    renameDatabaseNamespace(locations.stateRoot, "order.sqlite3", "gateweft.sqlite3");
-    renameSync(locations.stateRoot, migration.locations.stateRoot);
-  }
-  if (migration.installMoved && existsSync(locations.installRoot)) {
-    renameSync(locations.installRoot, migration.locations.installRoot);
-  }
-  if (migration.serviceWasActive) {
-    runCommand(["systemctl", "--user", "restart", "gateweft.service"], locations.home, environment);
+const confirmInstallationHistory = async (root: string, question: typeof terminalQuestion): Promise<boolean> => {
+  if (question === terminalQuestion && !process.stdin.isTTY) fail("installation history requires interactive input");
+  for (;;) {
+    const answer = (
+      await question(
+        "Did installation admission previously complete for " +
+          root +
+          " (including committed with finalization incomplete)? [y/N] ",
+      )
+    )
+      .trim()
+      .toLowerCase();
+    if (answer === "y" || answer === "yes") return true;
+    if (["", "n", "no", "unknown"].includes(answer)) return false;
+    process.stdout.write("Answer yes, no, or unknown.\n");
   }
 };
 
-export const retireLegacyGateweftArtifacts = (
-  migration: LegacyGateweftMigration,
-  locations: InstallerLocations,
-  environment: NodeJS.ProcessEnv = process.env,
-): void => {
-  if (!migration.detected) return;
-  if (existsSync(migration.locations.unitPath)) {
-    runCommand(["systemctl", "--user", "disable", "gateweft.service"], locations.home, environment);
-    rmSync(migration.locations.unitPath, { force: true });
-    runCommand(["systemctl", "--user", "daemon-reload"], locations.home);
+const footprintEntryExists = (path: string): boolean => lstatSync(path, { throwIfNoEntry: false }) !== undefined;
+
+// Observe only existing installer backup-name families for diagnostics. Never
+// adopt, move, or remove a backup from an earlier invocation automatically.
+const retainedDeploymentBackups = (target: string): readonly string[] => {
+  const parent = dirname(target);
+  if (!footprintEntryExists(parent)) return [];
+  const prefix = `${basename(target)}.previous.`;
+  return readdirSync(parent)
+    .filter((name) => name.startsWith(prefix))
+    .map((name) => join(parent, name));
+};
+
+// A successful stop command is not evidence of service quiescence.
+const observeServiceActivity = (unit: string, cwd: string, environment: NodeJS.ProcessEnv): "active" | "inactive" => {
+  const activity = runCommand(
+    ["systemctl", "--user", "show", "--property=ActiveState", "--value", unit],
+    cwd,
+    environment,
+  ).trim();
+  if (activity !== "active" && activity !== "inactive") {
+    throw new TypeError(`cannot establish supported service activity for ${unit}: ${activity}`);
   }
-  rmSync(migration.locations.launcher, { force: true });
+  return activity;
+};
+
+type InstallerProcessOwner = Pick<
+  typeof import("./shell/process.ts"),
+  "observeInstalledServiceContainment" | "requireEmptyServiceControlGroup" | "processSettlementUnproved"
+>;
+type InstallerInvocationOwner = Pick<
+  typeof import("./shell/runtime.ts"),
+  "claimInstallerStateRootCustody" | "requireInstallerStateRootCustody" | "releaseInstallerStateRootCustody"
+>;
+
+type InstallerCustody = Readonly<{
+  quiesce: (
+    unit: InstalledServiceContainment["unit"],
+    fragment: string,
+    launcher: string,
+    stateRoot: string,
+  ) => InstalledServiceContainment;
+  claim: (stateRoot: string, predecessor?: InstalledServiceContainment) => void;
+  require: (stateRoot: string) => void;
+  release: (rollback?: boolean) => void;
+  held: () => string | null;
+}>;
+
+const requireServiceQuiescence = (
+  unit: InstalledServiceContainment["unit"],
+  fragment: string,
+  launcher: string,
+  stateRoot: string,
+  cwd: string,
+  environment: NodeJS.ProcessEnv,
+  processOwner: InstallerProcessOwner,
+  effects?: ServiceContainmentEffects,
+  candidateRollback = false,
+): InstalledServiceContainment => {
+  // During rollback the invocation already published the exact candidate
+  // unit and launcher. Their current drift is a separate compensation
+  // conflict; the manager's effective group must still be proved stopped.
+  const launcherSource = candidateRollback ? null : captureInstallerFile(launcher);
+  if (launcherSource !== null) {
+    const lines = launcherSource.bytes.toString("utf8").split("\n");
+    if (!lines.includes(`export PONTIVUS_ORDER_STATE_ROOT=${shellQuote(stateRoot)}`)) {
+      throw new TypeError(`selected service launcher does not bind the exact state root: ${stateRoot}`);
+    }
+  }
+  const unitSource = candidateRollback ? null : captureInstallerFile(fragment);
+  const before = processOwner.observeInstalledServiceContainment(unit, fragment, launcher, cwd, environment, effects);
+  let stopFailure: unknown;
+  if (before.activity !== "inactive") {
+    try {
+      runCommand(["systemctl", "--user", "stop", unit], cwd, environment);
+    } catch (error) {
+      stopFailure = error;
+    }
+  }
+  try {
+    const after = processOwner.observeInstalledServiceContainment(unit, fragment, launcher, cwd, environment, effects);
+    if (after.activity !== "inactive" || after.group !== before.group) {
+      throw new TypeError(`service containment changed or remains active: ${unit}`);
+    }
+    processOwner.requireEmptyServiceControlGroup(after, 0, effects);
+    if (unitSource !== null && launcherSource !== null) {
+      requireInstallerFile(fragment, unitSource);
+      requireInstallerFile(launcher, launcherSource);
+    }
+    return { ...before, activity: "inactive", mainPid: 0 };
+  } catch (observationFailure) {
+    if (stopFailure !== undefined) {
+      throw new AggregateError(
+        [stopFailure, observationFailure],
+        `service quiescence could not be established for ${unit}`,
+      );
+    }
+    throw observationFailure;
+  }
+};
+
+export const createInstallerCustody = (
+  cwd: string,
+  environment: NodeJS.ProcessEnv,
+  processOwner: InstallerProcessOwner,
+  invocationOwner: InstallerInvocationOwner,
+  effects?: ServiceContainmentEffects,
+): InstallerCustody => {
+  let heldRoot: string | null = null;
+  let restoreUnmarked = false;
+  let initialClaim = true;
+  return {
+    quiesce: (unit, fragment, launcher, stateRoot) =>
+      requireServiceQuiescence(
+        unit,
+        fragment,
+        launcher,
+        stateRoot,
+        cwd,
+        environment,
+        processOwner,
+        effects,
+        !initialClaim,
+      ),
+    claim: (stateRoot, predecessor) => {
+      if (heldRoot !== null) throw new TypeError("installer already owns a state root");
+      if (predecessor !== undefined) processOwner.requireEmptyServiceControlGroup(predecessor, 0, effects);
+      const unmarked = invocationOwner.claimInstallerStateRootCustody(stateRoot, predecessor);
+      heldRoot = stateRoot;
+      if (initialClaim) {
+        restoreUnmarked = unmarked && predecessor !== undefined;
+        initialClaim = false;
+      }
+    },
+    require: (stateRoot) => {
+      if (heldRoot !== stateRoot) throw new TypeError(`installer does not own the exact state root: ${stateRoot}`);
+      invocationOwner.requireInstallerStateRootCustody(stateRoot);
+    },
+    release: (rollback = false) => {
+      if (heldRoot === null) throw new TypeError("installer custody already released");
+      invocationOwner.releaseInstallerStateRootCustody(heldRoot, rollback && restoreUnmarked);
+      heldRoot = null;
+    },
+    held: () => heldRoot,
+  };
 };
 
 export const runInstaller = async (
   args: InstallerArguments,
   environment: NodeJS.ProcessEnv = process.env,
+  question: typeof terminalQuestion = terminalQuestion,
+  rename: typeof renameSync = renameSync,
+  remove: typeof rmSync = rmSync,
+  databaseEffects?: Parameters<typeof import("./shell/installer-database.ts").prepareOrderDatabaseForInstall>[2],
+  configEffects?: InstallerConfigPublication["effects"],
+  writeMarker: (descriptor: number, bytes: string) => void = (descriptor, bytes) =>
+    writeFileSync(descriptor, bytes, "utf8"),
+  manifestEffects?: InstallerManifestEffects,
+  serviceEffects?: ServiceContainmentEffects,
 ): Promise<void> => {
   if (process.platform !== "linux") fail("Order v1 productive installation requires Linux");
-  if (Bun.version !== bunVersion) fail("installer must run on exact Bun " + bunVersion);
+  if (Bun.version !== bunVersion) fail(`installer must run on exact Bun ${bunVersion}`);
   const locations = resolveLocations(environment);
-  const legacyLocations = legacyGateweftLocations(locations, environment);
-  const existingInstallation =
-    currentOrderFootprintExists(locations) ||
-    legacyGateweftFootprintExists(legacyLocations);
-
-  step(existingInstallation ? "updating existing installation" : "starting fresh installation");
+  const launcher = join(locations.binDir, "order");
+  const unitPath = join(locations.userConfigHome, "systemd", "user", "pontivus-order.service");
   step("verifying host and source");
-  for (const command of ["git", "tar", "xz", "systemctl", "sh"]) {
-    requireHostCommand(command, args.sourceRoot);
+  // Replacing the application must never move the database or another managed target with it.
+  const targets = [locations.installRoot, locations.stateRoot, launcher, unitPath];
+  for (const path of targets) {
+    if (path === "/" || resolve(path) !== path) fail(`Unsafe installation target: ${path}`);
+    let existing = path;
+    while (!footprintEntryExists(existing)) existing = dirname(existing);
+    if (realpathSync(existing) !== existing) fail(`Installation target aliases another path: ${path}`);
+    if (targets.some((other) => other.startsWith(path + "/")) || targets.indexOf(path) !== targets.lastIndexOf(path))
+      fail(`Overlapping installation targets: ${path}`);
   }
+  for (const command of ["git", "tar", "xz", "systemctl", "sh", "flock"]) requireHostCommand(command, args.sourceRoot);
   const sourceKind = verifySource(args.sourceRoot, args.sourceCommit);
-  if (!commandSucceeds(["systemctl", "--user", "show-environment"], locations.home)) {
+  if (!commandSucceeds(["systemctl", "--user", "show-environment"], locations.home, environment)) {
     fail("a usable systemd user manager is required for productive Order installation");
   }
+  if (footprintEntryExists(join(locations.stateRoot, "work-item-conversion.pending")))
+    fail("Unresolved predecessor state: preserve the original installation and use a clean v8 state root.");
+  const established =
+    completeDeploymentFootprint(locations.installRoot, launcher, unitPath) &&
+    (await confirmInstallationHistory(locations.installRoot, question));
+  const currentDeployment = [locations.installRoot, launcher, unitPath].filter(footprintEntryExists);
+  const retainedBackups = [locations.installRoot, launcher, unitPath].flatMap(retainedDeploymentBackups);
+  if (!established && (currentDeployment.length > 0 || retainedBackups.length > 0)) {
+    fail(
+      "installation history is unproven; explicitly resolve retained prior deployment before retry: " +
+        [...currentDeployment, ...retainedBackups].join(", "),
+    );
+  }
+  if (retainedBackups.length > 0) {
+    process.stdout.write(
+      `Earlier recovery material is retained for explicit operator disposition: ${retainedBackups.join(", ")}\n`,
+    );
+  }
+  step(established ? "updating existing installation" : "starting fresh/unproven installation");
 
-  const legacyMigration = migrateLegacyGateweftInstallation(locations, environment);
-
-  mkdirSync(dirname(locations.installRoot), { recursive: true });
-  mkdirSync(locations.binDir, { recursive: true });
-  const staging = mkdtempSync(join(dirname(locations.installRoot), ".pontivus-order-install."));
-  const installedBun = join(staging, "runtime", "bun", "bin", "bun");
-  mkdirSync(dirname(installedBun), { recursive: true });
-  mkdirSync(join(staging, "runtime", "home"), { recursive: true });
-  mkdirSync(join(staging, "runtime", "config"), { recursive: true });
-  mkdirSync(join(staging, "runtime", "cache"), { recursive: true });
-  mkdirSync(join(staging, "downloads"), { recursive: true });
-
+  process.stdout.write(
+    "Order installation maintenance: stop other Order instances and external database clients; do not concurrently edit installer-created integration files until installation finishes.\n",
+  );
+  const prior = captureServiceState(locations, environment);
+  let cleanupBuild: (() => void) | null = null;
+  let staging: string | null = null;
+  let stagingIdentity: InstallerDirectoryIdentity | null = null;
+  let launcherTemporary: string | null = null;
+  let launcherIdentity: InstallerFileIdentity | null = null;
   let installBackup: string | null = null;
+  let installBackupIdentity: InstallerDirectoryIdentity | null = null;
   let launcherBackup: string | null = null;
-  let activated = false;
-  let serviceState: Readonly<{ unitPath: string; previousUnit: string | null }> | null = null;
-  let configSnapshot: Readonly<{ path: string; bytes: Uint8Array | null }> | null = null;
-  let databaseArchive: LegacyDatabaseArchive | null = null;
-  let sqliteUpgradeModule: typeof import("./shell/sqlite.ts") | null = null;
+  let launcherBackupIdentity: InstallerFileIdentity | null = null;
+  let appActivated = false;
+  let launcherActivated = false;
+  let priorStopped = false;
+  let custody: InstallerCustody | null = null;
+  let processOwner: InstallerProcessOwner | null = null;
+  let unitPublished: InstallerFileIdentity | null = null;
+  let unitRecovery: ServiceRecovery | null = null;
+  let restartAttempted = false;
+  let setupModule: typeof import("./shell/setup.ts") | null = null;
+  let configSnapshot: InstallerConfigSnapshot | null = null;
+  let instructionsSnapshot: InstallerConfigSnapshot | null = null;
+  let instructionsPublished: Parameters<InstallerConfigPublication["onPublished"]>[0] | null = null;
+  let configCaptureIncomplete: string | null = null;
+  let published: Parameters<InstallerConfigPublication["onPublished"]>[0] | null = null;
+  let databaseCustody: InstallerDatabaseCustody | null = null;
+  let databaseCandidateEffectsStarted = false;
+  let databaseCandidates:
+    | ReturnType<typeof import("./shell/installer-database.ts").observeInstallerDatabaseCandidates>
+    | undefined;
+  let databaseWriterBaseline: typeof databaseCandidates;
+  let databaseRestoreIncomplete = false;
+  let sqliteUpgradeModule: typeof import("./shell/installer-database.ts") | null = null;
   let configuredSetup: Awaited<ReturnType<typeof configureOrder>> | null = null;
-  let priorServiceWasActive = false;
-  const createdProjectManifests: string[] = [];
-  const launcher = join(locations.binDir, "order");
+  const createdProjectManifests = new Map<string, InstallerManifestCustody>();
+  const writtenGitIdentities: Parameters<
+    NonNullable<Parameters<typeof import("./shell/setup.ts").runInstallerGuidedSetup>[7]>
+  >[] = [];
+  const marker = join(locations.installRoot, "SOURCE_COMMIT");
+  let temporaryMarker: string | null = null;
+  let markerIdentity: InstallerFileIdentity | null = null;
+  let markerPrepared = false;
 
   try {
+    // Private candidate materialization does not require productive state custody.
+    // Load its pinned shell owners before service or database mutation.
+    mkdirSync(dirname(locations.installRoot), { recursive: true });
+    mkdirSync(locations.binDir, { recursive: true });
+    staging = mkdtempSync(join(dirname(locations.installRoot), ".pontivus-order-install."));
+    stagingIdentity = captureInstallerDirectory(staging);
+    const work = mkdtempSync(join(dirname(locations.installRoot), ".pontivus-order-build."));
+    const workIdentity = captureInstallerDirectory(work);
+    cleanupBuild = () => {
+      requireInstallerDirectory(work, workIdentity);
+      remove(work, { recursive: true });
+    };
+    const installedBun = join(staging, "runtime", "bun", "bin", "bun");
+    mkdirSync(dirname(installedBun), { recursive: true });
     step("installing pinned runtimes");
     copyFileSync(process.execPath, installedBun);
     chmodSync(installedBun, 0o755);
     if (runCommand([installedBun, "--version"], args.sourceRoot).trim() !== bunVersion) {
-      fail("materialized Bun version does not match " + bunVersion);
+      fail(`materialized Bun version does not match ${bunVersion}`);
     }
-    const node = await installNode(staging, args.sourceRoot);
-    installOpenCode(staging, args.sourceRoot, installedBun, node);
-
-    step("installing and building Order");
-    buildApplication(
-      staging,
-      args.sourceRoot,
-      args.sourceCommit,
-      sourceKind,
-      installedBun,
-      node,
+    const node = await installNode(work, args.sourceRoot);
+    installOpenCode(join(staging, "runtime", "opencode", "opencode"), work, args.sourceRoot, installedBun, node);
+    step("preparing Order application");
+    const media = prepareDistribution(work, args.sourceRoot, args.sourceCommit, sourceKind, installedBun, node);
+    const tools = (await import(pathToFileURL(join(media, installerToolsEntry)).href)) as InstallerTools;
+    const app = join(staging, "app");
+    await tools.stageApplication(media, app, args.sourceCommit, installedBun);
+    processOwner = tools.processOwner;
+    const { invocationOwner } = tools;
+    custody = createInstallerCustody(locations.home, environment, processOwner, invocationOwner, serviceEffects);
+    requireInstallerFile(prior.unitPath, prior.previousUnit);
+    const stopped =
+      prior.previousUnit === null
+        ? undefined
+        : custody.quiesce("pontivus-order.service", prior.unitPath, launcher, locations.stateRoot);
+    custody.claim(locations.stateRoot, stopped);
+    priorStopped = prior.activity === "active";
+    custody.require(locations.stateRoot);
+    sqliteUpgradeModule = tools.databaseModule;
+    databaseCustody = sqliteUpgradeModule.prepareOrderDatabaseForInstall(
+      locations.stateRoot,
+      () => {
+        databaseRestoreIncomplete = true;
+      },
+      databaseEffects,
     );
-
-    const launcherTemporary = join(locations.binDir, ".pontivus-order." + process.pid);
-    writeFileSync(launcherTemporary, buildLauncherScript(locations), {
-      encoding: "utf8",
-      mode: 0o755,
-    });
-    chmodSync(launcherTemporary, 0o755);
-
-    priorServiceWasActive = commandSucceeds(
-      ["systemctl", "--user", "is-active", "--quiet", "pontivus-order.service"],
-      locations.home,
-    );
-    if (priorServiceWasActive) {
-      step("quiescing existing service");
-      runCommand(["systemctl", "--user", "stop", "pontivus-order.service"], locations.home);
-    }
+    databaseCandidates = sqliteUpgradeModule.observeInstallerDatabaseCandidates(databaseCustody, false);
+    const temporary = join(locations.binDir, `.pontivus-order.${crypto.randomUUID()}`);
+    launcherTemporary = temporary;
+    launcherIdentity = writeExclusiveInstallerFile(temporary, Buffer.from(buildLauncherScript(locations)), 0o755);
 
     step("activating application");
-    if (existsSync(locations.installRoot)) {
-      installBackup = locations.installRoot + ".previous." + process.pid;
-      rmSync(installBackup, { recursive: true, force: true });
-      renameSync(locations.installRoot, installBackup);
+    if (footprintEntryExists(locations.installRoot)) {
+      const backup = `${locations.installRoot}.previous.${crypto.randomUUID()}`;
+      installBackupIdentity = captureInstallerDirectory(locations.installRoot);
+      requireInstallerDirectory(backup, null);
+      rename(locations.installRoot, backup);
+      installBackup = backup;
+      requireInstallerDirectory(backup, installBackupIdentity);
     }
-    if (existsSync(launcher)) {
-      launcherBackup = launcher + ".previous." + process.pid;
-      rmSync(launcherBackup, { force: true });
-      renameSync(launcher, launcherBackup);
+    if (footprintEntryExists(launcher)) {
+      const backup = `${launcher}.previous.${crypto.randomUUID()}`;
+      launcherBackupIdentity = captureInstallerFile(launcher);
+      requireInstallerFile(backup, null);
+      rename(launcher, backup);
+      launcherBackup = backup;
+      requireInstallerFile(backup, launcherBackupIdentity);
     }
-    renameSync(staging, locations.installRoot);
-    renameSync(launcherTemporary, launcher);
-    activated = true;
+    requireInstallerDirectory(staging, stagingIdentity);
+    requireInstallerDirectory(locations.installRoot, null);
+    rename(staging, locations.installRoot);
+    appActivated = true;
+    staging = null;
+    requireInstallerDirectory(locations.installRoot, stagingIdentity);
+    requireInstallerFile(launcherTemporary, launcherIdentity);
+    requireInstallerFile(launcher, null);
+    rename(launcherTemporary, launcher);
+    launcherActivated = true;
+    launcherTemporary = null;
+    requireInstallerFile(launcher, launcherIdentity);
 
-    const runtimeUrl = pathToFileURL(
-      join(locations.installRoot, "app", "src", "shell", "runtime.ts"),
-    ).href;
-    const runtimeModule = await import(runtimeUrl) as typeof import("./shell/runtime.ts");
-    const configPath = runtimeModule.statePaths(locations.stateRoot).config;
-    configSnapshot = {
-      path: configPath,
-      bytes: existsSync(configPath) ? new Uint8Array(readFileSync(configPath)) : null,
-    };
-
-    step("configuring provider, model and repository access");
-    configuredSetup = await configureOrder(
-      locations,
-      (path) => createdProjectManifests.push(path),
-    );
-
-    const sqliteUrl = pathToFileURL(
-      join(locations.installRoot, "app", "src", "shell", "sqlite.ts"),
-    ).href;
-    sqliteUpgradeModule = await import(sqliteUrl) as typeof import("./shell/sqlite.ts");
-    databaseArchive = sqliteUpgradeModule.prepareOrderDatabaseForInstall(
+    custody.require(locations.stateRoot);
+    setupModule = tools.setupModule;
+    configSnapshot = setupModule.captureInstallerConfigSnapshot(
       locations.stateRoot,
+      (path) => {
+        configCaptureIncomplete = path;
+      },
+      configEffects,
     );
-    if (databaseArchive !== null) {
-      process.stdout.write(
-        "Order installer — retained rollback database archive at " +
-          databaseArchive.archiveDatabase +
-          "\n",
-      );
-    }
+    instructionsSnapshot = setupModule.captureInstallerInstructionsSnapshot(locations.stateRoot, (path) => {
+      configCaptureIncomplete = path;
+    });
+    step("configuring Project-scoped provider, model and reference access");
+    configuredSetup = await configureOrder(
+      tools,
+      locations,
+      established,
+      {
+        snapshot: configSnapshot,
+        instructions: {
+          snapshot: instructionsSnapshot,
+          onPublished: (identity) => {
+            instructionsPublished = identity;
+          },
+        },
+        onPublished: (identity) => {
+          published = identity;
+        },
+        effects: configEffects,
+      },
+      (custody) => {
+        createdProjectManifests.set(custody.path, custody);
+      },
+      question,
+      manifestEffects,
+      (...identity) => {
+        writtenGitIdentities.push(identity);
+      },
+    );
 
-    if (configuredSetup.legacyV2Config !== null) {
-      await configuredSetup.setupModule.migrateRepositoryNativeV2StateForInstall(
-        locations.stateRoot,
-        configuredSetup.legacyV2Config,
-      );
-      process.stdout.write(
-        "Order installer — migrated WorkItem documentation into target repositories; retained legacy source root as backup: " +
-          configuredSetup.legacyV2Config.workItemRoot +
-          "\n",
-      );
-    }
-
+    custody.require(locations.stateRoot);
+    sqliteUpgradeModule.requireInstallerDatabaseCandidates(databaseCustody, databaseCandidates, true);
     step("installing and starting user service");
-    serviceState = await activateService(locations, launcher);
-    await waitForHealthyDaemon(locations, launcher);
-
-    retireLegacyGateweftArtifacts(legacyMigration, locations, environment);
-    writeProfilePath(locations.home, locations.binDir);
-    if (installBackup !== null) rmSync(installBackup, { recursive: true, force: true });
-    if (launcherBackup !== null) rmSync(launcherBackup, { force: true });
-
-    process.stdout.write(
-      [
-        "",
-        existingInstallation ? "Order updated successfully." : "Order installed successfully.",
-        "  source:   " + args.sourceCommit,
-        "  app:      " + join(locations.installRoot, "app"),
-        "  launcher: " + launcher,
-        "  state:    " + locations.stateRoot,
-        "  service:  " + serviceState.unitPath,
-        "  status:   healthy",
-        "",
-      ].join("\n"),
+    activateService(
+      locations,
+      launcher,
+      prior,
+      environment,
+      (identity) => {
+        unitPublished = identity;
+      },
+      (recovery) => {
+        unitRecovery = recovery;
+      },
+      () => {
+        if (databaseCustody === null || sqliteUpgradeModule === null || databaseCandidates === undefined) {
+          throw new TypeError("database candidate custody is unavailable before service activation");
+        }
+        sqliteUpgradeModule.requireInstallerDatabaseCandidates(
+          databaseCustody,
+          databaseCandidates,
+          !databaseCandidateEffectsStarted,
+        );
+        if (custody === null) throw new TypeError("installer invocation custody unavailable");
+        custody.require(locations.stateRoot);
+        custody.release();
+        databaseWriterBaseline = databaseCandidates;
+        databaseCandidates = undefined;
+        restartAttempted = true;
+        databaseCandidateEffectsStarted = true;
+      },
+      rename,
     );
-  } catch (error) {
-    if (serviceState !== null) {
-      restoreUnit(locations, serviceState.unitPath, serviceState.previousUnit);
-    }
-    if (databaseArchive !== null && sqliteUpgradeModule !== null) {
-      try {
-        sqliteUpgradeModule.restoreOrderDatabaseAfterFailedInstall(databaseArchive);
-      } catch {
-        // Preserve the original installer failure; the retained archive remains recoverable.
+    await waitForHealthyDaemon(locations, launcher);
+    databaseCandidates = sqliteUpgradeModule.observeInstallerDatabaseCandidates(
+      databaseCustody,
+      true,
+      databaseWriterBaseline,
+    );
+    sqliteUpgradeModule.requireInstallerDatabaseCandidates(databaseCustody, databaseCandidates, false);
+    process.stdout.write("Order database: RETAIN_CURRENT\n");
+    if (established) {
+      await configuredSetup.setupModule.reportEstablishedInstallerReadiness(runtimeEnvironment(locations), (value) =>
+        process.stdout.write(value),
+      );
+    } else
+      await configuredSetup.setupModule.requireFreshInstallerReadiness(
+        runtimeEnvironment(locations),
+        configuredSetup.selectedProject,
+      );
+
+    // Readiness is an observation of the admitted deployment, not permission
+    // to publish a marker into a replacement directory or changed unit/config.
+    const requireCommitCustody = async (): Promise<void> => {
+      if (
+        stagingIdentity === null ||
+        launcherIdentity === null ||
+        unitPublished === null ||
+        setupModule === null ||
+        configuredSetup === null ||
+        configuredSetup.currentConfig.version !== 5 ||
+        configSnapshot === null ||
+        sqliteUpgradeModule === null ||
+        databaseCustody === null ||
+        databaseCandidates === undefined
+      ) {
+        throw new TypeError("installation commit custody unavailable");
       }
-    }
-    if (configSnapshot !== null) {
-      try {
-        restoreConfigSnapshot(configSnapshot);
-      } catch {
-        // Preserve the original installer failure; configuration restoration is best effort.
+      requireInstallerDirectory(locations.installRoot, stagingIdentity);
+      requireInstallerFile(launcher, launcherIdentity);
+      requireInstallerFile(prior.unitPath, unitPublished);
+      setupModule.requireInstallerConfigPublication(configSnapshot, published);
+      setupModule.requireInstallerSnapshotCustody(configSnapshot, published);
+      if (instructionsSnapshot === null) throw new TypeError("installer instruction custody unavailable");
+      setupModule.requireInstallerSnapshotCustody(instructionsSnapshot, instructionsPublished);
+      for (const custody of createdProjectManifests.values()) setupModule.requireInstallerManifest(custody);
+      for (const [root, , written] of writtenGitIdentities) {
+        if (JSON.stringify(await setupModule.repositoryLocalIdentity(root)) !== JSON.stringify(written))
+          throw new TypeError(`Installer-owned repository Git identity changed before commit: ${root}`);
       }
-    }
-    for (const path of createdProjectManifests.reverse()) {
-      try {
-        rmSync(path, { force: true });
-      } catch {
-        // Preserve the original installer failure; a created manifest remains visible for recovery.
-      }
-    }
-    if (activated) {
-      rmSync(locations.installRoot, { recursive: true, force: true });
-      if (installBackup !== null && existsSync(installBackup)) {
-        renameSync(installBackup, locations.installRoot);
-      }
-      rmSync(launcher, { force: true });
-      if (launcherBackup !== null && existsSync(launcherBackup)) {
-        renameSync(launcherBackup, launcher);
-      }
-    } else {
-      rmSync(staging, { recursive: true, force: true });
-    }
-    if (priorServiceWasActive) {
-      try {
-        runCommand(["systemctl", "--user", "restart", "pontivus-order.service"], locations.home);
-      } catch {
-        // Preserve the original installer failure if host supervision cannot be restored.
-      }
-    }
+      sqliteUpgradeModule.requireInstallerDatabaseCandidates(databaseCustody, databaseCandidates, false);
+    };
+    await requireCommitCustody();
+
+    // Installation commit: all reversible admission conditions have passed.
+    if (footprintEntryExists(marker)) fail(`unexpected installation commit marker: ${marker}`);
+    temporaryMarker = `${marker}.tmp.${crypto.randomUUID()}`;
+    const markerDescriptor = openSync(
+      temporaryMarker,
+      constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
+      0o644,
+    );
     try {
-      rollbackLegacyGateweftMigration(legacyMigration, locations, environment);
-    } catch {
-      // Preserve the original installer failure; predecessor recovery remains visible.
+      // Establish ownership from the exclusive descriptor before the write,
+      // including when the write or sync later fails.
+      const opened = fstatSync(markerDescriptor, { bigint: true });
+      if (!opened.isFile()) fail(`installation commit marker is not a regular file: ${temporaryMarker}`);
+      markerIdentity = {
+        device: opened.dev,
+        inode: opened.ino,
+        mode: opened.mode,
+        uid: opened.uid,
+        bytes: Buffer.from(`${args.sourceCommit}\n`, "utf8"),
+      };
+      writeMarker(markerDescriptor, `${args.sourceCommit}\n`);
+      markerPrepared = true;
+      fsyncSync(markerDescriptor);
+      requireInstallerFile(temporaryMarker, markerIdentity);
+    } finally {
+      closeSync(markerDescriptor);
     }
+    // Marker preparation is itself an effect. Re-establish the entire
+    // admitted deployment's custody before the irreversible publication.
+    await requireCommitCustody();
+    requireInstallerFile(temporaryMarker, markerIdentity);
+    if (footprintEntryExists(marker)) fail(`unexpected installation commit marker: ${marker}`);
+    rename(temporaryMarker, marker);
+  } catch (error) {
+    const failures: unknown[] = [];
+    const compensate = (label: string, operation: () => void): void => {
+      try {
+        operation();
+      } catch (failure) {
+        failures.push(new Error(`${label}: ${String(failure)}`, { cause: failure }));
+      }
+    };
+    if (processOwner?.processSettlementUnproved(error)) {
+      throw new Error(
+        "installation process settlement remains unproved; retain invocation ownership and recovery material at " +
+          locations.stateRoot +
+          " and " +
+          locations.installRoot,
+        { cause: error },
+      );
+    }
+    if (restartAttempted) {
+      compensate("cannot prove new service stopped and reacquire state-root custody", () => {
+        if (custody === null) throw new TypeError("installer custody owner unavailable");
+        const stopped = custody.quiesce("pontivus-order.service", prior.unitPath, launcher, locations.stateRoot);
+        custody.claim(locations.stateRoot, stopped);
+      });
+      if (failures.length > 0)
+        throw new AggregateError(
+          [error, ...failures],
+          "installation failed: " +
+            String(error) +
+            "; cannot safely restore active deployment; retained paths: " +
+            [
+              locations.installRoot,
+              locations.stateRoot,
+              installBackup,
+              launcherBackup,
+              configSnapshot?.recoveryPath,
+              (unitRecovery as ServiceRecovery | null)?.path,
+              ...createdProjectManifests.keys(),
+            ]
+              .filter(Boolean)
+              .join(", "),
+        );
+    }
+    if (configSnapshot !== null || databaseCustody !== null || appActivated) {
+      if (custody === null)
+        throw new TypeError("installer compensation custody unavailable", {
+          cause: error,
+        });
+      custody.require(locations.stateRoot);
+    }
+    if (databaseCandidates === undefined && databaseCustody !== null && sqliteUpgradeModule !== null) {
+      databaseCandidates = sqliteUpgradeModule.observeInstallerDatabaseCandidates(
+        databaseCustody,
+        databaseCandidateEffectsStarted,
+        databaseWriterBaseline,
+        !restartAttempted,
+      );
+    }
+    if (configCaptureIncomplete !== null)
+      failures.push(new Error(`configuration snapshot incomplete; retained material: ${configCaptureIncomplete}`));
+    if (databaseRestoreIncomplete)
+      failures.push(new Error(`database inspection or preparation custody incomplete at ${locations.stateRoot}`));
+    if (databaseCustody !== null && sqliteUpgradeModule !== null) {
+      const custody = databaseCustody;
+      const module = sqliteUpgradeModule;
+      compensate(`unarchived database custody incomplete: ${custody.stateRoot}`, () => {
+        try {
+          const candidates = databaseCandidates;
+          if (candidates === undefined) throw new TypeError("database candidate custody is unavailable");
+          module.requireUnarchivedInstallerDatabaseForRestart(custody, candidates, restartAttempted);
+        } catch (failure) {
+          databaseRestoreIncomplete = true;
+          throw failure;
+        }
+      });
+    }
+    if (instructionsSnapshot !== null && setupModule !== null) {
+      const snapshot = instructionsSnapshot;
+      const module = setupModule;
+      compensate(`instructions restoration incomplete: ${snapshot.recoveryPath ?? snapshot.target}`, () =>
+        module.restoreInstallerConfig(snapshot, instructionsPublished),
+      );
+    }
+    if (configSnapshot !== null && setupModule !== null) {
+      const snapshot = configSnapshot;
+      const module = setupModule;
+      compensate(`configuration restoration incomplete: ${snapshot.recoveryPath ?? snapshot.target}`, () =>
+        module.restoreInstallerConfig(snapshot, published, configEffects),
+      );
+    }
+    for (const [root, before, written] of [...writtenGitIdentities].reverse()) {
+      try {
+        if (setupModule === null) throw new TypeError("Installed Git identity owner unavailable");
+        await setupModule.restoreRepositoryLocalIdentity(root, before, written);
+      } catch (failure) {
+        failures.push(
+          new Error(`Repository Git identity restoration incomplete: ${root}`, {
+            cause: failure,
+          }),
+        );
+      }
+    }
+    for (const custody of [...createdProjectManifests.values()].reverse()) {
+      compensate(`manifest restoration incomplete: ${custody.path}`, () => {
+        if (setupModule === null) throw new TypeError("installed project effect owner unavailable");
+        setupModule.restoreInstallerManifest(custody, manifestEffects);
+      });
+    }
+    if (launcherActivated)
+      compensate(`new launcher removal incomplete: ${launcher}`, () => {
+        if (launcherIdentity === null) throw new TypeError("launcher custody unavailable");
+        requireInstallerFile(launcher, launcherIdentity);
+        rmSync(launcher);
+        requireInstallerFile(launcher, null);
+      });
+    if (launcherBackup !== null) {
+      const backup = launcherBackup;
+      compensate(`launcher restoration incomplete: ${backup}`, () => {
+        if (footprintEntryExists(launcher)) fail(`launcher destination occupied: ${launcher}`);
+        if (launcherBackupIdentity === null) throw new TypeError(`launcher backup custody unavailable: ${backup}`);
+        requireInstallerFile(backup, launcherBackupIdentity);
+        rename(backup, launcher);
+        requireInstallerFile(launcher, launcherBackupIdentity);
+      });
+    }
+    if (appActivated)
+      compensate(`new application removal incomplete: ${locations.installRoot}`, () => {
+        if (stagingIdentity === null) throw new TypeError("application custody unavailable");
+        requireInstallerDirectory(locations.installRoot, stagingIdentity);
+        // Recursive removal is a dependent effect: do not destroy an unexpected
+        // marker or a replaced/changed temporary merely because the root is ours.
+        if (footprintEntryExists(marker)) fail(`unexpected installation commit marker retained: ${marker}`);
+        if (temporaryMarker !== null) {
+          if (markerIdentity === null) requireInstallerFile(temporaryMarker, null);
+          else {
+            const observed = captureInstallerFile(temporaryMarker);
+            const expected = markerPrepared
+              ? markerIdentity
+              : {
+                  ...markerIdentity,
+                  bytes: markerIdentity.bytes.subarray(0, observed.bytes.length),
+                };
+            if (!sameInstallerFile(observed, expected)) {
+              fail(`installation commit marker temporary custody changed; retained: ${temporaryMarker}`);
+            }
+          }
+        }
+        rmSync(locations.installRoot, { recursive: true });
+        requireInstallerDirectory(locations.installRoot, null);
+      });
+    if (installBackup !== null) {
+      const backup = installBackup;
+      compensate(`application restoration incomplete: ${backup}`, () => {
+        if (footprintEntryExists(locations.installRoot))
+          fail(`application destination occupied: ${locations.installRoot}`);
+        if (installBackupIdentity === null) throw new TypeError(`application backup custody unavailable: ${backup}`);
+        requireInstallerDirectory(backup, installBackupIdentity);
+        rename(backup, locations.installRoot);
+        requireInstallerDirectory(locations.installRoot, installBackupIdentity);
+      });
+    }
+    if (unitPublished !== null) {
+      const publishedUnit: InstallerFileIdentity = unitPublished;
+      compensate(`service unit restoration incomplete: ${prior.unitPath}`, () =>
+        restoreUnit(locations, prior, publishedUnit, unitRecovery, environment, rename),
+      );
+    } else if (priorStopped) {
+      compensate(`prior service unit custody incomplete: ${prior.unitPath}`, () =>
+        requireInstallerFile(prior.unitPath, prior.previousUnit),
+      );
+    }
+    if (failures.length === 0 && unitRecovery !== null) {
+      const recovery: ServiceRecovery = unitRecovery;
+      compensate(`service recovery retirement incomplete: ${recovery.path}`, () => releaseServiceRecovery(recovery));
+    }
+    if (cleanupBuild !== null) compensate("build cleanup incomplete", cleanupBuild);
+    if (staging !== null) {
+      const path = staging;
+      compensate(`staging cleanup incomplete: ${path}`, () => {
+        if (!footprintEntryExists(path)) return;
+        if (stagingIdentity === null) throw new TypeError(`staging custody unavailable: ${path}`);
+        requireInstallerDirectory(path, stagingIdentity);
+        rmSync(path, { recursive: true });
+      });
+    }
+    if (launcherTemporary !== null) {
+      const path = launcherTemporary;
+      compensate(`temporary launcher cleanup incomplete: ${path}`, () => {
+        if (!footprintEntryExists(path)) return;
+        if (launcherIdentity === null) throw new TypeError(`temporary launcher custody unavailable: ${path}`);
+        requireInstallerFile(path, launcherIdentity);
+        rmSync(path);
+      });
+    }
+    if (failures.length === 0 && custody !== null && custody.held() !== null) {
+      compensate("installer custody rollback release failed", () => custody?.release(true));
+    }
+    if (failures.length === 0 && priorStopped)
+      compensate("prior service restart failed", () =>
+        runCommand(["systemctl", "--user", "restart", "pontivus-order.service"], locations.home, environment),
+      );
+    if (failures.length > 0)
+      throw new AggregateError(
+        [error, ...failures],
+        "installation failed: " +
+          String(error) +
+          "; rollback incomplete: " +
+          failures.map(String).join("; ") +
+          (unitRecovery === null ? "" : `; service recovery: ${(unitRecovery as ServiceRecovery).path}`),
+      );
     throw error;
   }
+
+  // Never roll back a committed installation because finalization failed.
+  try {
+    cleanupBuild?.();
+    if (configSnapshot !== null && setupModule !== null)
+      setupModule.releaseInstallerConfigSnapshot(configSnapshot, configEffects);
+    if (instructionsSnapshot !== null && setupModule !== null)
+      setupModule.releaseInstallerConfigSnapshot(instructionsSnapshot);
+    if (unitRecovery !== null) releaseServiceRecovery(unitRecovery, remove);
+    writeProfilePath(locations.home, locations.binDir);
+    if (installBackup !== null) {
+      if (installBackupIdentity === null)
+        throw new TypeError(`application backup custody unavailable: ${installBackup}`);
+      requireInstallerDirectory(installBackup, installBackupIdentity);
+      remove(installBackup, { recursive: true });
+    }
+    if (launcherBackup !== null) {
+      if (launcherBackupIdentity === null)
+        throw new TypeError(`launcher backup custody unavailable: ${launcherBackup}`);
+      requireInstallerFile(launcherBackup, launcherBackupIdentity);
+      remove(launcherBackup);
+    }
+  } catch (error) {
+    throw new Error(
+      "installation committed; finalization incomplete: " +
+        String(error) +
+        "; retained material at " +
+        [
+          installBackup,
+          launcherBackup,
+          configSnapshot?.recoveryPath,
+          (unitRecovery as ServiceRecovery | null)?.path,
+          instructionsSnapshot?.recoveryPath,
+        ]
+          .filter((path): path is string => typeof path === "string" && footprintEntryExists(path))
+          .join(", "),
+      { cause: error },
+    );
+  }
+  process.stdout.write(
+    [
+      "",
+      established ? "Order updated successfully." : "Order installed successfully.",
+      `  source:   ${args.sourceCommit}`,
+      `  app:      ${join(locations.installRoot, "app")}`,
+      `  launcher: ${launcher}`,
+      `  state:    ${locations.stateRoot}`,
+      `  service:  ${unitPath}`,
+      "  status:   healthy",
+      "",
+    ].join("\n"),
+  );
 };
 
 if (import.meta.main) {
   runInstaller(parseArguments(Bun.argv.slice(2))).catch((error) => {
-    process.stderr.write(
-      "order install: " + (error instanceof Error ? error.message : String(error)) + "\n",
-    );
+    process.stderr.write(`order install: ${error instanceof Error ? error.message : String(error)}\n`);
     process.exitCode = 1;
   });
 }

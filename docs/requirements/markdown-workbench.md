@@ -2,27 +2,16 @@
 
 **Status:** Binding functional design  
 **Canonical concern ID:** `GW-DOC-MARKDOWN-WORKBENCH`  
-**Versioned concern ID:** `GW-DOC-MARKDOWN-WORKBENCH-V1`  
+**Versioned concern ID:** `GW-DOC-MARKDOWN-WORKBENCH-V2`  
 **Pyramid layer:** P3 functional requirements
 
 ## 1. Purpose
 
-`GW-FR-005-LOCAL-WORKBENCH` in `GW-DOC-WORK-LIFECYCLE-V1` already owns Order's general local-browser workbench requirement. This document does not replace or restate that concern.
+`GW-FR-005-LOCAL-WORKBENCH` in `GW-DOC-WORK-LIFECYCLE` already owns Order's general local-browser workbench requirement. This document does not replace or restate that concern.
 
-This document owns only the **new operator interaction consequences of source-backed Markdown WorkItems**:
+This document owns the operator editing and presentation of human Markdown narrative inside one typed installation-local SOURCE/R1/R2/DESIGN/PLAN/R3 revision: selected Project/catalog and role navigation; exact Markdown fields, Edit/Preview/Split and guarded local dirty conflict; settled action refusal across refresh; human clarification, Readiness/Approval and read-only terminal evidence.
 
-- presenting canonical WorkItem-source reconciliation/diagnostics in the existing queue;
-- rendering the governed authoring catalog in the existing creation surface;
-- viewing and editing the Markdown documents that define pre-signoff work;
-- lifecycle-stage Markdown navigation;
-- durable-intent handling when interactive clarification requires a Markdown/authority update;
-- source/artifact freshness impact visibility;
-- source-bound integration into the existing R3/sign-off review;
-- the read-only boundary between editable Markdown and existing execution/candidate surfaces;
-- terminal Markdown/result presentation for non-delivery investigation/audit completion;
-- repository-local documentation location/status and explicit human-triggered Git persistence for governed WorkItem Markdown.
-
-It does not own the generic queue, Run dialogue, artifact-proposal lifecycle, sign-off command, execution scheduler, validation semantics, candidate semantics, WorkItem-source identity/schema/reconciliation policy, lifecycle transitions, stage decision boundaries, technical architecture, persistence, or HTTP contracts. Those remain owned by `GW-DOC-WORK-LIFECYCLE-V1`, `GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM`, `GW-DOC-LIFECYCLE-CONTEXT`, `GW-DOC-VALIDATION-STANDARD-V1`, `GW-DOC-TECHNICAL-ARCHITECTURE` and `GW-DOC-CANONICAL-CONTRACTS`.
+It does not own identity, schema, phase admission, provider runs, Approval, QA, SQLite, HTTP or Git. Those remain at GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM, GW-DOC-WORK-LIFECYCLE, GW-DOC-LIFECYCLE-CONTEXT, GW-DOC-TECHNICAL-ARCHITECTURE and GW-DOC-CANONICAL-CONTRACTS. Its retained V1 edition governs the installed legacy repository Markdown editor only until exclusive cutover.
 
 ## 2. Operator model
 
@@ -30,98 +19,35 @@ The workbench presents one coherent WorkItem workspace over canonical Order stat
 
 The operator works with two classes of material:
 
-1. **governed Markdown documents** that define or record pre-signoff work and may be human-authored through the workbench when the owning lifecycle rules permit;
+1. **governed typed lifecycle revisions**, whose exact human Markdown fields may be authored when the owning lifecycle permits;
 2. **implementation/runtime outputs** that are inspectable but are never directly editable through Order.
 
 The primary interaction principle is:
 
 ```text
-before sign-off: govern work through Markdown + lifecycle actions
+before sign-off: govern one selected typed revision through Markdown fields + lifecycle actions
 after sign-off: inspect execution/validation/candidate state; do not edit production outputs
 ```
 
 Order is therefore a governed Markdown workbench, not an IDE.
 
-## 3. Queue and source operations
+## 3. Queue and SOURCE operations
 
-The queue remains the operator's entry point.
-
-Each valid WorkItem row exposes enough information to decide what needs attention:
-
-- title;
-- work kind resolved from the pinned WorkItem schema under `GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM`;
-- project;
-- lifecycle stage;
-- lifecycle status/outcome where applicable;
-- concerns;
-- source health/freshness state when it is not current.
-
-The queue provides an explicit **Refresh sources** action. That action invokes canonical reconciliation across the resolved WorkItem-document roots of the configured target repositories under `GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM`; the UI does not scan or interpret files independently.
-
-Source failures that cannot be represented as valid WorkItems remain visible through a queue-level diagnostics surface. At minimum it distinguishes:
-
-- invalid source metadata/content;
-- duplicate stable WorkItem identifiers;
-- unsupported schema/version;
-- missing source for a known WorkItem;
-- project/schema/concern resolution failure.
-
-A diagnostic identifies the source path and the actionable reason. Order must not hide an invalid source merely because it cannot construct a valid WorkItem row from it.
+The queue presents the existing installation-local WorkItems and their selected immutable SOURCE, stage, current attention, kind, Project and archive state. Query/refresh consumes daemon canonical observations; the browser never scans project WorkItem directories, infers new WorkItems from files or builds its own queue/state rule. A clone alone has no WorkItems. SOURCE conflicts and missing material expose exact role/revision and owning refusal, not a request to refresh repository sources.
 
 ## 4. Governed WorkItem creation
 
-`GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM` owns the catalog-driven authoring choices and derived metadata. The local workbench requires **Project** selection first because that choice resolves the repository and project-local Order documentation root. It then renders the canonical kind/concern choices plus the title input; it does not maintain another option list or add free-text process identifiers.
+Choose one configured Project, governed kind/schema, optional concerns and a human title/request. The daemon creates one WorkItem, immutable SOURCE revision and selected SOURCE head under the canonical guarded transaction. UI creation and later direct SOURCE editing share that owner; neither chooses a repository documentation root or writes Git. The operator need not type process identifiers or paths.
 
-Before creation, the workbench shows the selected project and resolved repository-relative documentation root. After the create command materializes/reconciles `<documentation-root>/<WorkItemId>/work-request.md`, the workbench opens that exact source for further authoring. Browser creation and repository-authored Markdown therefore converge on the same project-local source-backed workspace.
+## 5. Lifecycle revision workspace
 
-## 5. Markdown workspace
+The same lifecycle navigation presents SOURCE/R1/R2/DESIGN/PLAN/R3 in order when the kind permits. Each role distinguishes current selected revision, proposed draft, historical/signed inspection, material freshness and permitted edits. Present **one complete document** for each revision. Show the exact authored Markdown together with readable requirements, decisions, tasks and relationships, including when optional narrative is absent. Compare the complete documents so a change to a relationship alone is visible. Keep field selectors, schema keys and serialized revisions out of the document. Technical identity belongs in Context and exact evidence in Evidence under `GW-DOC-WORKBENCH-UX` §11.4A.
 
-Opening a WorkItem exposes a document-oriented workspace rather than an undifferentiated artifact list.
+## 6. Governed SOURCE and lifecycle editing
 
-The workspace presents the current package in lifecycle order where those documents exist:
+Normal authoring permits eligible controlled SOURCE and R1/R2/DESIGN/PLAN fields, with the exact Markdown narrative preserved as authored. The current stage, active Run, selected revision and Save custody govern editability. R3 remains independent and read-only in the editor; a lawful `GW-DOC-CANONICAL-CONTRACTS` §11.2 whole-set repair uses the existing Review consent boundary, not direct R3 editing. Project P2–P6 files retain their separate governance proposal/adoption and Git authority; the Workbench is not a general project-file editor.
 
-```text
-Work request
-Research
-Requirements
-Solution design
-Implementation plan
-Readiness review
-```
-
-The workspace must make document identity and lifecycle ownership clear. Selecting a document exposes its current Markdown content and current/fresh/stale state.
-
-The operator may edit only the Markdown surfaces explicitly permitted by §6. A historical document whose owning stage is downstream of the WorkItem's current lifecycle stage remains inspectable but read-only until that stage is validly reached again; the editor must not let lower-layer work outrun unresolved higher authority. Order does not provide arbitrary repository file browsing or arbitrary file editing.
-
-## 6. Governed Markdown editing
-
-### 6.1 Editable Markdown
-
-The workbench permits direct operator editing of:
-
-- the portable WorkItem source Markdown;
-- current R1 Markdown;
-- current R2 Markdown;
-- current DESIGN Markdown;
-- current PLAN Markdown.
-
-Saving is an explicit operator mutation of the canonical Markdown document. Order performs an optimistic expected-hash check against the current bytes immediately before its atomic write; when the observed current hash differs from the loaded snapshot, the save is rejected without writing and the operator is shown the conflict.
-
-A successful save must enter the same canonical freshness/conformance system used by agent-authored changes. Direct editing is available only when the document's owning stage is the current stage or an upstream stage already reached by the WorkItem; a downstream historical artifact is read-only. The UI must show the resulting owning lifecycle stage and any downstream invalidation; it must not imply that a text save by itself proves conformance or readiness.
-
-### 6.2 R3 independence
-
-R3 is an independent readiness judgment under `GW-DOC-WORK-LIFECYCLE-V1` and `GW-DOC-LIFECYCLE-CONTEXT`.
-
-The R3 Markdown result is viewable but not directly human-editable. If R3 is wrong or stale, the operator returns/reruns the owning readiness process rather than rewriting the independent verdict in place.
-
-### 6.3 Project authority outside the lifecycle-owned Markdown set
-
-A project-owned Markdown authority file that is not the WorkItem source or the current R1/R2/DESIGN/PLAN artifact remains governed by the existing artifact-proposal/adoption mechanism. The Markdown workspace does not become an unrestricted project-authority editor.
-
-### 6.4 No semantic-diff threshold
-
-Order does not ask the operator or a model whether a saved byte change is "material enough" to ignore. Freshness and invalidation follow the canonical source/artifact identity rules owned elsewhere.
+A Save is a guarded, optimistic expected-revision mutation. It creates/selects one new immutable revision without implicit human acceptance, Git document stage/commit, source normalization or loss of dirty buffer on conflict. Currentness and Return behavior follow existing lifecycle and stage-admission owners. Edit/Preview/Split share one local document buffer. Keep the submitted draft and identity while a Save outcome is uncertain.
 
 ## 7. Markdown editor behavior
 
@@ -136,7 +62,7 @@ It provides at minimum:
 - validation feedback when the edited WorkItem source no longer satisfies its canonical source/schema contract;
 - read-only presentation for documents that are not editable under §6.
 
-The editor must not transform the operator's Markdown into an alternate rich-text authority. For lifecycle Markdown and other wholly human-authored governed documents, the exact source being saved remains visible/editable. For the portable WorkItem source, the system-owned metadata envelope follows `GW-FR-087-WORKITEM-AUTHORING-OWNERSHIP` and `GW-FR-088-WORKITEM-METADATA-PRESERVATION`: ordinary authoring may present only the human-authored body while exact complete-file inspection remains available as a secondary technical surface.
+The operator edits the wording in place. Generated labels and relationship summaries explain the selected facts. Changing their text cannot authorize a decision. A deliberate change to how an existing linked requirement applies uses the requirement action and explicit Save. Other relationship changes use the existing proposal and decision flow. Preserve metadata and read-only inspection under `GW-FR-087-WORKITEM-AUTHORING-OWNERSHIP` and `GW-FR-088-WORKITEM-METADATA-PRESERVATION`.
 
 Rendered Markdown preview and syntax-aware source editing are now part of the editor extension in §17. Code completion, repository-aware navigation and IDE-style editing remain outside the required behavior.
 
@@ -146,7 +72,7 @@ The existing interactive STAGE dialogue remains part of the WorkItem workspace.
 
 The UI distinguishes transient conversation from durable Markdown authority.
 
-When material human clarification changes the originating request/P2 intent, downstream promotion cannot rely on the chat message alone under `GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM`. The workbench must make the required action explicit: update the WorkItem source or the appropriate canonical project authority, save it, then resume/re-run from the lifecycle state selected by canonical freshness rules.
+When clarification materially changes originating intent under GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM, present proposed exact wording in the selected SOURCE human Markdown field for operator review. Save uses the selected SOURCE `ArtifactRefId` as its expected base plus the exact Run/decision/custody fence under GW-DOC-CANONICAL-CONTRACTS §§18/35.8; it creates and selects one new immutable SQLite revision only on authorized acceptance. Refuse stale or competing saves without changing the phase or losing the local draft. No automatic chat write, second editor or project-authority adoption; permanent authority changes require separate consent.
 
 The workbench must not silently copy a chat answer into Markdown or silently treat the answer as durable authority.
 
@@ -154,52 +80,21 @@ Non-authoritative conversation/evidence that does not change durable intent rema
 
 ## 9. Freshness, blockers and recovery
 
-The workbench explains lifecycle state in terms the operator can act on.
-
-When a WorkItem or lifecycle document is stale/blocked, the UI exposes:
-
-- the canonical state/classification returned by the daemon;
-- which source/document is missing, changed or invalid where known;
-- the lifecycle stage that currently owns recovery;
-- the allowed next operator action, such as editing Markdown, refreshing sources, responding to a question, resolving project authority, rerunning the owning stage, or signing off.
-
-The UI does not independently calculate return stages or invent recovery policy.
-
-A generic "resume" action is insufficient when canonical state already identifies a specific unresolved source/document condition; the operator must be shown that condition.
+Show the last settled current action-specific refusal, affected SOURCE/role/revision and exact recovery owner throughout pending or failed polling. Only a newer coherent admitted observation may supersede it. A stale selection or local draft cannot enable an unavailable action, and an observed refusal does not reset the human-selected phase. The UI does not calculate eligibility, infer a Return or introduce a second workflow-status store.
 
 ## 10. Lifecycle package navigation
 
-The operator can move between source, R1, R2, DESIGN, PLAN and R3 without searching a raw artifact list.
-
-Each existing lifecycle document exposes at minimum:
-
-- role/stage;
-- current path;
-- current/stale/read-only state;
-- exact Markdown content;
-- the editing action when allowed;
-- the relevant conformance/readiness status available from canonical state.
-
-Raw ArtifactRef identity/hash information is not required for ordinary navigation. Where existing diagnostic surfaces expose it, it remains read-only and secondary to lifecycle/document navigation.
-
-Run history, questions, evidence and artifact proposals remain inspectable from the WorkItem workspace and remain tied to their canonical Run/RunEvent records.
+The operator can navigate the exact selected or historical SOURCE, R1, R2, DESIGN, PLAN and R3 revisions without interpreting a filename or reconstructing material from a document list. Each role exposes current/proposed/signed status, exact Markdown and other controlled fields, read-only provenance and lawful editing. Canonical revisions are retrieved by WorkItem/role/revision; path and Git state are relevant only to separately governed project authority. Run/Event history stays at its existing owner.
 
 ## 11. R3 and sign-off package review
 
-The exact sign-off package, approval baseline, task display, package hash and explicit approval action remain owned by `GW-DOC-WORK-LIFECYCLE-V1`, `GW-DOC-TECHNICAL-ARCHITECTURE` and `GW-DOC-CANONICAL-CONTRACTS`.
-
-This extension adds two source-backed workbench behaviors to that existing surface:
-
-- display whether the originating WorkItem source and R1/R2/DESIGN/PLAN/R3 Markdown package are current enough for sign-off;
-- allow the operator to open those exact Markdown documents from the sign-off review without making package material editable in-place.
-
-If the operator leaves sign-off to edit an editable Markdown document, the normal source/artifact freshness rules apply and the old ready/package identity is no longer presented as signable.
+The Workbench presents the precise immutable selected SOURCE, PLAN, R3 and material dependency graph and the independently verified external Git baseline, with signed task scope and proof. A saved draft is not an adopted or signed revision. The operator can inspect these exact values from Approval without making them mutable. Stale selected identity or pending publication blocks sign-off; a Git commit of lifecycle documentation is not required for the successor SQLite edition. Existing pre-cutover Git-native sign-off still requires its recorded committed PLAN and source under the retained V1 edition.
 
 ## 12. Execution, validation and candidate inspection
 
 The execution/candidate inspection capability itself remains owned by `GW-FR-005-LOCAL-WORKBENCH`, `GW-DOC-EXECUTION-CONTROL-PLANE-V1` and `GW-DOC-VALIDATION-STANDARD-V1`.
 
-This extension owns only the editor boundary: once a WorkItem is in EXECUTION, the existing task/Run/validation/evidence/candidate surfaces remain inspection-only. Order exposes no Markdown-editor mutation action for candidate code, tests, configuration, patch/evidence bytes, RunEvents, Approval records, ExecutionTask state or SQLite/runtime state.
+This extension owns only the editor boundary: once a WorkItem is in EXECUTION, AWAITING_ACCEPTANCE or COMPLETE, the existing task/Run/validation/evidence/candidate surfaces remain inspection-only. Order exposes no Markdown-editor mutation action for candidate code, tests, configuration, patch/evidence bytes, RunEvents, Approval records, ExecutionTask state or SQLite/runtime state.
 
 Signed lifecycle Markdown may remain inspectable, but changing it requires returning through the governed upstream lifecycle rather than editing signed bytes inside the execution view.
 
@@ -213,81 +108,43 @@ For an investigation, the operator can inspect the terminal finding/evidence.
 
 For an audit, the operator can inspect the terminal verdict/findings/evidence.
 
-The terminal view provides an explicit **Create linked remediation** action that lets the operator choose `CHANGE` or `DEFECT`. That action creates a distinct source-backed WorkItem in the same project through the normal authoring catalog and preserves the portable linkage required by the canonical WorkItem-source contract. Cross-project follow-up is created separately rather than overloading this remediation lineage. The action must not silently convert the completed investigation/audit into implementation work.
+The terminal view provides an explicit **Create linked remediation** action that lets the operator choose `CHANGE` or `DEFECT`. That action creates a distinct source-backed WorkItem in the same project through the normal authoring catalog and preserves the immutable same-Project remediation linkage required by the canonical SOURCE contract. Cross-project follow-up is created separately rather than overloading this remediation lineage. The action must not silently convert the completed investigation/audit into implementation work.
 
-## 14. Repository-native Git history
+## 14. Lifecycle persistence and independent Git
 
-Editing/saving Markdown and recording that documentation in Git are distinct explicit operator actions.
-
-A normal editor **Save** writes the canonical document bytes to the selected repository working tree using the existing expected-hash protection. It does not silently create a Git commit.
-
-When the WorkItem has repository documentation whose current bytes are not recorded at the current project `HEAD`, the workbench exposes **Save documentation to Git**.
-
-That action:
-
-- is explicitly human-triggered and is therefore not an automatic commit;
-- applies only to the current WorkItem's canonical governed document set at the deterministic v3 WorkItem paths; pre-v3 ArtifactRefs may remain as immutable history but are not an alternate current-document commit surface;
-- shows which governed document paths will be recorded before confirmation;
-- creates one Git commit containing the exact current governed WorkItem documentation and no unrelated repository path;
-- must not include unrelated staged changes or unrelated unstaged changes;
-- never pushes, opens a pull request, merges or changes branches;
-- reports the resulting commit or the exact failure;
-- leaves the working-tree document bytes intact if the commit fails.
-
-Documentation Git save is available only while the WorkItem remains pre-signoff (`IDEA`, Research, Requirements, Solution design, Implementation plan, Readiness review or Approval) and no Run for that WorkItem is currently active. It is unavailable in Implementation/Complete because those states treat the signed lifecycle package as inspection-only.
-
-Order creates documentation commits only on an attached local branch and only when no merge/rebase/cherry-pick/revert/bisect/sequencer operation is in progress. A detached HEAD or in-progress Git operation is shown as an actionable repository-state blocker rather than being passed through as an unexplained commit failure.
-
-Commit attribution comes from the selected repository's **repository-local Git identity** (`user.name` and `user.email`). Order does not invent an author identity and does not re-enable ambient system/global Git configuration merely to make a commit succeed. When the repository-local identity is absent, the workbench reports that exact blocker and the required repository setup; the documentation remains saved in the working tree and no commit is attempted.
-
-The workbench exposes repository-document status separately from editor dirty state:
-
-- **Unsaved edits** — browser buffer differs from the current working-tree document;
-- **Saved to project, not Git** — working-tree bytes are current but differ from the current Git `HEAD`;
-- **Saved to Git** — current governed WorkItem document bytes equal the bytes recorded at `HEAD`.
-
-This distinction is required because a successful Markdown Save does not by itself create Git history.
-
-The operator may create Git documentation commits throughout Research/Requirements/Design/Plan/Readiness work. Order does not require an automatic commit after every edit or every stage turn. Before Approval, however, the complete current source/lifecycle package must already satisfy the existing committed-baseline/sign-off rules, so an unsaved-to-Git WorkItem package is not signable.
-
-Git save is a documentation operation, not implementation authority. It does not make a document conformant, promote a lifecycle stage, approve work or authorize execution.
-
-### 14.1 Git-save placement
-
-The Git status/action belongs to the selected WorkItem's Documents/workflow context rather than the global application toolbar.
-
-- the Documents surface shows the resolved project-relative WorkItem directory and current Git status;
-- **Save documentation to Git** is a WorkItem-level secondary/primary mutation when repository changes exist, placed near document/workflow state rather than hidden in Technical details;
-- the confirmation/review material lists exact governed paths and uses Review/safety space when necessary;
-- compact Context may mirror `Saved to Git` / `Not saved to Git`, but it must not become the only place from which the operator can understand or perform the operation.
+The successor's guarded lifecycle Save selects an immutable installation-local revision; it does not stage or commit WorkItem documents. Display editor-unsaved, saved-selected, proposed, stale and signed states distinctly. The prior WorkItem documentation Git-status/save/eligibility controls belong only to the installed Git-native predecessor until exclusive cutover and do not ship with the successor. Project governance/adoption, repository identity repair, candidate Git effects and release Git retain their independent owners. The editor has no repository commit permission.
 
 ## 15. Functional requirements
 
 ### GW-FR-020-WORKBENCH-SOURCE-OPERATIONS
+<!-- order-requirement:GW-FR-020-WORKBENCH-SOURCE-OPERATIONS -->
 
-**Required behavior:** the queue exposes current WorkItems plus canonical source reconciliation/diagnostic state and an explicit source refresh action.
+**Required behavior:** Queue, current SOURCE selection and current blockers derive from installation-local canonical observations.
 
-**Acceptance criterion:** an operator can discover and act on valid, invalid, duplicate, missing, changed or unsupported WorkItem sources without inspecting Order's database or filesystem internals.
+**Acceptance criterion:** Refresh/restart shows the same WorkItems and exact selected SOURCE; a clone fabricates none.
 
-**Failure/negative behavior:** the browser must not perform an independent source scan/parser or hide source failures that prevent WorkItem materialization.
+**Failure/negative behavior:** Browser file discovery or secondary source validation is prohibited.
 
 ### GW-FR-021-MARKDOWN-WORKSPACE
+<!-- order-requirement:GW-FR-021-MARKDOWN-WORKSPACE -->
 
-**Required behavior:** a selected WorkItem exposes its source and lifecycle Markdown documents in lifecycle order through one document-oriented workspace.
+**Required behavior:** The Workbench navigates current/proposed/historical SOURCE/R1/R2/DESIGN/PLAN/R3 typed revisions in lifecycle order.
 
-**Acceptance criterion:** the operator can move directly among available WorkItem/R1/R2/DESIGN/PLAN/R3 Markdown without inferring the package from an undifferentiated ArtifactRef list.
+**Acceptance criterion:** The operator can read the full document and its decisions without selecting individual fields or interpreting paths.
 
-**Failure/negative behavior:** the workspace must not become an arbitrary repository file browser.
+**Failure/negative behavior:** No arbitrary file browser or inferred approval.
 
 ### GW-FR-022-GOVERNED-MARKDOWN-EDITING
+<!-- order-requirement:GW-FR-022-GOVERNED-MARKDOWN-EDITING -->
 
-**Required behavior:** the operator can edit and explicitly save WorkItem/R1/R2/DESIGN/PLAN Markdown through their canonical mutation paths with stale-write protection and downstream freshness/conformance consequences.
+**Required behavior:** Eligible controlled fields and Markdown narrative save through one revision-bound guarded command.
 
-**Acceptance criterion:** a save carries the loaded snapshot hash; if the daemon-observed current bytes no longer match that hash before the write effect, no write occurs and the operator receives a stale/conflict outcome. Successful Order writes are atomic and are followed by canonical refetch/reconciliation.
+**Acceptance criterion:** A stale save fails and retains the unsaved local buffer; accepted phase does not change.
 
-**Failure/negative behavior:** R3, production code/tests/configuration, candidate/evidence/runtime state and unrelated project authority must not become directly editable through this editor.
+**Failure/negative behavior:** No direct JSON database edit, implicit Git commit or R3 authority bypass.
 
 ### GW-FR-023-MARKDOWN-SOURCE-FIDELITY
+<!-- order-requirement:GW-FR-023-MARKDOWN-SOURCE-FIDELITY -->
 
 **Required behavior:** the editor exposes and saves the exact Markdown source rather than an alternate rich-text representation.
 
@@ -296,6 +153,7 @@ The Git status/action belongs to the selected WorkItem's Documents/workflow cont
 **Failure/negative behavior:** the UI must not introduce a parallel rich-text/AST source of truth or silently rewrite Markdown merely for presentation.
 
 ### GW-FR-024-LIFECYCLE-FRESHNESS-VISIBILITY
+<!-- order-requirement:GW-FR-024-LIFECYCLE-FRESHNESS-VISIBILITY -->
 
 **Required behavior:** the workbench exposes canonical stale/blocked/current state and the owning recovery stage/action for source and lifecycle documents.
 
@@ -304,22 +162,25 @@ The Git status/action belongs to the selected WorkItem's Documents/workflow cont
 **Failure/negative behavior:** the UI must not independently infer return stages or present a generic resume action when the canonical state identifies a more specific blocker.
 
 ### GW-FR-025-DURABLE-INTENT-INTERACTION
+<!-- order-requirement:GW-FR-025-DURABLE-INTENT-INTERACTION -->
 
-**Required behavior:** interactive human clarification that materially changes durable intent is visibly separated from transient Run conversation and requires an explicit canonical Markdown/authority update before downstream progression may rely on it.
+**Required behavior:** human clarification that materially changes durable originating intent remains separate from transient Run conversation and requires an explicit guarded update to the selected typed SOURCE Markdown field (or separately adopted permanent project authority) before downstream stages may rely on it.
 
-**Acceptance criterion:** provider/session loss never makes a material operator intent decision disappear because the chat message was its sole durable owner.
+**Acceptance criterion:** the operator confirms exact SOURCE wording against the expected selected revision and applicable Run/decision fence; successful Save selects a new immutable SOURCE, updates dependent currentness and survives restart/provider loss. Cancel or conflict keeps the old head and local draft and cannot grant a human decision.
 
-**Failure/negative behavior:** the workbench must not silently promote chat text into canonical intent or automatically rewrite WorkItem Markdown from conversational text.
+**Failure/negative behavior:** the Workbench cannot promote chat into SOURCE, rewrite repository WorkItem Markdown, bypass revision CAS or infer phase/authority acceptance.
 
 ### GW-FR-026-SOURCE-BOUND-SIGNOFF-INTEGRATION
+<!-- order-requirement:GW-FR-026-SOURCE-BOUND-SIGNOFF-INTEGRATION -->
 
-**Required behavior:** the existing sign-off review integrates current WorkItem-source/package freshness and direct navigation to the exact lifecycle Markdown documents it depends on.
+**Required behavior:** the existing sign-off review displays the exact selected immutable SOURCE/PLAN/R3 revisions, frozen dependency closure, currentness, signed task scope and separately verified external project/Order Git baseline.
 
-**Acceptance criterion:** the operator can inspect the source-backed Markdown package from the existing sign-off surface, and stale/changed source or lifecycle Markdown prevents that old package from remaining signable under the existing sign-off contract.
+**Acceptance criterion:** the operator can inspect the exact typed revision and its human Markdown fields from the existing sign-off surface; a new SOURCE/upstream revision, changed material graph or external committed baseline refuses stale sign-off without rewriting the earlier approved historical package.
 
-**Failure/negative behavior:** this extension must not create a second package-hash/task/approval representation, and editing package Markdown must not preserve the old readiness/approval identity.
+**Failure/negative behavior:** no second package-hash/task/Approval representation, file-based lifecycle signature, implicit accepted draft or retained Approval authority after changed material.
 
 ### GW-FR-027-READONLY-EXECUTION-EDITOR-BOUNDARY
+<!-- order-requirement:GW-FR-027-READONLY-EXECUTION-EDITOR-BOUNDARY -->
 
 **Required behavior:** the Markdown workbench does not add editable production-output controls to the execution/candidate inspection surface already owned by the existing workbench/execution/validation concerns.
 
@@ -328,6 +189,7 @@ The Git status/action belongs to the selected WorkItem's Documents/workflow cont
 **Failure/negative behavior:** the Markdown editor must not become a production-code or runtime-state editor after sign-off.
 
 ### GW-FR-028-NONDELIVERY-TERMINAL-VIEW
+<!-- order-requirement:GW-FR-028-NONDELIVERY-TERMINAL-VIEW -->
 
 **Required behavior:** completed investigations and audits are represented as evidence-backed terminal results even when they create no implementation work.
 
@@ -336,6 +198,7 @@ The Git status/action belongs to the selected WorkItem's Documents/workflow cont
 **Failure/negative behavior:** the workbench must not force investigation/audit results into DESIGN/PLAN/EXECUTION merely to obtain a successful terminal UI state.
 
 ### GW-FR-029-NO-IDE-SCOPE
+<!-- order-requirement:GW-FR-029-NO-IDE-SCOPE -->
 
 **Required behavior:** Order's editable surface is bounded to governed Markdown authoring described by this document.
 
@@ -344,36 +207,40 @@ The Git status/action belongs to the selected WorkItem's Documents/workflow cont
 **Failure/negative behavior:** no generic file explorer/editor, IDE workspace, production-code mutation path or repository-wide save operation is introduced.
 
 ### GW-FR-062-EXPLICIT-DOCUMENTATION-GIT-SAVE
+<!-- order-requirement:GW-FR-062-EXPLICIT-DOCUMENTATION-GIT-SAVE -->
 
-**Required behavior:** the workbench provides an explicit human-triggered operation that records only the current WorkItem's governed Markdown paths in the selected project's Git history.
+**Required behavior:** Successor WorkItem lifecycle Save selects an immutable SQLite revision and never performs a documentation Git commit.
 
-**Acceptance criterion:** unrelated staged/unstaged repository changes are excluded; the resulting commit is visible; no push/PR/merge occurs.
+**Acceptance criterion:** A normal SOURCE/R1/R2/DESIGN/PLAN save leaves project Git untouched; project authority Git retains its independent writer.
 
-**Failure/negative behavior:** editor Save must not silently commit, and documentation commit must not sweep unrelated working-tree/index state into the commit.
+**Failure/negative behavior:** No duplicate WorkItem Git save/stage/commit command or background publication.
 
 ### GW-FR-063-DOCUMENTATION-GIT-STATUS
+<!-- order-requirement:GW-FR-063-DOCUMENTATION-GIT-STATUS -->
 
-**Required behavior:** the workbench distinguishes unsaved browser edits, repository-working-tree document changes and documentation already recorded at Git `HEAD`.
+**Required behavior:** Show unsaved local edits, selected persisted revision, proposed and signed state separately.
 
-**Acceptance criterion:** the operator can tell whether the current WorkItem package exists only in the editor, only in the working tree, or durably in Git without using a shell.
+**Acceptance criterion:** A saved draft is never presented as Git-committed, accepted or backed up.
 
-**Failure/negative behavior:** one generic `Saved` state must not imply Git persistence when only working-tree bytes were written.
+**Failure/negative behavior:** Do not infer workflow maturity from repository Git status.
 
 ### GW-FR-071-DOCUMENTATION-GIT-ELIGIBILITY
+<!-- order-requirement:GW-FR-071-DOCUMENTATION-GIT-ELIGIBILITY -->
 
-**Required behavior:** explicit documentation Git save is available only for a pre-signoff WorkItem with no active Run, on an attached local branch, with no in-progress Git operation and with a committable canonical WorkItem document set.
+**Required behavior:** Guarded lifecycle Save/action eligibility is derived by the canonical core from selected revision, Run, role and authority.
 
-**Acceptance criterion:** Implementation/Complete, detached HEAD, active Run and merge/rebase/cherry-pick/revert/bisect/sequencer states present a specific blocker and perform no Git commit.
+**Acceptance criterion:** Stale, active-Run, foreign or conflicting actions refuse before effects and retain drafts.
 
-**Failure/negative behavior:** the browser must not treat a generic Git process failure as the normal eligibility mechanism or permit documentation commits to mutate signed/historical package state during Implementation/Complete.
+**Failure/negative behavior:** No browser-policy copy or WorkItem documentation Git eligibility path.
 
 ### GW-FR-072-REPOSITORY-LOCAL-GIT-IDENTITY
+<!-- order-requirement:GW-FR-072-REPOSITORY-LOCAL-GIT-IDENTITY -->
 
-**Required behavior:** automated documentation commits use the selected repository's explicit repository-local Git `user.name` and `user.email` and expose missing identity as an actionable blocker.
+**Required behavior:** Project/repository Git identity repair and authorized non-lifecycle Git effects remain at their independent Git owner.
 
-**Acceptance criterion:** the commit author/committer is attributable without depending on Order-disabled ambient system/global Git configuration, and missing identity causes no commit side effect.
+**Acceptance criterion:** Existing account/configuration, project authority and candidate Git do not regress when WorkItem document commits retire.
 
-**Failure/negative behavior:** Order must not fabricate an identity, silently fall back to host/user/hostname-derived identity, or require the operator to re-enter author information for every documentation commit.
+**Failure/negative behavior:** No invented Git actor or unrelated repository mutation is introduced.
 
 ## 16. Explicit non-goals
 
@@ -387,26 +254,14 @@ This workbench extension does not authorize:
 - automatic chat-to-Markdown rewriting;
 - changing lifecycle stage semantics or R3 independence;
 - replacing project artifacts with Order-owned duplicate documents;
-- automatic/background commit, push, PR, merge or deployment controls; the explicit path-scoped documentation commit in §14 is the only Git-write interaction added by this concern;
+- automatic/background commit, push, PR, merge or deployment controls; the successor Workbench has no lifecycle documentation Git commit.
 - WebSocket/SSE/provider token streaming;
 - a second browser state store;
 - user-defined WorkItem kinds or lifecycle stages.
 
 ## 17. Downstream design obligations
 
-`GW-DOC-TECHNICAL-ARCHITECTURE` and `GW-DOC-CANONICAL-CONTRACTS` must resolve, without changing the behavior above:
-
-1. one canonical Markdown source/catalog parser and one filesystem effect owner for repository-local WorkItem files;
-2. the source/document query, optimistic-save, documentation-Git-status and exact path-scoped commit command contracts;
-3. which ArtifactRef roles are directly human-editable and how save returns the WorkItem to the owning stage without bypassing conformance;
-4. exact source diagnostics/reconciliation query behavior;
-5. catalog/project/concern query behavior for controlled creation;
-6. source-bound sign-off package representation;
-7. kind-aware non-delivery terminal outcomes without new lifecycle stages;
-8. the read-only execution/candidate presentation using existing canonical Run/RunEvent/EvidenceRef/ExecutionTask state;
-9. a UI decomposition that does not accumulate these new responsibilities into `ui/src/app.tsx`;
-10. permanent architecture/browser tests proving no DB-only source bypass, no stale overwrite, no R3/code-editor path and correct source/lifecycle invalidation;
-11. project-first authoring, resolved repository-local document path presentation, and Git status/commit behavior that cannot include unrelated repository changes.
+Existing P4/P6 owners supply one typed SOURCE/role schema, immutable selected revisions, expected-base Save and admitted current/proposed/signed state. Workbench reuses Project/catalog, stage-admission/HTTP, CodeMirror and local dirty/feedback/terminal presentation; no second editor policy, repository WorkItem file parser, document Git command, provider workflow, execution authority or test harness. Project governance and candidate Git remain independent.
 
 ## 17. Functional addendum — exact-source Markdown editor extension (2026-11-13)
 
@@ -418,35 +273,17 @@ A governed Markdown document must feel like a proper document-authoring surface 
 
 For every editable WorkItem/R1/R2/DESIGN/PLAN document:
 
-- the operator edits the exact Markdown source;
+- the operator edits the exact human-authored Markdown in one document for the selected role;
 - Markdown structure is visually distinguishable while editing;
 - ordinary Markdown authoring actions such as list continuation, undo/redo, search and selection behave as expected;
 - the rendered document can be inspected without leaving the selected lifecycle document;
-- Save, Cancel, conflict handling, dirty-state admission and expected-hash semantics remain unchanged.
+- Save, Cancel, conflict handling and dirty-state admission retain their existing interaction semantics, binding the exact expected immutable revision identity.
 
-R3 and any other read-only Markdown remain non-editable under the existing lifecycle rules.
+Signed material and historical assessments remain read-only under the existing lifecycle rules.
 
-### 17.2 Canonical-source invariant
+### 17.2 Canonical Markdown-field invariant
 
-The canonical Markdown repository file remains the only persisted document authority.
-
-For lifecycle documents and other wholly human-authored Markdown, the editor buffer is the exact complete source string.
-
-For the portable WorkItem source, the ordinary editor buffer may be the human-authored body defined by `GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM` §15. In that case Order composes the saved canonical file from:
-
-- the current validated system-owned metadata envelope, preserved unchanged; and
-- the exact current human-authored body buffer.
-
-The complete recomposed file, not an editor AST or hidden browser model, is hashed/persisted/reconciled as the canonical source. Exact complete-file inspection remains available through a secondary technical/source disclosure.
-
-The editor may maintain ephemeral browser-local editor state for cursor, selection, undo history, syntax tree or viewport state, but:
-
-- that state is never persisted as document content;
-- it is never signed, hashed or submitted instead of Markdown;
-- it must not silently normalize or reserialize untouched Markdown/body content;
-- body-only WorkItem editing must not silently regenerate or normalize the preserved metadata envelope.
-
-Switching between document presentation modes must not alter the active authoring buffer.
+The selected typed revision under `GW-DOC-CANONICAL-CONTRACTS` §31 supplies the document. Map edits back to the original authored values using the exact base revision. Preserve untouched Markdown, member identity, references and decisions. Never infer authority from headings, formatting, examples or position. If a change cannot be mapped unambiguously, explain the conflict, retain the draft and leave the selection unchanged. The daemon admits the expected revision and upstream identity before persistence. Keep the document projection, cursor, undo, syntax tree and viewport local to the editor. Mode changes preserve the selected revision and buffer.
 
 ### 17.3 Document presentation modes
 
@@ -460,7 +297,7 @@ On constrained widths, Split may be unavailable or collapse to Edit/Preview swit
 
 Read-only documents open in Preview by default and may expose exact-source inspection where useful, but no editing action is added.
 
-### 17.4 Source-editing ergonomics and formatting toolbar
+### 17.4 Source-editing ergonomics, toolbar and authoring composition
 
 The editor must provide the following ordinary Markdown-authoring behavior:
 
@@ -473,7 +310,7 @@ The editor must provide the following ordinary Markdown-authoring behavior:
 - fenced-code and inline-code syntax recognition;
 - accessible focus and keyboard operation.
 
-The editable source surface also provides a compact **Markdown formatting toolbar**. The toolbar is a source-editing affordance, not a rich-text model. Its actions transform the exact current Markdown buffer and selection directly.
+The editable source surface provides one compact **Markdown formatting toolbar**. The toolbar is a source-editing affordance, not a rich-text model. Its actions transform the exact current Markdown buffer and selection directly.
 
 The required toolbar actions are:
 
@@ -492,7 +329,20 @@ The required toolbar actions are:
 - Fenced code block;
 - Horizontal rule.
 
-The toolbar may group structurally related actions and may collapse lower-frequency actions into an overflow/menu treatment on constrained widths, but the actions remain keyboard accessible and discoverable.
+The toolbar may group structurally related commands. On a width that cannot support all commands, lower-frequency commands move into one discoverable overflow/menu treatment **before** the toolbar is allowed to become multiple independent stacked formatting rows. All commands remain keyboard accessible and discoverable.
+
+The Markdown authoring composition is binding:
+
+~~~text
+document identity / current state
+one editor-control region
+task-relevant warning/error/conflict feedback when present
+source / preview / split canvas
+~~~
+
+The editor-control region owns the Edit/Preview/Split mode, formatting commands and Save/Cancel state/actions in a deliberate compact composition. A control that operates on the document must remain visually and structurally adjacent to the document canvas it controls.
+
+No generic Technical-details, Supporting-material/history, repository-inspection or other unrelated progressive-disclosure bar may be inserted between the editor-control region and the source/preview canvas. Supporting workflow-material selection remains outside the editor chrome in its semantic material owner. Exact SHA/commit/provider/schema/other technical identity belongs to the explicit WorkItem Context/technical-inspection surface rather than an inline editor disclosure.
 
 Formatting behavior must be deterministic and reversible:
 
@@ -510,6 +360,10 @@ These capabilities are source-editing aids only. They must not introduce reposit
 
 ### 17.5 Preview behavior
 
+Render operator messages, reviewer questions and replies, historical conversation, findings and Markdown draft previews with the same safe prose presentation. Preserve heading hierarchy, paragraphs, nested lists, emphasis, quotations, tables, links and intentional inline and fenced code. Keep literal source, evidence and explicit diffs inspectable. Never infer code from sender or document role, strip fences or rewrite stored or submitted content.
+
+Escape raw HTML, reject unsafe link schemes and suppress executable embeds for every sender. Wrap long prose and URLs within the reading width. Confine horizontal overflow to wide tables and code blocks. Use `GW-DOC-WORKBENCH-THEME` typography and spacing.
+
 Preview renders the current in-memory Markdown buffer, not merely the last saved bytes, so the operator can inspect the document before saving.
 
 Preview is presentation only:
@@ -523,14 +377,14 @@ The Preview surface should preserve readable prose width inside the full primary
 
 ### 17.6 Save, external refresh and conflict continuity
 
-The existing optimistic expected-hash save contract remains authoritative.
+The existing optimistic Save/conflict contract binds exact immutable selected revision and current upstream identity, not a repository source-file SHA.
 
 While an editable document has unsaved browser-local changes:
 
 - server/query refresh must not overwrite the source buffer;
-- a changed canonical hash is surfaced through the existing conflict state;
+- a changed selected revision or upstream dependency is surfaced through the existing conflict state;
 - switching Edit/Preview/Split does not clear dirty state;
-- Cancel restores the loaded source snapshot;
+- Cancel restores the complete document from the loaded revision;
 - Reload current replaces the buffer only through the explicit existing conflict-recovery action.
 
 A successful save updates the loaded source baseline and keeps the editor synchronized with the canonical refetched bytes without producing a false external-conflict state.
@@ -545,7 +399,7 @@ A prior Markdown-document editor implementation was inspected as an architectura
 
 Order adopts that ownership pattern.
 
-Order does **not** adopt the Legal application's Markdown parse/serialize approach because Order's stricter source-fidelity contract requires the exact Markdown source string itself to remain continuously authoritative.
+Order does not adopt another application's Markdown parse/serialize approach; exact human Markdown field bytes remain authoritative within the canonical typed revision, never an editor AST.
 
 ### 17.8 Explicit non-goals
 
@@ -563,14 +417,16 @@ This extension does not authorize:
 ## 18. Markdown editor extension functional requirements
 
 ### GW-FR-065-EXACT-SOURCE-MARKDOWN-EDITOR
+<!-- order-requirement:GW-FR-065-EXACT-SOURCE-MARKDOWN-EDITOR -->
 
-**Required behavior:** editable governed Markdown uses a syntax-aware source editor over the exact human-authored Markdown authority: the complete file for wholly human-authored documents and the body region for a WorkItem source whose metadata envelope is system-owned under `GW-FR-087-WORKITEM-AUTHORING-OWNERSHIP`.
+**Required behavior:** existing syntax-aware editing operates on the whole document under §§5–7 and preserves the exact authored Markdown within each declared field. Controlled metadata remains subject to `GW-FR-087-WORKITEM-AUTHORING-OWNERSHIP`.
 
-**Acceptance criterion:** the operator authors exact Markdown text with syntax-aware ergonomics; Save persists the exact authored text and, for WorkItem body editing, recomposes it with the unchanged validated metadata envelope into the one canonical repository source.
+**Acceptance criterion:** Save persists the intended edits in a new immutable typed revision after expected-base admission. Reopening shows the complete document with unchanged facts intact.
 
 **Failure/negative behavior:** the editor must not persist, sign or substitute an AST/rich-text/editor-state representation for Markdown, normalize untouched author content, or silently mutate WorkItem metadata while saving a body edit.
 
 ### GW-FR-066-DOCUMENT-EDIT-PREVIEW-MODES
+<!-- order-requirement:GW-FR-066-DOCUMENT-EDIT-PREVIEW-MODES -->
 
 **Required behavior:** governed Markdown supports Edit and Preview, plus Split where sufficient width exists, without changing the selected document or source buffer.
 
@@ -579,6 +435,7 @@ This extension does not authorize:
 **Failure/negative behavior:** presentation-mode switching must not save, normalize, discard or replace Markdown.
 
 ### GW-FR-067-MARKDOWN-AUTHORING-ERGONOMICS
+<!-- order-requirement:GW-FR-067-MARKDOWN-AUTHORING-ERGONOMICS -->
 
 **Required behavior:** the source editor provides syntax highlighting, soft wrapping, undo/redo, search/replace, Markdown-aware keyboard editing and the formatting toolbar defined in §17.4. Long Source and lifecycle Markdown remain vertically scrollable through the exact final source line inside the primary editor viewport.
 
@@ -587,14 +444,16 @@ This extension does not authorize:
 **Failure/negative behavior:** authoring ergonomics must not create rich-text/AST authority or expand into a generic IDE, repository editor, LSP/code-intelligence environment or multi-file workspace. A layout wrapper that clips/traps the CodeMirror scroller or makes lower document content unreachable is a functional editor failure, not a cosmetic defect.
 
 ### GW-FR-068-LIVE-SAFE-MARKDOWN-PREVIEW
+<!-- order-requirement:GW-FR-068-LIVE-SAFE-MARKDOWN-PREVIEW -->
 
-**Required behavior:** Preview renders the current browser-local Markdown buffer through the existing safe Order Markdown renderer before or after save.
+**Required behavior:** Preview renders the current browser-local Markdown buffer before or after save. Use the same safe presentation for both speakers, findings and drafts under §17.5.
 
 **Acceptance criterion:** unsaved source changes can be inspected as rendered Markdown and the renderer has no mutation authority over the source.
 
 **Failure/negative behavior:** the extension must not introduce a second Markdown renderer/source of truth or enable raw-content execution.
 
 ### GW-FR-069-EDITOR-STATE-CONTINUITY
+<!-- order-requirement:GW-FR-069-EDITOR-STATE-CONTINUITY -->
 
 **Required behavior:** document refresh, responsive presentation changes and Edit/Preview/Split transitions preserve the existing dirty/save/conflict contract and do not overwrite unsaved source. Responsive/layout recomposition must also preserve usable access to the active editor content and controls.
 
@@ -604,55 +463,25 @@ This extension does not authorize:
 
 
 
-## 19. WorkItem source authoring presentation addendum (2026-11-13)
+## 19. SOURCE authoring presentation
 
-This section owns only the editor/presentation consequence of `GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM` §15.
-
-### 19.1 Normal authoring surface
-
-When Source is selected for a WorkItem, the ordinary Edit/Preview/Split experience presents the human-authored Markdown body, beginning with the canonical H1.
-
-The machine metadata envelope is not rendered as ordinary prose and is not placed in the normal formatting/editing surface.
-
-A secondary **Technical source** or equivalent disclosure provides exact complete-file inspection for diagnostics/audit. That disclosure is not a second editable authority.
-
-### 19.2 Save and conflict behavior
-
-Body-only editing retains the existing expected-hash/conflict contract against the **complete canonical file**.
-
-A save succeeds only when the loaded complete-file identity is still current. Order then combines the unchanged validated metadata envelope with the exact body buffer and persists/reconciles that full file.
-
-If the metadata envelope or body changed externally while the buffer was open, the operator receives the normal conflict/reload path; Order does not merge hidden metadata changes into an old body buffer silently.
+Keep the existing title action and show the entire request in Edit/Preview/Split. When a saved outcome is already present as one unambiguous passage in the request, show it once and keep the outcome and that passage consistent on Save. Preserve distinct supporting text. Apply §17.2 to ambiguous edits. Metadata remains unchanged unless explicitly admitted. No front-matter/H1 file recomposition or hidden merge.
 
 ### GW-FR-089-HUMAN-FIRST-WORKITEM-SOURCE-EDITOR
+<!-- order-requirement:GW-FR-089-HUMAN-FIRST-WORKITEM-SOURCE-EDITOR -->
 
-**Required behavior:** the normal WorkItem Source editor presents the human-authored Markdown body rather than machine metadata while preserving exact complete-file inspection and canonical single-file persistence.
-
-**Acceptance criterion:** an operator can read/edit the originating request without seeing/editing strict JSON metadata in the ordinary authoring canvas, and the repository file remains fully portable and inspectable.
-
-**Failure/negative behavior:** hiding metadata visually must not create an invisible second source, weaken exact-file conflict detection, or make the complete canonical file unavailable for technical inspection.
+**Required behavior:** the SOURCE editor presents the title and complete request under §19 without exposing storage fields.
+**Acceptance criterion:** exact Markdown and identity/metadata survive refresh and admitted Save.
+**Failure/negative behavior:** no free-text process identifiers or title/H1 machine inference.
 
 ### GW-FR-090-WORKITEM-BODY-CONFLICT-SAFETY
+<!-- order-requirement:GW-FR-090-WORKITEM-BODY-CONFLICT-SAFETY -->
 
-**Required behavior:** body-only editing uses complete-file optimistic identity so external metadata/body changes cannot be overwritten by a stale editor buffer.
-
-**Acceptance criterion:** any external change to the canonical WorkItem source after load causes conflict/reload rather than silent recomposition over newer bytes.
-
-**Failure/negative behavior:** the body editor must not compare only body text/hash or preserve stale metadata after the canonical source changed.
-
-
+**Required behavior:** Save binds the exact selected SOURCE revision and upstream/Run identity.
+**Acceptance criterion:** a stale external change refuses and preserves unsaved Markdown and metadata.
+**Failure/negative behavior:** no implicit merge, source-file rewrite or draft loss.
 
 ## 20. Workbench composition
 
-The Markdown authority/editing semantics in this document are independent of Workbench placement. `GW-DOC-WORKBENCH-UX-V2` owns how canonical documents are composed into the WorkItem interface.
+GW-DOC-WORKBENCH-UX-V3 owns placement. This concern owns complete-document editing for SOURCE/R1/R2/DESIGN/PLAN, independent read-only R3/Approval and terminal inspection. One role/revision owns the local Edit/Preview/Split buffer, guarded Save and typed freshness/refusal. Project authority and candidate Git remain independent. Keep WorkItem documentation Git controls, a global Documents/IDE destination, AST authority and additional editor workflows out of this surface.
 
-- Work request Markdown is the primary document material of the **Work request** workflow step.
-- R1, R2, DESIGN and PLAN Markdown are governed document material of **Research**, **Requirements**, **Solution design** and **Implementation plan** respectively.
-- R3 Markdown is read-only review material of **Readiness review**.
-- signed lifecycle Markdown is inspectable as read-only package material inside **Approval** and from reached historical workflow steps.
-- execution remains inspection-only under §12.
-- direct-edit, expected-hash, freshness, invalidation, Git-save, exact-source and conflict semantics remain owned here.
-
-The Workbench does not require a global **Documents** destination. Document navigation is fulfilled through the owning workflow step and a compact local selector only when that step contains multiple relevant materials.
-
-A proposal affecting governed Markdown remains an explicit proposal/adoption interaction. `GW-DOC-WORKBENCH-UX-V2` owns its in-context review placement; this document owns the distinction between transient dialogue and durable canonical Markdown.

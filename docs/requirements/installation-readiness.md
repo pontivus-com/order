@@ -2,12 +2,12 @@
 
 **Status:** Binding functional design  
 **Canonical concern ID:** `GW-DOC-INSTALLATION-READINESS`  
-**Versioned concern ID:** `GW-DOC-INSTALLATION-READINESS-V1`  
+**Versioned concern ID:** `GW-DOC-INSTALLATION-READINESS-V2`  
 **Pyramid layer:** P3 functional requirements
 
 ## 1. Purpose
 
-This document owns the functional behavior for **installation readiness, upgrade continuity and recoverable configuration**.
+This document owns **installation readiness, upgrade continuity, configuration and verified installation-local state recovery**. For the SQLite lifecycle target of `GW-DOC-SYSTEM-BRIEF-V2`, the original V1 remains operative in the pre-cutover installed Git-native runtime; this edition is prospective until exclusive activation.
 
 It defines what Order must preserve, migrate, prompt for and expose when an installation is created or updated. It does not own credential storage mechanics, filesystem layouts, daemon process topology, HTTP contracts or migration implementation. Those remain downstream concerns.
 
@@ -19,7 +19,7 @@ This concern covers:
 
 - OpenCode saved-account continuity;
 - target-repository configuration continuity;
-- repository-native WorkItem/lifecycle-document migration continuity;
+- installation-local SQLite lifecycle continuity, stopped-writer backup/restore and separate preservation of predecessor evidence;
 - first-run and post-upgrade readiness;
 - recovery when required configuration is missing or ambiguous.
 
@@ -34,10 +34,12 @@ For an **already-installed system**, productive readiness may later become incom
 Productive readiness requires, at minimum:
 
 1. at least one valid configured target repository;
-2. a valid configured model/provider selection;
+2. a valid model/provider selection explicitly configured for the initial registered READY Project, not an installation-global default;
 3. when the selected productive model requires an authenticated OpenCode account, at least one usable saved OpenCode account in Order's private OpenCode namespace;
 4. the selected OpenCode account/integration and exact provider pin must satisfy the trusted-integration/admission contract in `GW-DOC-OPENCODE-INTEGRATION-V1`;
-5. repository-local project/WorkItem configuration required by the selected target repository to be valid or to have an explicit recovery path.
+5. repository-local project authority/manifest configuration to be valid or have an explicit recovery path, separately from the selected installation-local WorkItem state.
+
+When available installation evidence cannot distinguish a prior completed installation from an interrupted first run, do not assume update eligibility. The installer may ask the operator to explicitly confirm that installation admission for the identified deployment previously completed (ordinary successful installation/update or an explicit committed-but-finalization-incomplete result); this is an installation-history decision, not confirmation of current readiness or of cleanup completion. Only a complete identified deployment plus an affirmative answer permits established-system recovery. A negative, unknown or blank answer takes the fresh/unproven admission path, retaining still-valid existing choices; cancellation or unavailable interactive input stops before mutation. Partial installation residue alone never qualifies; when an interrupted update needs restoration of its prior deployment, expose the existing retained recovery material and require explicit resolution rather than guessing or deleting it. No automatic re-authentication or re-entry of proven valid choices is required merely to resolve historical ambiguity.
 
 Readiness is derived from canonical configuration and integration state. It is not a second lifecycle state and need not be persisted as an independent status value.
 
@@ -50,9 +52,9 @@ Order follows **preserve first, prompt second**.
 On install/update:
 
 1. valid current configuration is retained;
-2. supported predecessor configuration is migrated when it can be mapped unambiguously to the current contract;
-3. repository-native WorkItem/lifecycle documents are retained or migrated according to their canonical document owner;
-4. existing OpenCode saved-account state is retained when it already resides in the installation-owned private OpenCode namespace being preserved/migrated;
+2. the installer updates only a current Order installation under exclusive custody. It never takes over another installation or rewrites unsupported settings;
+3. predecessor WorkItem Markdown, approvals and history remain untouched. Only the separate offline tool in §6 may interpret them;
+4. existing OpenCode saved-account state is retained within the installation-owned private OpenCode namespace;
 5. configuration that cannot be proven or mapped safely is not guessed.
 
 Order must not silently reset productive repository/model/account choices during an update.
@@ -93,61 +95,38 @@ Configured target repositories are productive installation state.
 On an update from a supported prior configuration:
 
 - exact repository roots that still satisfy the current repository contract are retained;
-- supported predecessor roots are converted to current exact repository roots where that conversion is deterministic;
-- repository-local project manifests and WorkItem documentation remain authoritative;
+- unsupported configurations fail unchanged without inferring replacement roots;
+- repository-local project manifests remain authoritative for governance; WorkItem identity, selected SOURCE and lifecycle revisions remain installation-local SQLite state;
 - existing current repository selection/default context is retained where it is still valid.
 
-If a predecessor repository root is ambiguous under the current exact-repository contract, Order must ask the operator to resolve it rather than choosing by filesystem search or path proximity.
+If a repository root is ambiguous, Order requires the operator to resolve it without filesystem search or path proximity guesses.
 
-A fresh installation that points to a repository containing valid Order project/WorkItem documentation must rediscover that repository-owned state without requiring re-entry of WorkItems.
+A fresh installation configured for a valid repository **does not** reconstruct WorkItems from a clone or predecessor Markdown. Only an explicitly restored, verified installation-local state bundle restores its queue and approval/evidence history.
 
-## 6. Repository-native document continuity
+## 6. Installation-local lifecycle continuity and verified recovery
 
-Repository-owned WorkItem and lifecycle Markdown must survive installation migration independently of installation-local projection state.
+A clean successor activation uses a newly selected private SQLite state root after the prior writer has stopped and its pending effects have settled. A clone alone cannot recover WorkItems. Installation, update and normal operation never interpret predecessor WorkItems.
 
-Where a supported older Order version stored governed WorkItem/lifecycle documentation outside the current project-local layout, the update must provide one bounded migration into the current deterministic repository-owned layout.
+An operator may explicitly migrate WorkItems offline from the immediately preceding Git-native format defined by `GW-DOC-CANONICAL-CONTRACTS` §32. Preview must identify each item, its source and intended result or a precise blocker without writing. Apply must verify unchanged inputs and exclusive custody, preserve the originals including historical signatures and evidence, and produce an inactive, independently verifiable current backup. The operator restores it separately. No settings conversion, partial queue, manufactured decision, inherited execution permission or automatic activation is permitted. Unsupported or ambiguous material blocks migration without changing the source.
 
-Migration must:
+The existing offline CLI/installer effect owners must support operator-controlled **complete backup and isolated restore** of the current SQLite database including WAL, evidence, configuration/account material, retained Order authority and all actual required Git commits/objects. Backup requires verified stopped-writer custody and produces an exact read-back/hash inventory; restore requires a new empty private state root, verified inventory, schema/foreign-key/integrity checks and material/Approval/RunEvent/evidence/Git-object proof **before activation**. Reject missing, foreign, corrupt or incomplete material without enabling an empty replacement or replaying consent. Preserve the original root and independently required project Git, account and setup safety. The P6/P4 owners define exact CLI/transaction/path contracts; no backup daemon, migration framework, sync or implicit service switch.
 
-- preserve canonical WorkItem identity;
-- preserve human-authored source/lifecycle content;
-- avoid inventing Run, approval, sign-off or execution history;
-- avoid creating a second productive document location;
-- retain sufficient rollback/recovery evidence until installation succeeds.
+## 7. Installation Settings and Project configuration
 
-If document migration cannot map an item unambiguously to a configured target repository/project, that item must be reported as unresolved rather than silently assigned.
+Order has two distinct configuration destinations in one application shell. **Installation Settings** owns connected Git repositories, OpenCode accounts/provider capability, reusable Skill library definitions and application diagnostics; successor WorkItem revisions are installation-local SQLite with no repository document-root management. **Project configuration** owns each registered Project's productive default model, workflow assignment models/prompts/skill references/content and STAGE external-reference grants. Both use the existing Project registry and versioned configuration owners under GW-DOC-CANONICAL-CONTRACTS §35.12: there is no second database, registry, writer or global productive model.
 
-## 7. Settings as the single application-level configuration home
+The toolbar's registered Project context offers **Configure Project**, including when only one Project exists. The application route supplies one ProjectId, revalidated against its current registered READY state and canonical Git root before editable values are presented and again on Save. The Project is not a selector inside an editor. Routes support direct links, refresh and browser Back/Forward. Switching Projects from Project configuration retains the current configuration sub-area after the ordinary dirty/pending navigation guard allows departure; switching from a selected WorkItem instead returns to the selected Project's queue without retargeting that WorkItem. No additional persistent application toolbar, sidebar or WorkItem lifecycle rail is authorized.
 
-Order exposes one globally reachable **Settings** area for application-level configuration.
+ATTENTION/disconnected Project configuration is inspectable for recovery but not newly productive; an unregistered Project or reused ProjectId at a different root is never substituted, and zero READY Projects shows an explicit registration/readiness blocker. First-install/recovery links take repository/account concerns to Installation Settings and effective model/workflow/reference concerns to the affected Project destination without creating a separate wizard/editor. The same canonical state governs these links, Run readiness and admission.
 
-Application-level configuration must not be scattered across workflow pages, WorkItem inspectors, account popovers, installer-only prompts or unrelated drawers. Those surfaces may show concise current state or a shortcut into Settings, but they do not own the configuration itself.
+### 7.1 Configuration information architecture
 
-Settings is the expected home for:
+- **Installation Settings:** Repositories, OpenCode accounts and provider/model catalog, Skill library, on-demand diagnostics. No productive Models, Workflows or Project References editor is exposed here.
+- **Project configuration:** Models (that Project's explicit default), Workflows (existing category/stage/role/QA methods and assignments), References (that Project's STAGE external directory grants). The selected Project's identity/readiness is visible at this destination, not chosen again inside each form.
+- **Save custody:** Project models/workflows use the existing instruction-Settings expected-SHA writer; Project STAGE references use the existing OrderConfig expected-SHA writer. They remain separate mutation concerns, not a cross-file atomic Save. Skill library creation/adoption never assigns a skill to a Project.
+- **UI grammar:** Each destination reuses the Workbench configuration layout and Form, owns one current Save/Cancel/dirty/pending/feedback region and responds to the existing navigation/focus guard. Shared technical diagnostics have one Installation Settings inspection owner, not duplicate Project panels.
 
-1. **Repositories** — connected exact Git repositories, project identity, repository-owned WorkItem/lifecycle document location and repository readiness.
-2. **OpenCode accounts** — saved OpenCode login accounts in Order's private namespace, active account and account-management actions.
-3. **Model/provider configuration** — the productive model/provider selection and any future installation-global runtime choices owned by canonical configuration.
-
-The same canonical state powers installer/update readiness, Settings, shell current-state mirrors and first-run/recovery guidance. Settings must not introduce a browser-local duplicate configuration authority.
-
-First-run and recovery do not create a separate wizard-owned configuration model. They deep-link or route the operator directly to the relevant Settings concern, with the unresolved state already identified.
-
-### 7.1 Settings information architecture
-
-Settings is a distinct application area with stable navigation.
-
-Its primary sub-areas are:
-
-- **Repositories**
-- **OpenCode accounts**
-- **Model & runtime** (or the equivalent current provider/model concern)
-
-These concerns are related because they determine installation-level productive capability, but they are not mixed into one long undifferentiated form.
-
-The Settings navigation remains in the settings/navigation region of the shell. Selecting a Settings sub-area changes only the primary settings content; it does not create WorkItem lifecycle state or alter unrelated configuration.
-
-The shell/header may expose concise status such as the current repository and active OpenCode account. Activating a management/settings affordance from those mirrors routes to the owning Settings area rather than opening a competing full-management implementation in-place.
+Global account, Settings and theme utilities remain in the compact application toolbar. Queue and WorkItem surfaces may navigate to the current Project's configuration but do not edit it in place.
 
 ### 7.2 Connected repositories
 
@@ -156,36 +135,21 @@ Each connected repository entry shows, in ordinary operator language:
 - project identity/name;
 - readiness/attention state;
 - the exact connected Git repository root as secondary technical detail;
-- the resolved repository-owned WorkItem documentation root;
+- the configured Project identity and repository Git root (WorkItem SOURCE/revisions remain installation-local);
 - whether it is the current queue/creation context;
 - actions appropriate to that repository's state.
 
-A repository is connected only when Order has validated an exact Git top-level root and its current Order project manifest/configuration.
+A repository is connected only when Order has validated an exact Git top-level root and its manifest against OrderConfig.repositoryRoots. An unconnected checkout does not register a Project, and there is no internal Order Project. Productive models/workflows/skills and **STAGE external-reference grants** bind to its exact identity; grants are edited only in Project configuration through the existing OrderConfig expected-SHA owner. ATTENTION/disconnected rows remain inactive, never silently rebound.
 
 Connecting a repository is an explicit operator action. In a configured installation the repository inventory exposes **Add repository** as the action for adding another target; it does not leave an always-open field labeled "Connect target repository" that can be mistaken for editing/replacing the current repository. Activating Add repository opens the bounded add flow, and Order validates the candidate root before adding it to productive configuration. Filesystem search, parent-directory guessing and implicit adoption are not acceptable connection mechanisms.
 
 Existing repository entries expose their own current state/details/actions. The exact Git root is not presented as an ordinary editable text field after connection; a different repository is added explicitly and the existing one may be disconnected explicitly.
 
-Disconnecting a repository removes it from the installation's productive repository set only. It must not delete repository-owned WorkItem/lifecycle Markdown, Git history or project authority. Every disconnect mutation requires an explicit destructive confirmation that identifies the selected repository and states this non-deletion consequence before mutation. Cancelling/dismissing confirmation performs no mutation. Disconnect remains blocked while productive work in that repository is active. Reconnecting the same valid repository rediscovers its portable WorkItems and lifecycle documents through the normal canonical source path.
+Disconnecting a repository removes it from the productive project set only. It must never delete immutable installation-local WorkItem history, project Git history, protected evidence or project authority. Every disconnect mutation requires an explicit destructive confirmation that identifies the selected repository and states this non-deletion consequence before mutation. Cancelling/dismissing confirmation performs no mutation. Disconnect remains blocked while productive work in that repository is active. Reconnecting the same valid repository never discovers or imports predecessor WorkItems; already present installation-local WorkItems remain available only under their original validated Project/root and currentness guards.
 
-### 7.3 Repository-owned document location
+### 7.3 WorkItem storage boundary in repository settings
 
-The WorkItem/lifecycle document destination is a **repository-owned project setting**, not a second installation-global folder preference.
-
-The Settings repository detail exposes the effective document root resolved from the repository's canonical project manifest, including the default when no explicit override exists.
-
-For a repository with no governed WorkItem/lifecycle documents yet, an operator may choose a valid repository-contained document root through the repository configuration flow.
-
-For a repository that already contains governed WorkItem/lifecycle documents, changing the document root is not a simple field edit. It is an explicit migration operation that must:
-
-- show the current and proposed repository-relative document roots before mutation;
-- move the governed document set as one bounded operation;
-- preserve WorkItem identities and document bytes;
-- update the repository-owned project configuration atomically with the move;
-- avoid leaving two productive document roots;
-- provide rollback/recovery if the migration cannot complete.
-
-If those guarantees cannot be satisfied, Order must block the root change rather than update configuration and strand existing documents.
+The Project configuration displays its exact repository Git root and governed project identity; WorkItem content is not located by a configurable repository document root. No WorkItem root field, relocation, document-root migration or repo-local lifecycle-document Git command is available after cutover. Preserve existing independently necessary project/configuration and repository Git commands without duplicating their owners.
 
 ### 7.4 OpenCode account configuration
 
@@ -203,7 +167,7 @@ It shows:
 
 The compact account control in the application shell is a current-state/quick-access affordance, not a second account-management implementation. Full account configuration belongs to Settings.
 
-Account configuration does not change repository selection or configured model/provider identity.
+Account configuration does not change repository selection or any Project's selected provider/model identity.
 
 ### 7.5 Configuration information hierarchy
 
@@ -238,7 +202,7 @@ An update must be non-destructive by default.
 For every governed configuration concern, the update outcome is exactly one of:
 
 - **retained** — current valid state remains current;
-- **migrated** — supported prior state is deterministically converted;
+- **refreshed** — verified shipped instruction content is updated within the current format, preserving Project choices;
 - **requires operator action** — the state cannot be safely inferred and is surfaced explicitly;
 - **blocked** — continuing would risk loss/corruption or create ambiguous authority.
 
@@ -249,69 +213,76 @@ A successful update reports any configuration that still requires operator actio
 ## 10. Functional requirements
 
 ### GW-FR-079-PRODUCTIVE-INSTALLATION-READINESS
+<!-- order-requirement:GW-FR-079-PRODUCTIVE-INSTALLATION-READINESS -->
 
 **Required behavior:** Order makes successful fresh-install completion contingent on the productive-bootstrap requirements owned by `GW-FR-007-GUIDED-PRODUCTIVE-BOOTSTRAP`, while separately supporting explicit post-install/update recovery when readiness later becomes incomplete. The selected OpenCode account is an explicit trusted integration under `GW-FR-105-PRODUCTIVE-MODEL-CONTEXT-AUTHORITY-CLOSURE`; provider-native Library/MCP semantics do not create a separate readiness blocker.
 
-**Acceptance criterion:** a fresh installation does not report success until the required OpenCode account, valid target repository, valid model selection and productive daemon/readiness conditions are satisfied. After installation, if one of those conditions is lost or an update leaves an unresolved recoverable condition, the workbench remains usable for setup/recovery and affected productive Runs remain blocked. A usable selected account may contribute its trusted Console integration context without additional operator setup.
+**Acceptance criterion:** a fresh installation does not report success until the required OpenCode account, valid initial target repository, that Project's explicit usable model selection and productive daemon/readiness conditions are satisfied. Other connected Projects may require their own model configuration; they must show individual readiness blockers without excluding a separately READY Project. An established installation with incomplete Project settings remains configuration-capable.
 
-**Failure/negative behavior:** mandatory fresh-install setup must not be deferred past reported installer success. Post-install unresolved readiness must not appear only as an internal daemon error, empty unexplained workbench, downstream provider/workflow failure, or a falsely READY state.
+**Failure/negative behavior:** mandatory fresh-install setup must not be deferred past reported installer success, including on retry or unresolved installation history under §2. Post-install unresolved readiness must not appear only as an internal daemon error, empty unexplained workbench, downstream provider/workflow failure, or a falsely READY state.
 
 ### GW-FR-080-CONFIGURATION-CONTINUITY
+<!-- order-requirement:GW-FR-080-CONFIGURATION-CONTINUITY -->
 
-**Required behavior:** install/update retains valid current configuration and deterministically migrates supported predecessor configuration before asking for replacement input.
+**Required behavior.** Install and update retain valid current configuration. Refuse unsupported settings unchanged. Refresh only proven shipped instructions under `GW-DOC-CANONICAL-CONTRACTS` §35.12.
 
-**Acceptance criterion:** upgrading a valid configured installation preserves its model, repository and other still-valid productive choices without unnecessary re-entry.
+**Acceptance criterion:** upgrading retains proven current Project-scoped model, repository and other productive choices without unnecessary re-entry. Unscoped historical choices remain protected adoption evidence until explicitly attributed to a registered Project. With shipped defaults, fresh installation and upgrade select identical current R3 instructions for new Runs. Preserve Project customizations and previously bound methods under GW-DOC-CANONICAL-CONTRACTS §35.12.
 
 **Failure/negative behavior:** updates must not reset valid configuration to defaults or prompt for data that can be proven from canonical existing state.
 
 ### GW-FR-081-OPENCODE-ACCOUNT-CONTINUITY
+<!-- order-requirement:GW-FR-081-OPENCODE-ACCOUNT-CONTINUITY -->
 
-**Required behavior:** saved OpenCode accounts are preserved when they already belong to the retained/migrated Order private OpenCode namespace; otherwise Order requires explicit account setup without copying secrets from unrelated namespaces.
+**Required behavior.** Preserve saved accounts in Order's private OpenCode namespace. Require explicit account setup otherwise. Never copy secrets from another namespace.
 
 **Acceptance criterion:** a retainable saved account survives upgrade and remains selectable; an installation with no retainable account enters an explicit Add-account-required condition before productive OpenCode work.
 
 **Failure/negative behavior:** Order must not silently import ambient credential secrets, fabricate account state, or require re-authentication when the installation-owned OpenCode state was validly preserved.
 
 ### GW-FR-082-REPOSITORY-AND-DOCUMENT-CONTINUITY
+<!-- order-requirement:GW-FR-082-REPOSITORY-AND-DOCUMENT-CONTINUITY -->
 
-**Required behavior:** configured target repositories and repository-owned WorkItem/lifecycle documents survive supported upgrades through retention or bounded deterministic migration.
+**Required behavior:** Configured target repositories, valid configuration/account state and original predecessor evidence survive the clean SQLite cutover; new productive lifecycle history comes only from the selected installation-local root.
 
-**Acceptance criterion:** after upgrade, previously configured valid repositories remain configured and their portable WorkItems/lifecycle Markdown are discoverable at the current repository-owned locations with the same WorkItem identities.
+**Acceptance criterion.** A stopped-writer backup restores exact current SQLite revisions, evidence and required Git objects to an isolated root. The optional offline migration in §6 accounts for every WorkItem and preserves the original history unchanged. Refusal, interruption and retry never expose a partial queue or duplicate a decision.
 
-**Failure/negative behavior:** upgrade must not silently drop repository configuration, strand governed documents in a second productive location, guess an ambiguous target repository or fabricate missing runtime history.
-
+**Failure/negative behavior:** No automatic WorkItem importer, clone-derived queue, ambiguous external object or dual productive authority.
 
 ### GW-FR-091-FIRST-CLASS-INSTALLATION-CONFIGURATION
+<!-- order-requirement:GW-FR-091-FIRST-CLASS-INSTALLATION-CONFIGURATION -->
 
-**Required behavior:** Order provides one globally reachable Settings area as the sole ordinary application-level home for connected repositories/document locations, saved OpenCode accounts and model/provider configuration, backed by the same canonical state used by install/update/runtime readiness.
+**Required behavior:** Installation Settings owns shared capabilities; a registered Project's productive model, workflow/method and STAGE reference edits belong only to that Project's configuration destination under §7. Both retain the canonical Project registry and persistence.
 
-**Acceptance criterion:** an operator can predictably inspect and configure installation-level productive settings from one application area without returning to installer-only terminal flows, hunting across workflow screens or editing hidden state files.
+**Acceptance criterion:** operators manage shared capabilities in Settings and enter Models, Workflows or References from the registered Project context, without a separate Project picker in the editor or a second configuration owner.
 
-**Failure/negative behavior:** essential configuration must not be split across unrelated drawers, WorkItem screens, implicit defaults, installer-only prompts, shell popovers with competing management logic or browser-local duplicate state.
+**Failure/negative behavior:** no duplicate editor in WorkItems, popovers or installer prompts, browser-local stores, implicit Project or global productive default.
 
 ### GW-FR-095-CENTRALIZED-APPLICATION-SETTINGS
+<!-- order-requirement:GW-FR-095-CENTRALIZED-APPLICATION-SETTINGS -->
 
-**Required behavior:** every installation-global configurable concern has one primary owner under Settings; other surfaces may display current state or navigate to Settings but do not provide duplicate full-management flows.
+**Required behavior:** installation-global repository/account/provider catalog, Skill library and diagnostics are edited in Installation Settings; productive Project model, workflow/skill/prompt/content and STAGE reference grants are edited only in the routed Project configuration. Other surfaces may inspect or deep-link but cannot own a second editor.
 
-**Acceptance criterion:** repository, account and model/runtime management are discoverable from a stable Settings navigation structure, and a user can predict where future application-level configuration belongs.
+**Acceptance criterion:** the toolbar exposes Configure Project even with one registered Project; Project Models/Workflows/References retain exact identity through navigation, refresh and history with guarded dirty/pending switching and no editor-local Project picker.
 
-**Failure/negative behavior:** application-level settings must not be independently managed from WorkItem inspectors, workflow pages, transient popovers, first-run-only screens or duplicated settings dialogs.
+**Failure/negative behavior:** global Settings cannot edit productive Project assignments; no WorkItem drawer, transient popover, fallback, duplicated form or reused ProjectId from a different root can substitute the active Project.
 
 ### GW-FR-092-CONNECTED-REPOSITORY-CONFIGURATION
+<!-- order-requirement:GW-FR-092-CONNECTED-REPOSITORY-CONFIGURATION -->
 
-**Required behavior:** connected repositories are explicitly manageable as exact validated Git roots, each showing its repository-owned effective WorkItem document root and current readiness/context. Additional targets are added through an explicit Add repository flow; disconnect is a confirmed destructive configuration action.
+**Required behavior:** Connected repositories remain explicit validated Git roots, separate from the installation-local WorkItem store.
 
-**Acceptance criterion:** an operator can add a valid repository, inspect existing repository state, request disconnect, review a confirmation that identifies the repository and explains that repository-owned Markdown/Git history are retained, cancel without mutation, or confirm the disconnect; current context remains distinguishable from repository ownership without relying on `repositoryRoots[0]` or filesystem inspection.
+**Acceptance criterion:** Add/disconnect retains current Project association safeguards, confirms destructive effects and never deletes historical WorkItems or project Git.
 
-**Failure/negative behavior:** Order must not infer repository connections recursively, hide document destination, expose an ambiguous always-open "Connect target repository" field as if it edited the existing connection, disconnect on one click without confirmation, delete repository-owned documents when disconnecting, or treat a presentation selection as ownership mutation.
+**Failure/negative behavior:** No WorkItem document-root control, implicit discovery or second Project owner.
 
 ### GW-FR-093-DOCUMENT-ROOT-MIGRATION-SAFETY
+<!-- order-requirement:GW-FR-093-DOCUMENT-ROOT-MIGRATION-SAFETY -->
 
-**Required behavior:** changing the repository-owned WorkItem document root after governed documents exist is a bounded explicit migration, not an ordinary path-value update.
+**Required behavior:** The successor removes productive WorkItem-document root configuration and relocation; clean cutover retains predecessor evidence outside its runtime.
 
-**Acceptance criterion:** the operator sees source/destination before migration; successful completion leaves one productive document root with identities/content preserved and repository project configuration aligned to that root.
+**Acceptance criterion:** A newly activated installation has no lifecycle document-root option or converter; verified restore and existing repository setup remain available.
 
-**Failure/negative behavior:** document-root changes must not create dual productive roots, orphan existing WorkItems, silently re-identify work or update configuration without moving the governed document set.
+**Failure/negative behavior.** No installed compatibility reader, root migration, hidden data deletion or simultaneous state writer.
 
 ## 11. Explicit non-goals
 
@@ -330,18 +301,19 @@ This functional design does not authorize:
 P4/P6 and implementation work must resolve, without changing the functional behavior above:
 
 1. the exact readiness projection exposed by daemon/API/UI;
-2. the exact supported account-state retention/migration boundaries;
+2. the supported account-state retention boundary;
 3. the exact supported repository/config versions and deterministic upgrade mapping;
-4. the installer rollback boundary for configuration/document migration;
+4. existing installer rollback for configuration and the separately verified offline SQLite/evidence/Git backup/restore;
 5. the single Configuration surface and its repository/account mutation commands;
 6. the exact connected-repository add/remove safety rules and active-work blockers;
-7. the exact repository-owned document-root update/migration transaction and rollback behavior;
-8. the repository-context selector/presentation behavior owned by `GW-DOC-WORKBENCH-UX-V2`;
-9. tests covering fresh install, current-version update, predecessor update, retained account, missing account, exact repository retention, repository connect/disconnect, document-root configuration/migration, ambiguous repository recovery, repository-document migration and post-install productive blocking.
+7. removal of WorkItem document-root controls, retaining independent repository configuration and Git identity recovery;
+8. the repository-context selector/presentation behavior owned by `GW-DOC-WORKBENCH-UX-V3`;
+9. proof of fresh install, separate offline WorkItem migration, exact repository/account continuity, complete offline backup and isolated restore, missing-evidence refusal and post-install productive blocking under `GW-DOC-AGENT-OPERATING-RULES` permissions.
 
 ## OpenCode account management requirements
 
 ### GW-FR-073-OPENCODE-ACCOUNT-VISIBILITY
+<!-- order-requirement:GW-FR-073-OPENCODE-ACCOUNT-VISIBILITY -->
 
 **Required behavior:** the global application shell shows the active saved OpenCode account and provides one account-management entry point independent of WorkItem/project state.
 
@@ -350,14 +322,16 @@ P4/P6 and implementation work must resolve, without changing the functional beha
 **Failure/negative behavior:** the active account must not be hidden inside a provider/model picker, WorkItem Context panel or developer-only diagnostics.
 
 ### GW-FR-074-OPENCODE-SAVED-ACCOUNT-SWITCHING
+<!-- order-requirement:GW-FR-074-OPENCODE-SAVED-ACCOUNT-SWITCHING -->
 
 **Required behavior:** all saved OpenCode accounts remain available and the operator can switch the active account without deleting/re-authenticating the others.
 
-**Acceptance criterion:** switching from account A to B and later back to A changes only the active saved OpenCode account; the configured model/provider remains unchanged.
+**Acceptance criterion:** switching from account A to B and later back to A changes only the active saved OpenCode account; each registered Project's model configuration remains unchanged.
 
 **Failure/negative behavior:** account switching must not be implemented as provider switching, destructive logout/re-login, per-WorkItem credential state or an Order-owned duplicate credential store.
 
 ### GW-FR-075-OPENCODE-ACCOUNT-LOGIN
+<!-- order-requirement:GW-FR-075-OPENCODE-ACCOUNT-LOGIN -->
 
 **Required behavior:** the browser can add another OpenCode account through OpenCode's own external device/OAuth login flow while Order stores no credential secret.
 
@@ -366,6 +340,7 @@ P4/P6 and implementation work must resolve, without changing the functional beha
 **Failure/negative behavior:** Order must not expose the private OpenCode server UI/listener, render secret-bearing credential values, or require terminal login for the normal browser workflow.
 
 ### GW-FR-076-OPENCODE-ACCOUNT-MUTATION-SAFETY
+<!-- order-requirement:GW-FR-076-OPENCODE-ACCOUNT-MUTATION-SAFETY -->
 
 **Required behavior:** account Add/Switch/Rename is blocked while any Order Run is RUNNING or WAITING_FOR_INPUT and only one account mutation/login attempt may be active at a time.
 

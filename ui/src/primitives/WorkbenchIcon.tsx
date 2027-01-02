@@ -2,16 +2,42 @@ import { Icon, type IconName } from "@astryxdesign/core/Icon";
 import type { ReactNode } from "react";
 
 export type WorkbenchIconName =
-  | "add" | "refresh" | "search" | "copy"
-  | "system" | "light" | "dark"
-  | "change" | "defect" | "investigation" | "audit"
-  | "document" | "locked" | "dialogue" | "review"
-  | "success" | "warning" | "failure" | "evidence"
-  | "execution" | "back" | "context"
-  | "undo" | "redo" | "heading1" | "heading2" | "heading3"
-  | "bold" | "italic" | "inlineCode" | "quote"
-  | "bulletList" | "numberedList" | "link"
-  | "codeBlock" | "horizontalRule";
+  | "add"
+  | "refresh"
+  | "search"
+  | "copy"
+  | "system"
+  | "light"
+  | "dark"
+  | "change"
+  | "defect"
+  | "investigation"
+  | "audit"
+  | "document"
+  | "locked"
+  | "dialogue"
+  | "review"
+  | "success"
+  | "warning"
+  | "failure"
+  | "evidence"
+  | "execution"
+  | "back"
+  | "context"
+  | "undo"
+  | "redo"
+  | "heading1"
+  | "heading2"
+  | "heading3"
+  | "bold"
+  | "italic"
+  | "inlineCode"
+  | "quote"
+  | "bulletList"
+  | "numberedList"
+  | "link"
+  | "codeBlock"
+  | "horizontalRule";
 
 const astryxIcons: Partial<Record<WorkbenchIconName, IconName>> = {
   refresh: "arrowsUpDown",
@@ -55,10 +81,7 @@ const fallback: Partial<Record<WorkbenchIconName, string>> = {
   horizontalRule: "—",
 };
 
-export const WorkbenchIcon = ({
-  name,
-  label,
-}: Readonly<{ name: WorkbenchIconName; label?: string }>): ReactNode => {
+export const WorkbenchIcon = ({ name, label }: Readonly<{ name: WorkbenchIconName; label?: string }>): ReactNode => {
   const icon = astryxIcons[name];
   if (icon !== undefined) return <Icon icon={icon} size="sm" label={label} />;
   return (

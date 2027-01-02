@@ -120,7 +120,7 @@ A verified candidate means the exact authorized task was still valid against the
 | **Investigation / audit complete** | The requested analysis completed without manufacturing remediation work. |
 | **Blocked / returned upstream** | A material requirement, design, authority, readiness, or validation issue must be resolved at its owning stage. |
 
-Order stops at the verified result boundary. It does not automatically commit implementation or candidate changes, push, merge, deploy, or mutate production as part of v1. Explicit operator-triggered WorkItem documentation Git commits remain a governed documentation capability, not delivery automation.
+Order stops at the verified result boundary. It does not automatically commit implementation or candidate changes, push, merge, deploy, or mutate production as part of v1. Order stores WorkItems and immutable lifecycle revisions in SQLite. Project Git retains code, project authority and the baseline for each approved package.
 
 ## Quick start
 
@@ -144,7 +144,7 @@ order status
 order open
 ```
 
-`order open` prints a one-time local connect URL for the browser workbench.
+`order open` runs on the VM and, by default, starts a temporary HTTPS UAT gateway on its private IPv4 interfaces (using the existing daemon port, normally 7347), then prints the remote browser URL and certificate SHA-256 fingerprint. Keep that terminal open while using the UI; press Ctrl+C to close remote access. The gateway requires OpenSSL for a short-lived self-signed certificate. Verify its printed fingerprint before accepting the browser trust warning. The VM IP and port must be reachable from your browser machine; firewall, hypervisor NAT and cloud port-forwarding rules remain host responsibilities. Order does not expose the daemon itself or require a CLI on the browser computer. Use `order open --no-tunnel` to turn off the temporary gateway and print only the original localhost URL.
 
 To deliberately change the selected model or filesystem roots later:
 
@@ -152,7 +152,7 @@ To deliberately change the selected model or filesystem roots later:
 order setup --reconfigure
 ```
 
-`install.sh` is the minimal bootstrap. It transfers installation work to the purpose-built installer in `src/installer.ts`, which installs Order under `~/.local/share/pontivus-order` and exposes the launcher at `~/.local/bin/order`. The default state root may be overridden with `PONTIVUS_ORDER_STATE_ROOT`.
+`install.sh` starts the installer from a checkout or release. It installs the bundled application, private Bun and the selected OpenCode executable under `~/.local/share/pontivus-order` and exposes `~/.local/bin/order`. Set `PONTIVUS_ORDER_STATE_ROOT` to override the state root.
 
 Useful operator commands include:
 
@@ -165,6 +165,53 @@ order provider login <provider>
 The guided installation manages the user-level `pontivus-order.service`; `order status` remains the supported health check.
 
 Normal installation and update consume the certified Order-owned release bundle rather than arbitrary `master`. See the [public repository delivery and release standard](docs/governance/repository-delivery.md).
+
+### Offline recovery in 0.6.0
+
+Keep predecessor state roots separate. Order 0.6.0 opens only current SQLite state. The installer leaves Gateweft installations alone and accepts only current settings. Opening a repository never imports WorkItems.
+
+Stop the Order service and any foreground daemon before either command. Choose new absolute paths outside the state root and project repositories. Keep the bundle private because it contains account state, evidence and historical Git objects.
+
+```bash
+order backup --destination "$HOME/order-backup"
+order restore --bundle "$HOME/order-backup" --state-root "$HOME/order-restored"
+```
+
+Use a bundle only after backup reports `COMPLETE`. Restore verifies the bundle and creates an isolated state root. It leaves the service stopped and its configuration unchanged. After restore reports `COMPLETE`, explicitly select the restored root before starting Order against it.
+
+### Migrate Git-native WorkItems offline
+
+The 0.6.0 source checkout includes one migration tool. The installer, release bundle and installed CLI omit it. It accepts only the **SQLite v7 layout from `a6b14b31` plus its matching Project files** and produces a v8 backup. Other editions are refused unchanged. There is no staged upgrade from earlier versions.
+
+Use the original installation account. Finish pending work in the original installation, stop its service and foreground writers cleanly, and leave its lock and drained custody record in place. Keep the original root, Git objects, working files and evidence available. Settings must already use OrderConfig v5 and, if present, saved instructions v3. The tool does not upgrade settings or transfer provider credentials.
+
+From the 0.6.0 checkout with its pinned Bun and dependencies installed, substitute canonical absolute paths below. Repeat `--project-root` once per configured repository. Both output paths must be new, outside all state and Project roots, with existing private parent directories.
+
+```bash
+result="$HOME/order-migration"
+target="$HOME/order-v8"
+inputs=(--source-state-root "$HOME/order-v7" --project-root "$HOME/projects/example" --destination "$result")
+bun scripts/migrate-work-items.ts preview "${inputs[@]}"
+```
+
+Preview uses a disposable snapshot. Check every WorkItem, selected revision and archived draft in the JSON report. Proceed only on exit zero with an empty `blockers` list. Enter the exact `digest` value, including `sha256:`, from that preview.
+
+```bash
+read -r -p 'Preview digest: ' digest
+bun scripts/migrate-work-items.ts apply "${inputs[@]}" --digest "$digest"
+```
+
+Apply rechecks input identity and publishes the entire result or leaves the destination absent. Inspect `$result/report.json`. Keep the result directory private (mode `0700`). Its `original/` archive preserves predecessor material including the old database, Run history, signatures, evidence and Git history. Drafts and unselected snapshots remain historical. No Approval or permission to execute transfers. Restore the verified `backup/` separately with the 0.6.0 CLI.
+
+```bash
+bun src/cli.ts restore --bundle "$result/backup" --state-root "$target"
+```
+
+**Refusals.** One blocker stops the entire queue. Examples include an unsafe or occupied path, changed inputs, a pending conversion or publication, active Runs, unmatched database rows or files, duplicate or foreign identities, missing Git objects or evidence, and inconsistent history. Accepted outputs require exact bytes, decisions and dependencies. Missing R2 dispositions, ambiguous PLAN criterion bindings, prose-only R3 assessments and repair consent tied to old bytes cannot supply the required typed facts. Active execution, pending candidate acceptance and completed delivery cannot become current execution or verified completion. A terminal Investigation or Audit needs its original R1 acceptance.
+
+Resolve pending effects through their original owner, recover missing originals from trusted backups and repeat preview. Never edit SQLite, rewrite consent or fabricate missing evidence. If the history cannot be represented, retain the original installation for inspection. Before activation, leave interrupted output inactive and retry with a fresh destination.
+
+**Activation.** Wait for restore to report `COMPLETE`. Preserve each original Project manifest in the archive. If `pontivus-order.toml` still declares `[workItems]`, remove that retired section through the Project's normal Git process before starting 0.6.0. Expect changed authority to require revalidation. Select the restored root explicitly, check Project settings and sign in as needed. Never run both writers. After activation, stop Order and back up intervening work before using the [offline recovery procedure](#offline-recovery-in-060).
 
 ## Work from one place
 
@@ -198,7 +245,7 @@ The intended benefit is a software-production system that can carry recurring en
 
 ## Status and documentation
 
-This checkout is version `0.5.0`, the current certified public release.
+This checkout targets `0.6.0`. The certified release in [Quick start](#quick-start) predates the offline WorkItem migration tool.
 
 The canonical design set begins at [docs/README.md](docs/README.md).
 
@@ -217,18 +264,9 @@ The canonical design set begins at [docs/README.md](docs/README.md).
 
 ## Repository development
 
-The root project manifest owns the canonical verification gates:
+Repository work follows `GW-DOC-AGENT-OPERATING-RULES` ([agent instructions](AGENTS.md)), `GW-DOC-VALIDATION-STANDARD` and `GW-DOC-MINIMUM-CHANGE`.
 
-- `dependency-lock`
-- `typecheck`
-- `architecture`
-- `test`
-- `build`
-- `browser`
-
-The exact commands are defined in `pontivus-order.toml`.
-
-Browser/e2e certification requires the Playwright-owned Chromium build and a dedicated absolute `PONTIVUS_ORDER_TEST_STATE_ROOT`; development verification must never point browser tests at the operator daemon state root.
+`pontivus-order.toml` supplies the commands for delivery gates owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVERY`. `bun run check` runs formatting and lint checks.
 
 ## Contributing
 

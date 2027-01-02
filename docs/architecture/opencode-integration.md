@@ -21,13 +21,13 @@ The exact v1 OpenCode server/client pins and their provenance are owned exclusiv
 - network: loopback only;
 - server authentication: V2 `OPENCODE_PASSWORD`, username `opencode`.
 
-The server binary and client package must have the same exact version. Order checks the binary version and authenticated `GET /api/info` (`client.server.info()`) before using the provider and rejects a version mismatch. "Latest OpenCode" is never an admissible runtime configuration; the exact audited version is.
+The admissible server binary family and compatible client range are owned by `GW-DOC-EXTERNAL-FACTS`. Order checks the binary version and authenticated `GET /api/info` (`client.server.info()`) before using the provider, admits a supported family member at or above the audited baseline, and re-proves the relied-upon V2 session, permission and instruction-ingress capabilities at runtime. An unsupported major version or a capability regression is refused; the actually observed version is recorded in readiness and certification evidence. "Latest OpenCode" is never an admissible configuration merely because it is newest; a proven supported family member is.
 
 Order does not use the OpenCode shared/background service and does not depend on repeated `opencode run --session` process invocations for interaction.
 
 The plain foreground launch mode is material. In the OpenCode build bound by `GW-DOC-EXTERNAL-FACTS`, restart continuity is installed only when the server is started with a lifecycle hook; the CLI supplies that hook for `opencode serve --service`, not for plain foreground `opencode serve`. Order v1 therefore does not rely on OpenCode automatic suspended-session restart recovery. Switching Order to `--service` is a P4/P6 integration change, not an implementation detail.
 
-The behavioral contracts in §§7–8 are grounded in the pinned OpenCode `v2.2.6` sources: `specs/v2/session.md`, `packages/protocol/src/groups/session.ts`, `packages/schema/src/session.ts`, `packages/schema/src/session-message.ts`, `packages/core/src/session/session.ts`, `packages/core/src/session/projector.ts`, `packages/core/src/session/runner/llm.ts`, `packages/cli/src/server-process.ts`, `packages/server/src/process.ts` and `packages/protocol/src/groups/event.ts`.
+The behavioral contracts in §§7–8 are grounded in the pinned OpenCode `v2.4.4` sources: `specs/v2/session.md`, `packages/protocol/src/groups/session.ts`, `packages/schema/src/session.ts`, `packages/schema/src/session-message.ts`, `packages/core/src/session/session.ts`, `packages/core/src/session/projector.ts`, `packages/core/src/session/runner/llm.ts`, `packages/cli/src/server-process.ts`, `packages/server/src/process.ts` and `packages/protocol/src/groups/event.ts`.
 
 ## 3. Provider process isolation
 
@@ -87,11 +87,11 @@ Sessions never cross Order Runs, lifecycle stages, work items, or builder/review
 
 ## 5. Exact model binding
 
-Order never relies on OpenCode's default-model fallback.
+Order never relies on OpenCode's default-model fallback. Every productive invocation first proves the exact registered WorkItem Project and the effective per-Project/assignment model; missing Project selection or unavailable model is an actionable admission blocker, not a reason to choose an installation-wide model.
 
 For every new or replacement session Order creates the session for the exact workspace, calls V2 `switchModel` with the configured provider/model, reads session state back, proves the selected model exactly matches, installs permissions, and only then admits a prompt.
 
-There is one configured Order provider/model in v1. Its exact `providerID` and model `id` come from the canonical persisted Order configuration established by guided setup. `PONTIVUS_ORDER_OPENCODE_MODEL` is not a productive configuration source. Dynamic/per-stage routing is outside v1.
+Run admission and binding lifetime are owned by `GW-DOC-CANONICAL-CONTRACTS` §35.12. The provider shell binds the exact model recorded for the admitted Run; a newly admitted STAGE recovery supplies its own current Project selection. Provider catalog and saved-account observations are installation-wide capabilities, not Project model choices. The shell must not infer a model, borrow another Project's choice or substitute a predecessor binding. Converted historical bindings remain inspection-only. `PONTIVUS_ORDER_OPENCODE_MODEL` is not a productive configuration source.
 
 ## 6. Permission profiles
 
@@ -111,19 +111,23 @@ deny action="*" resource="*"
 
 All unlisted capabilities remain denied, including shell/execute, external-directory access outside the exact STAGE reference-root rules, subagents, web and schedule operations. Skills and MCP tools are not ambient capabilities: they are available only when the productive Run's explicit role/integration configuration admits them and the installed session permission rules allow their exact skill/server/tool resources. Console-supplied skills/MCPs belong to the selected trusted Console integration; Order-owned skills/MCPs belong to the Run-specific configuration. `write` and the bound OpenCode build's multi-file `patch` use OpenCode's canonical `edit` permission action; certification proves every patch source/destination resource is included in the permission assertion before mutation. Order never uses `ask` as a hidden human-interaction path.
 
-The format-repair turn uses a deny-all profile with zero tools.
+Both follow-ups under GW-DOC-CANONICAL-CONTRACTS §25 use a deny-all profile with zero tools, no operations and no access to repository or reference roots through tools. Verify the restriction before dispatch and preserve the admitted profile for subsequent ordinary turns.
 
 Pre-signoff **provider/agent-proposed** canonical artifact mutation remains exclusively Order's proposal/adoption boundary. The governed Markdown workbench's explicit direct-human Save is a separate daemon-owned mutation ingress defined by `GW-DOC-MARKDOWN-WORKBENCH-V1`; it grants no additional OpenCode edit permission and never lets provider conversation mutate authority directly. The STAGE prompt includes the exact configured reference-root paths in a separately labeled non-authoritative read-only section so the model can deliberately inspect them; Order does not preload their bytes into resolved canonical context. Readable reference-root bytes are evidence/context only and do not become Order/project authority without the normal governed artifact/adoption path. Post-signoff native edit capability is bounded by the transient signed-scope envelope above, while semantic mutation authority remains the signed task objective, `scope`/`exclusions`, resolved P1-P6 authority and coordinator validation; `changeSurface` remains only the reviewed forecast. Order-owned provider capabilities do not expose destructive Git, commit, push, merge, deployment or arbitrary external-directory mutation in v1. Explicit MCP servers contributed by the selected trusted integration are separate trusted integration capabilities under `GW-DOC-OPENCODE-INTEGRATION-V1`; Order admits their exact server namespaces as a trust decision rather than attempting to classify arbitrary MCP tool names by inferred side-effect semantics.
 
 Capability certification proves the deny-first rule, `.git` plus `.git/*` read denial, signed-scope edit capability envelopes with final immutable-path/symlink denies, multi-resource patch authorization, exact STAGE reference-root external-directory allows, denied external access for all post-signoff roles, explicit skill/MCP admission, and the complete productive workspace/trusted-integration matrix required by `GW-DOC-OPENCODE-INTEGRATION-V1` before Order permits productive use. An active Console connection is productively admissible only when it is the explicitly selected saved account and the exact provider pin satisfies the trusted-integration behavior certified under `GW-TR-080-EFFECTIVE-INSTRUCTION-PREFLIGHT`; its Library/MCP semantics are trusted integration context, not canonical Order authority.
 
+Signed operations (`GW-DOC-CANONICAL-CONTRACTS-V4` §40) are admitted through the provider-event contract, not by granting an OpenCode shell/execute tool. These permission profiles are unchanged. BUILDER and REMEDIATOR may request signed operations of either classification limited to their task's signed `operationIds`; REVIEWER may request only signed `READ_ONLY` operations, whose writes stay in the disposable execution copy and whose results it cites in `criterionProofCitations`; STAGE and format-repair have no operation capability. Role and classification narrowing is enforced by the provider projection (`admittedOperationIds`), not by inferred tool semantics. MCP and skill admission remain separate trust decisions and cannot bypass classification.
+
 ## 7. Prompt admission and serialization
 
-Order serializes productive prompts: at most one Order prompt is in flight per OpenCode session.
+Order serializes all requests, including follow-ups. At most one Order prompt is in flight per OpenCode session.
 
 Every productive provider turn is triggered by an already-persisted Order RunEvent. Order derives one deterministic OpenCode prompt id from `runId + triggering RunEvent id + contextHash`; the derived value must satisfy the pinned V2 `SessionMessage.ID` contract and therefore starts with `msg_`. This OpenCode input id is the admission/correlation identity. Order does not add a second textual turn-marker protocol to the prompt body.
 
 The released V2 `session.prompt` operation is the admission boundary. In the bound OpenCode build the input is durably admitted before advisory execution begins. Reusing the same user-input id for the same Session and input type is idempotent: the first admission wins and later same-id requests reconcile to that durable admission rather than creating another input. Order therefore never creates a new OpenCode prompt id merely because the original HTTP response was lost or uncertain.
+
+For a follow-up authorized by GW-DOC-CANONICAL-CONTRACTS §25, bind the same admitted session and apply §26 to the original productive prompt ID and follow-up kind. Preserve the existing FORMAT_REPAIR derivation. The separate R3_CORRECTION ID identifies a different request with the Order validation feedback. Never use it to reconcile a lost productive response. Verify the ID against the captured trigger before transport and on readback.
 
 Order does not use OpenCode steering/queue features to create concurrent Order decisions in one session.
 
@@ -131,7 +135,7 @@ Order does not use OpenCode steering/queue features to create concurrent Order d
 
 v1 does not use OpenCode's live event stream or experimental `session.wait` as correctness/completion authority. It may subscribe to the released authenticated event stream only for the bounded best-effort operator activity defined in §8.1; missing activity never changes the completion algorithm below.
 
-For each serialized productive turn Order:
+For each serialized request, including a follow-up, Order:
 
 1. reads `session.get` and records the current `Session.Info.time.idle` boundary, if any;
 2. calls `session.prompt` with the deterministic prompt id;
@@ -141,9 +145,9 @@ For each serialized productive turn Order:
 
 The bound OpenCode build guarantees a strictly advancing idle boundary for each non-shutdown terminal projection. `session.active` is process-local liveness only and is never completion authority.
 
-Every productive turn has a fixed 3600-second wall-clock bound from admission/reconciliation through terminal projection. At expiry Order calls `session.interrupt`; if terminal success still cannot be proved through the normal idle/outcome/context path, the Run receives `PROVIDER_FAILURE`.
+Every productive turn has a fixed 3600-second wall-clock bound from admission/reconciliation through terminal projection. Each follow-up under GW-DOC-CANONICAL-CONTRACTS §25 uses only the remaining time, including an R3 correction after successful format repair. At expiry Order calls `session.interrupt` for an outstanding request. If terminal success still cannot be proved through the normal idle/outcome/context path, the Run receives `PROVIDER_FAILURE`.
 
-If a `session.prompt` HTTP result is uncertain while the same provider process/session remains available, Order reconciles the durable projection and may repeat only the same deterministic prompt id. It never creates a second id for the same Order turn.
+If a `session.prompt` HTTP result is uncertain while the same provider process and session remain available, reconcile the durable projection. Where GW-DOC-CANONICAL-CONTRACTS §21 permits a resend, reuse the exact request ID. For R3_CORRECTION observe only, without resubmission or session replacement. Require confirmation of that specific input and its corresponding completed result within the existing timeout. If unproved, record the uncertainty and stop under §21. An earlier successful response cannot serve as the correction.
 
 Provider-process loss never authorizes hidden provider resumption. Pre-signoff read-only stage work may replace the session from current canonical context. Every post-signoff `BUILDER`, `REVIEWER` or `REMEDIATOR` provider loss terminates the current Run and enters the bounded operational-action policy in [GW-DOC-CANONICAL-CONTRACTS §21](../contracts/canonical-contracts.md). A permitted replacement is a new Order Run, fresh D1 checkout and fresh OpenCode session with the same role/trigger identity.
 
@@ -178,9 +182,9 @@ This does not change §8 completion semantics: `session.get` idle/outcome and su
 
 Order does not depend on a legacy OpenCode SDK structured-output feature.
 
-The productive prompt requires the final assistant message to contain only a JSON array of provider-emittable canonical `RunEventPayload` values in [GW-DOC-CANONICAL-CONTRACTS](../contracts/canonical-contracts.md).
+Use [GW-DOC-CANONICAL-CONTRACTS §25](../contracts/canonical-contracts.md#25-provider-semantic-output) to select the admitted response projection. Render that projection once for the actual prompt ID. The stage prompt supplies review criteria and captured facts without duplicating the response grammar. For R3 render only the header schema, eligible document labels, ordering and exact delimiters. Omit instructions to echo Order-owned fields. For other turns require the existing JSON array of provider-emittable events.
 
-For STAGE turns, `providerOutputContract("STAGE")` is the **single producer rendering** of the complete-array grammar. Stage-specific prompt context does not maintain another partial copy of that grammar. The producer contract explicitly states the same rules enforced by the core consumer validator, including:
+For STAGE turns the producer rendering and consumer validator apply the same contextual batch rules, including:
 
 - one non-empty batch;
 - closed controlling-event cardinality/exclusion;
@@ -192,9 +196,23 @@ For STAGE turns, `providerOutputContract("STAGE")` is the **single producer rend
 
 The last rule guarantees a substantive conversational anchor whenever the resulting STAGE interaction is OPEN. A `HUMAN_INPUT_REQUESTED` question is itself the anchor for required input; block/completion turns do not create a reply surface.
 
-Order retrieves the completed assistant message through the released V2 session contract, parses JSON and validates it with the canonical Zod schema. If formatting alone is invalid, Order may perform exactly one tool-disabled format-repair turn whose only job is to re-encode the immediately preceding answer. A second invalid result is `PROVIDER_FAILED`.
+**R3 document framing.** After §8 completion concatenate the completed assistant message's text parts in order without separators. Require one response in the following form. Quoted literals are case-sensitive ASCII. LF is one byte. Each header line is a single §25 JSON object. Order expands lines in order before batch admission. Each body is a complete UTF-8 document.
 
-A provider-successful response can still fail later Order STAGE-batch admission. In that case the raw assistant output is not persisted; the daemon records only the bounded Order-admission diagnostic defined by the canonical contracts and fails the Run without persisting any rejected workflow effect.
+~~~text
+response = header-line *( LF header-line ) *( LF marker LF body ) LF "@@" T " END"
+marker   = "@@" T " " owner
+owner    = "R3" / "R1" / "R2" / "DESIGN" / "PLAN"
+~~~
+
+Use the first 32 lowercase hexadecimal digits after `msg_` in the actual §7 prompt ID for `T`. This delimiter carries no correlation or admission authority. Render it separately for the productive request and each permitted follow-up. A retry of the same submission keeps its original ID and bytes under §§7–8.
+
+Decode the header strictly. Detect duplicate keys in each object by decoded name before object construction can discard them. Reject invalid Unicode before UTF-8 encoding. Scan only line starts for the reserved prefix `@@` followed by this request's `T`. Require exactly the labels declared under §25 and one final end marker, including on turns with no bodies. Reject collisions, malformed delimiters and any trailing bytes. A syntactically intact marker with an unknown label fails admission. Remove only framing LFs. A body ending in LF therefore has two LFs before the next marker. Preserve every other byte, including CRLF, indentation, embedded JSON, Markdown fences and the absence of a final newline. Never trim, extract a plausible substring, strip closing tool tags or try the ordinary array decoder on R3.
+
+**Admission and evidence.** Use the shell hashing boundary for exact replacement bytes and the pure §25 projection for assembly. Validate the reconstructed events with the canonical Zod schema and the complete contextual batch rules. The shell handles only eligible formatting failures. The daemon supplies verified discrepancies and obligations for material correction only after complete STAGE batch admission. Apply the same encoding and admission path to a complete replacement, with the prescribed follow-up projection and permissions.
+
+For current evidence verification use the dispatch renderer with the captured context and each request's own ID. Reproduce the exact request bytes, including the operation-free projection and bounded structural diagnostic for R3 format repair or the narrowed projection and verified feedback for material correction. Check them against the original capture and verify submission links, sequence, session, trigger, model and binding under GW-DOC-CANONICAL-CONTRACTS §§21, 26 and 34.6. Verify historical evidence from the original immutable bytes, hashes and links without rendering a new request or decoding retired responses.
+
+Keep transport success separate from Order admission. On batch rejection or material failure retain only the evidence permitted by GW-DOC-CANONICAL-CONTRACTS §34.6. Never persist raw rejected output, expose it as a draft or turn it into operator input.
 
 A later native schema-output contract may replace this rendering only after a pinned V2 capability audit; Zod validation remains mandatory.
 
@@ -216,12 +234,12 @@ Order's OpenCode authentication concern is the **saved OpenCode account**, not t
 
 For an Order installation, all OpenCode accounts live in the same private OpenCode HOME/XDG/database namespace established by §3. OpenCode remains the credential owner. Order does not copy access tokens, refresh tokens or API keys into Order configuration/SQLite and does not create a parallel credential vault.
 
-The bound OpenCode `v2.2.6` account model supports multiple saved credentials for the OpenCode Console integration and one active credential. A successful OpenCode Console OAuth login stores a new credential and makes it active. Activating another stored credential changes the active account without deleting the other saved accounts.
+The bound OpenCode `v2.4.4` account model supports multiple saved credentials for the OpenCode Console integration and one active credential. A successful OpenCode Console OAuth login stores a new credential and makes it active. Activating another stored credential changes the active account without deleting the other saved accounts.
 
 For Order's configured OpenCode Go work, account switching therefore means:
 
 ```text
-configured model/provider remains unchanged
+every registered Project's saved model/provider selection remains unchanged
                 +
 active saved OpenCode Console account changes
                 ↓
@@ -270,7 +288,7 @@ At most one OpenCode account mutation/login attempt may be active at a time.
 
 A successful account switch affects only subsequent provider/session creation. Existing completed Run evidence is never relabeled as having used the new account.
 
-A productive Run continues to perform the existing exact configured model/authentication preflight. If the newly selected account cannot use the configured OpenCode Go model, the Run fails preflight with the normal provider-auth/model-availability failure rather than silently changing provider/model.
+A productive Run continues to perform the existing exact **Project-bound** model/authentication preflight. If a newly selected account cannot use the Run's retained model, the Run fails the existing provider preflight without changing the Project's model or substituting another Project's choice.
 
 ### 12.4 CLI compatibility
 
@@ -379,7 +397,7 @@ Names are illustrative. The implementation must preserve current FCIS/SoC owners
 
 STAGE, BUILDER, REVIEWER and REMEDIATOR orchestration must call this same boundary. Role-specific prompt assembly and task/candidate handling remain with their current owners.
 
-Format repair remains a separate deny-all turn on an already admitted session and receives no repository tools.
+Apply the follow-up permission profile above to the already admitted session. A failure to establish that profile blocks dispatch.
 
 ### GW-TR-077-PRODUCTIVE-INVOCATION-FAILURE-BOUNDARY
 
@@ -400,7 +418,7 @@ The implementation classification boundary is:
 | admitted productive turn transport/timeout/invalid provider output fails | PROVIDER_FAILURE | Yes |
 | coordinator/process interruption | COORDINATOR_INTERRUPTED | No |
 
-The exact RunEvent shape belongs in GW-DOC-CANONICAL-CONTRACTS. This P4 design requires semantic accuracy; it does not introduce a duplicate event contract.
+The exact RunEvent and interruption law belong in GW-DOC-CANONICAL-CONTRACTS §§10/21. The existing promptWithReconciliation boundary in shell/opencode-turn.ts requires successful awaited capture before transport under that law; daemon/provider-invocation.ts owns durable capture acknowledgment and exact trigger evidence. Reuse these owners for current STAGE/repair, with no shell dependency on persistence and no separate provider protocol or capture store.
 
 ### GW-TR-078-PRODUCTIVE-PROVIDER-WORKSPACE-FRESHNESS
 
@@ -420,28 +438,15 @@ Post-signoff Runs retain their existing immutable baseline + fresh-checkout/cand
 
 ### GW-TR-079-OPENCODE-INSTRUCTION-BOUNDARY-CERTIFICATION
 
-Certification is layered:
+The existing core, shell, daemon and browser owners preserve deterministic admission, Git-visible workspace capture, filesystem containment, provider protocol behavior, persisted failure classification and human-readable recovery. There is one shared productive admission owner.
 
-- pure/core tests for deterministic classification/reaction decisions;
-- shell tests for Git-visible material capture, workspace materialization, symlink/regular-file constraints and instruction enumeration;
-- OpenCode integration tests against the exact pinned 2.2.6 server/client behavior;
-- daemon tests for persisted Run/RunEvent classification and bounded recovery;
-- browser tests for human-readable failure/retry presentation where the failure is user-visible;
-- architecture tests proving one shared productive admission owner and absence of alternate direct productive session paths.
+#### Provider evidence limits
 
-Tests must exercise the actual production functions. Copying the intended algorithm into a test helper and proving the copy is prohibited.
+Provider evidence identifies whether it observed a real OpenCode process or a simulated model. Simulation tooling remains outside the product dependency graph under `GW-DOC-TECHNICAL-ARCHITECTURE`.
 
-#### Deterministic exact-pin simulation certification
-
-The permanent integration tier must distinguish a **real OpenCode process** from a simulated model. Exact-pin certification therefore launches the actual Order-supported OpenCode `2.2.6` CLI/server process through Order's production OpenCode shell boundary. Deterministic model responses may be supplied by the verification-only `opencode-drive@2.4.1` simulation provider/controller grounded in `GW-DOC-EXTERNAL-FACTS`, provided the simulation tooling is isolated from Order's product/runtime dependency graph.
-
-This tier proves the Order/OpenCode process and protocol boundary: exact server version/readiness, authenticated client/session creation, model binding, permission binding, prompt/turn transport, tool/event behavior, provider diagnostics, coordinator continuation and any scripted execution-checkpoint chronology that depends on those real OpenCode session transitions. A `fake-opencode` executable remains valid for fast unit/shell/daemon fixtures, but it **cannot** satisfy the exact-pinned OpenCode integration tier merely by emulating the expected API or version string.
+An emulated API or version string does not establish actual server readiness, authenticated session creation, model/permission binding, transport, diagnostics or continuation. Record the actual boundary observed and leave other provider behavior unverified.
 
 Deterministic simulation is not evidence for behavior it intentionally replaces. In particular it does not prove remote model availability or quality, OpenCode Console device OAuth/account connectivity, or provider-side policy outside the simulated request/response path. Where those external semantics are separately required, they need their own applicable evidence and must not be inferred from the simulation result.
-
-Temporary GitHub Actions scaffolding may execute an already-authorized exact-pin simulation during branch work, but temporary workflow history is not permanent certification. The corresponding exact-pin proposition must remain represented in the permanent test/CI surface required by `GW-FR-103-OPENCODE-INTEGRATION-CERTIFICATION-COVERAGE`.
-
-
 
 ### GW-TR-080-EFFECTIVE-INSTRUCTION-PREFLIGHT
 
@@ -541,12 +546,12 @@ If an AGENTS.md is legitimate project instruction material but is not declared/r
 | Builder | fresh exact execution checkout | read/glob/grep + signed-scope edit capability envelope with immutable-path hard denies | exact visible selected-account skills + trusted MCP server tools | none | required |
 | Reviewer | fresh replayed candidate checkout | read/glob/grep | exact visible selected-account skills + trusted MCP server tools | none | required |
 | Remediator | fresh replayed candidate checkout | read/glob/grep + signed-scope edit capability envelope with immutable-path hard denies | exact visible selected-account skills + trusted MCP server tools | none | required |
-| Format repair | already admitted session | no tools | none | none | inherits admitted session |
+| Format repair or R3 correction | already admitted session | no tools | none | none | inherits admitted session |
 | Account/model control | private non-project control workspace | non-productive integration operations | account/integration control only | none | project instruction closure not applicable |
 
-### 14.4 Required permanent test matrix
+### 14.4 Productive boundary obligations
 
-The following cases are minimum certification, not examples to sample from.
+The following rows describe the productive boundary behavior required by `GW-FR-103-OPENCODE-INTEGRATION-CERTIFICATION-COVERAGE`.
 
 #### 14.4.1 Instruction discovery/materialization
 
@@ -594,7 +599,7 @@ The following cases are minimum certification, not examples to sample from.
 33. Builder productive session uses shared admission and the signed-scope capability envelope with immutable-path hard denies;
 34. Reviewer productive session uses shared admission and remains read-only;
 35. Remediator productive session uses shared admission and the signed-scope capability envelope with immutable-path hard denies;
-36. format-repair turn has deny-all tools after an otherwise admitted session.
+36. both follow-up kinds use distinct deterministic identities and deny all tools on the admitted session. Verify the next ordinary turn uses its admitted profile.
 
 #### 14.4.5 Failure-origin classification
 
@@ -606,7 +611,7 @@ The following cases are minimum certification, not examples to sample from.
 42. session creation/model binding/permission binding failure -> correct provider-origin classification;
 43. productive turn transport failure -> PROVIDER_FAILURE;
 44. productive turn timeout -> PROVIDER_FAILURE with existing bounded replacement policy;
-45. invalid provider output after the one permitted format-repair path -> PROVIDER_FAILURE;
+45. verify §7 identity and §8 completion independently for each permitted follow-up, including both in GW-DOC-CANONICAL-CONTRACTS §25 order. Prove that an uncertain R3 correction is never resent, no request renews the deadline and failed formatting or invalid correction ends recovery.
 46. coordinator restart/interruption -> COORDINATOR_INTERRUPTED, not PROVIDER_FAILURE.
 
 #### 14.4.6 Freshness and restart
@@ -647,3 +652,7 @@ The following cases are minimum certification, not examples to sample from.
 71. switching/removing/adding a Console account while a Run is active remains blocked and a later Run uses the newly selected integration identity;
 72. an ambient host/global OpenCode skill/instruction/config fixture outside Order's private namespace cannot influence the productive Run;
 73. exact OpenCode pin certification proves the supported `OPENCODE_CONFIG_CONTENT`, skill, reference, MCP and Console contribution behavior used by this design.
+
+### 14.5 Targeted boundary verification
+
+Provider evidence consumes `GW-DOC-VALIDATION-STANDARD`; Order repository agent permission and execution consume `GW-DOC-AGENT-OPERATING-RULES`. Runtime permissions and readiness remain owned by `GW-DOC-CANONICAL-CONTRACTS` §29.

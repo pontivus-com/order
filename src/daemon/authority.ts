@@ -1,117 +1,119 @@
+import { isDeliverySchema } from "../core/work-item-source.ts";
+import {
+  applicableOrderSource,
+  mandatoryOrderRuntimeRefs,
+  operationMaterialPatterns,
+  type StageAuthorityDeclarations,
+} from "../core/authority-selection.ts";
+
+import { canonicalJson, normalizeRepositoryPath } from "../core/canonical.ts";
 import {
   type Approval,
-  ApprovalSchema,
   type ArtifactRef,
+  type ExternalArtifactRef,
   type ArtifactRefId,
-  ArtifactRefSchema,
-  type ExecutionTask,
-  type ExecutionTaskId,
+  ExternalArtifactRefSchema,
+  type AuthorityRef,
+  type CandidateReviewEvent,
+  EvidencePathSchema,
+  type EvidenceRef,
   type GitCommit,
+  type OrderAuthorityCatalog,
   type ProjectManifest,
+  type ReadinessEdit,
   type RepositoryPath,
-  type RunRole,
+  type RepositoryPattern,
+  type Run,
+  type RunEvent,
+  type RunEventId,
+  type RunId,
+  repositoryPathNamesAgentInstruction,
   type Sha256,
-  type SignoffPackage,
-  SignoffPackageSchema,
   type UpstreamReturnStage,
   UpstreamReturnStageSchema,
-  type WorkItemSourceSnapshot,
   type WorkItem,
+  type WorkItemDecision,
   type WorkItemId,
+  type LifecycleArtifactRef,
+  type Registration,
+  type ReadinessGap,
 } from "../core/contracts.ts";
+
+import { decodeLifecycleContent, type SourceContent } from "../core/lifecycle-content.ts";
 import {
-  artifactSemanticIdentityKey,
-  canonicalApprovalPackageJson,
-  canonicalJson,
-  normalizeRepositoryPath,
-} from "../core/canonical.ts";
-import {
-  artifactReturnOwner,
-  routeApprovalStale,
-  transitionWorkItem,
-} from "../core/lifecycle.ts";
-import {
-  approvalMaterialIsFresh,
   artifactRoleForStage,
   authorityLayerForManifestLayer,
-  authorityLayersForStage,
-  deduplicateArtifacts,
+  changedApprovalMaterial,
   deduplicateArtifactsPreservingOrder,
-  projectAuthorityForLayers,
-  resolveProjectAuthority,
   type PreSignoffStage,
-  type ResolvedProjectAuthority,
   priorStagesForStage,
+  projectAuthorityForSources,
+  type ResolvedProjectAuthority,
+  resolveProjectAuthority,
+  admitRequirements,
+  resolveSourceAwareAuthorityRefs,
   sortedMaterialProjection,
 } from "../core/governance.ts";
 import {
-  admitSignedTaskBlockForSchema,
-  materializeExecutionTasks,
-  parseSignedTaskBlockFromPlan,
-} from "../core/execution.ts";
-import { workItemDocumentPath } from "../core/work-item-source.ts";
+  admittedStageCompletion,
+  currentStageConformanceRun,
+  latestStageAuthorityDecision,
+  publishedStageOutput,
+  readinessRepairReceiptArtifact,
+  repairReceiptHistory,
+} from "../core/stage-admission";
+import { allowedR1CompletionsForSchema } from "../core/work-item-source.ts";
+import {
+  readLifecycleBytes,
+  readRetainedOrderAuthority,
+  retainOrderAuthority,
+  verifyOrderAuthorityBytes,
+} from "../shell/authority-bytes.ts";
+import { readCurrentOrderAuthorityCatalog, readCurrentOrderAuthoritySource } from "../shell/authority-catalog.ts";
 import {
   expandRepositoryPatterns,
   loadValidatedProjectManifest,
-  repositoryPatternMatches,
-  resolveAuthorityRef,
+  parseProjectManifestText,
+  readProjectManifestSnapshot,
   resolveAuthoritySources,
   resolveConcernAuthoritySources,
-  resolveConcernGateIds,
-  validateProjectManifestResolution,
 } from "../shell/project.ts";
 import {
-  readCommittedFile,
+  readCommittedFileIfPresent,
   readWorkingTreeFile,
+  readWorkingTreeFileIfPresent,
   resolveHeadCommit,
 } from "../shell/repository.ts";
-import {
-  byteEqual,
-  newApprovalId,
-  newArtifactRefId,
-  newExecutionTaskId,
-  nowIsoDateTime,
-  sha256,
-  sha256Text,
-} from "../shell/runtime.ts";
+import { byteEqual, newArtifactRefId, sha256, sha256Text } from "../shell/runtime.ts";
 import {
   findArtifactSnapshot,
-  loadApproval,
-  loadApprovalsForWorkItem,
-  loadArtifact,
-  loadArtifactDependencyEdges,
   loadArtifactDependencyEdgesForOwners,
+  loadApproval,
+  loadArtifact,
   loadArtifactsForWorkItem,
   loadCurrentApprovalForWorkItem,
-  loadTaskStatesForApproval,
+  loadWorkItemDecisions,
   loadWorkItem,
-  reconstructExecutionTask,
-  storeApproval,
   storeArtifact,
-  storeArtifactDependency,
-  storeExecutionTask,
-  updateWorkItemLifecycle,
-  withTransaction,
 } from "../shell/sqlite.ts";
-import {
-  type CoordinatorRuntime,
-  withWorkItemOperatorMutation,
-} from "./runtime.ts";
-import { getRun, listRunEvents, listRuns } from "./run.ts";
-import {
-  currentWorkItemSource,
-  isSourceBoundaryFailure,
-  revalidateWorkItemSource,
-} from "./work-item-source.ts";
+
+import { getRun, getRunEvent, listRunEvents, listRuns } from "./run.ts";
+import { evidenceRefAtPath, readEvidenceRef } from "./run-evidence.ts";
+import { acceptedStageConformanceArtifactRefId, stageContinuationChain } from "./run-history";
+import { type CoordinatorRuntime, requireRepositorySourceAvailable } from "./runtime.ts";
+import { readLifecycleRevision, selectedLifecycleRevision } from "../shell/lifecycle-revisions.ts";
+import { readStageConformanceFeedback } from "./stage-feedback";
+import { revalidateWorkItemSource } from "./work-item-source.ts";
 
 const STALE_AUTHORITY_FAILURE = "STALE_AUTHORITY";
 
-type StaleAuthorityFailure = TypeError & Readonly<{
-  orderCode: typeof STALE_AUTHORITY_FAILURE;
-  staleAuthorityOwner: UpstreamReturnStage;
-}>;
+type StaleAuthorityFailure = TypeError &
+  Readonly<{
+    orderCode: typeof STALE_AUTHORITY_FAILURE;
+    staleAuthorityOwner: UpstreamReturnStage;
+  }>;
 
-const staleAuthorityFailure = (
+export const staleAuthorityFailure = (
   staleAuthorityOwner: UpstreamReturnStage,
   message: string,
 ): StaleAuthorityFailure =>
@@ -120,108 +122,46 @@ const staleAuthorityFailure = (
     staleAuthorityOwner: UpstreamReturnStageSchema.parse(staleAuthorityOwner),
   });
 
-const isStaleAuthorityFailure = (
-  error: unknown,
-): error is StaleAuthorityFailure =>
+const isStaleAuthorityFailure = (error: unknown): error is StaleAuthorityFailure =>
   error instanceof TypeError &&
   "orderCode" in error &&
   (error as { orderCode?: unknown }).orderCode === STALE_AUTHORITY_FAILURE &&
   "staleAuthorityOwner" in error &&
-  UpstreamReturnStageSchema.safeParse(
-    (error as { staleAuthorityOwner?: unknown }).staleAuthorityOwner,
-  ).success;
+  UpstreamReturnStageSchema.safeParse((error as { staleAuthorityOwner?: unknown }).staleAuthorityOwner).success;
 
-export const staleAuthorityOwnerForFailure = (
-  error: unknown,
-): UpstreamReturnStage | null =>
-  isStaleAuthorityFailure(error)
-    ? UpstreamReturnStageSchema.parse(error.staleAuthorityOwner)
-    : null;
+export const staleAuthorityOwnerForFailure = (error: unknown): UpstreamReturnStage | null =>
+  isStaleAuthorityFailure(error) ? UpstreamReturnStageSchema.parse(error.staleAuthorityOwner) : null;
 
-export const getWorkItem = (
-  runtime: CoordinatorRuntime,
-  workItemId: WorkItemId,
-): WorkItem => loadWorkItem(runtime.database, workItemId);
+export const getWorkItem = (runtime: CoordinatorRuntime, workItemId: WorkItemId): WorkItem =>
+  loadWorkItem(runtime.database, workItemId);
 
-export const listArtifacts = (
-  runtime: CoordinatorRuntime,
-  workItemId: WorkItemId,
-): readonly ArtifactRef[] => loadArtifactsForWorkItem(runtime.database, workItemId);
+export const listArtifacts = (runtime: CoordinatorRuntime, workItemId: WorkItemId): readonly ArtifactRef[] =>
+  loadArtifactsForWorkItem(runtime.database, workItemId);
 
-export const getArtifact = (
-  runtime: CoordinatorRuntime,
-  artifactRefId: ArtifactRefId,
-): ArtifactRef => loadArtifact(runtime.database, artifactRefId);
+export const getArtifact = (runtime: CoordinatorRuntime, artifactRefId: ArtifactRefId): ArtifactRef =>
+  loadArtifact(runtime.database, artifactRefId);
 
-export const getApproval = (
-  runtime: CoordinatorRuntime,
-  approvalId: Approval["id"],
-): Approval => loadApproval(runtime.database, approvalId);
+export const getApproval = (runtime: CoordinatorRuntime, approvalId: Approval["id"]): Approval =>
+  loadApproval(runtime.database, approvalId);
 
-export const currentApprovalForWorkItem = (
-  runtime: CoordinatorRuntime,
-  workItemId: WorkItemId,
-): Approval | null => loadCurrentApprovalForWorkItem(runtime.database, workItemId);
-
-export const taskRowsForApproval = (
-  runtime: CoordinatorRuntime,
-  approvalId: Approval["id"],
-): readonly { id: ExecutionTaskId; state: ExecutionTask["state"] }[] =>
-  loadTaskStatesForApproval(runtime.database, approvalId)
-    .map(([id, state]) => ({ id, state }));
-
-export const signedPlanBytes = async (
-  runtime: CoordinatorRuntime,
-  approval: Approval,
-): Promise<Uint8Array> => {
-  const workItem = getWorkItem(runtime, approval.workItemId);
-  const plan = getArtifact(runtime, approval.planArtifactRefId);
-  return readCommittedFile(
-    workItem.repositoryRoot,
-    approval.baselineCommit,
-    plan.repositoryPath,
-  );
-};
-
-export const canonicalTasksForApproval = async (
-  runtime: CoordinatorRuntime,
-  approval: Approval,
-): Promise<readonly ExecutionTask[]> => {
-  const planBytes = await signedPlanBytes(runtime, approval);
-  return taskRowsForApproval(runtime, approval.id).map((row) =>
-    reconstructExecutionTask(runtime.database, row.id, planBytes),
-  );
-};
-
-export const listExecutionTasks = async (
-  runtime: CoordinatorRuntime,
-  workItemId: WorkItemId,
-): Promise<readonly ExecutionTask[]> => {
-  const approvals = loadApprovalsForWorkItem(runtime.database, workItemId);
-  const result: ExecutionTask[] = [];
-  for (const approval of approvals) {
-    result.push(...await canonicalTasksForApproval(runtime, approval));
-  }
-  return result;
-};
+export const currentApprovalForWorkItem = (runtime: CoordinatorRuntime, workItemId: WorkItemId): Approval | null =>
+  loadCurrentApprovalForWorkItem(runtime.database, workItemId);
 
 export const inspectCurrentFileArtifact = async (
   workItem: WorkItem,
   path: RepositoryPath,
   role: ArtifactRef["role"],
-  authorityLayer: ArtifactRef["authorityLayer"],
-): Promise<ArtifactRef> => {
-  const bytes = readWorkingTreeFile(workItem.repositoryRoot, path);
+  authorityLayer: ExternalArtifactRef["authorityLayer"],
+  committedReads?: Map<string, Uint8Array | null>,
+  baseline?: GitCommit,
+  override?: Uint8Array,
+): Promise<ExternalArtifactRef> => {
+  const bytes = override ?? readWorkingTreeFile(workItem.repositoryRoot, path);
   const digest = sha256(bytes);
-  const head = await resolveHeadCommit(workItem.repositoryRoot);
-  let gitCommit: GitCommit | null = null;
-  try {
-    const committed = await readCommittedFile(workItem.repositoryRoot, head, path);
-    if (byteEqual(bytes, committed)) gitCommit = head;
-  } catch {
-    gitCommit = null;
-  }
-  return ArtifactRefSchema.parse({
+  const head = baseline ?? (await resolveHeadCommit(workItem.repositoryRoot));
+  const committed = await readCommittedFileIfPresent(workItem.repositoryRoot, head, path, committedReads);
+  const gitCommit: GitCommit | null = committed !== null && byteEqual(bytes, committed) ? head : null;
+  return ExternalArtifactRefSchema.parse({
     id: newArtifactRefId(),
     workItemId: workItem.id,
     repositoryPath: path,
@@ -237,208 +177,389 @@ export const currentFileArtifact = async (
   workItem: WorkItem,
   path: RepositoryPath,
   role: ArtifactRef["role"],
-  authorityLayer: ArtifactRef["authorityLayer"],
+  authorityLayer: ExternalArtifactRef["authorityLayer"],
+  materialize = true,
+  committedReads?: Map<string, Uint8Array | null>,
+  baseline?: GitCommit,
 ): Promise<ArtifactRef> => {
-  const inspected = await inspectCurrentFileArtifact(
-    workItem,
-    path,
-    role,
-    authorityLayer,
-  );
-  const existing = findArtifactSnapshot(runtime.database, {
-    workItemId: inspected.workItemId,
-    repositoryPath: inspected.repositoryPath,
-    role: inspected.role,
-    authorityLayer: inspected.authorityLayer,
-    sha256: inspected.sha256,
-    gitCommit: inspected.gitCommit,
-  });
+  const inspected = await inspectCurrentFileArtifact(workItem, path, role, authorityLayer, committedReads, baseline);
+  const { id: _, ...snapshot } = inspected;
+  const existing = findArtifactSnapshot(runtime.database, snapshot);
   if (existing !== null) return existing;
-  storeArtifact(runtime.database, inspected);
+  if (materialize) storeArtifact(runtime.database, inspected);
   return inspected;
 };
 
+export const selectedProjectRequirements = (artifacts: readonly ArtifactRef[]) => {
+  const selected = new Map<ExternalArtifactRef["repositoryPath"], ArtifactRef>();
+  for (const artifact of artifacts) {
+    if (!("repositoryPath" in artifact) || artifact.orderSource || artifact.authorityLayer !== "P3") continue;
+    const prior = selected.get(artifact.repositoryPath);
+    if (prior && prior.sha256 !== artifact.sha256) throw new TypeError("conflicting selected P3 source identities");
+    selected.set(artifact.repositoryPath, artifact);
+  }
+  return selected;
+};
+
 export type ResolvedContext = Readonly<{
-  source: WorkItemSourceSnapshot;
+  source: Readonly<{ artifactRef: LifecycleArtifactRef; content: SourceContent }>;
   authority: ResolvedProjectAuthority;
   artifacts: readonly ArtifactRef[];
+  // Selected signed prompt payload. `artifacts` remains the complete signed
+  // material identity used for protection, verification and permission binding;
+  // this projection only narrows what the rendered prompt includes.
+  promptArtifacts?: readonly ArtifactRef[];
   p1Paths: readonly RepositoryPath[];
   contextHash: Sha256;
+  qa?: Readonly<{ triggerEventId: RunEventId; events: readonly CandidateReviewEvent[] }>;
+  /** Compact, admitted upstream completion material supplied to R3. */
+  upstreamConformance?: readonly StageUpstreamConformance[];
 }>;
 
-const resolvedContext = (
+export type StageUpstreamConformance = Readonly<{
+  stage: PreSignoffStage;
+  runId: Run["id"];
+  contextHash: Sha256;
+  outputArtifactRefIds: readonly ArtifactRefId[];
+  evidence: readonly EvidenceRef[];
+  /** null denotes historical proof that was never captured. */
+  feedback: readonly RunEvent[] | null;
+}>;
+
+export const resolvedContext = (
   workItem: WorkItem,
-  source: WorkItemSourceSnapshot,
+  source: ResolvedContext["source"],
   stage: PreSignoffStage,
   authority: ResolvedProjectAuthority,
   artifacts: readonly ArtifactRef[],
+  upstreamConformance: readonly StageUpstreamConformance[] = [],
+  currentProjectManifestSha256?: Sha256,
 ): ResolvedContext => {
-  const resolved = deduplicateArtifactsPreservingOrder(artifacts);
+  const resolved = deduplicateArtifactsPreservingOrder(artifacts, currentProjectManifestSha256);
   return {
     source,
     authority,
     artifacts: resolved,
     p1Paths: resolved
-      .filter((artifact) => artifact.authorityLayer === "P1")
+      .filter(
+        (artifact): artifact is ExternalArtifactRef =>
+          "repositoryPath" in artifact && artifact.orderSource === undefined && artifact.authorityLayer === "P1",
+      )
       .map((artifact) => artifact.repositoryPath),
     contextHash: sha256Text(
       canonicalJson({
         stage,
         workItemId: workItem.id,
-        sourceSha256: workItem.sourceSha256,
+        sourceRevisionId: workItem.sourceRevisionId,
         resolvedAuthority: authority,
         materialArtifacts: sortedMaterialProjection(resolved),
+        ...(upstreamConformance.length === 0 ? {} : { upstreamConformance }),
       }),
     ),
+    upstreamConformance: upstreamConformance.length === 0 ? undefined : upstreamConformance,
   };
 };
 
+export const p3Material = (bytes: Uint8Array) => ({
+  content: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes),
+  sha256: sha256(bytes),
+});
+
 export const resolveCurrentStageAuthority = async (
   workItem: WorkItem,
-  stage: PreSignoffStage,
+  _stage: PreSignoffStage,
+  catalog?: OrderAuthorityCatalog,
+  proposed?: ProjectManifest,
 ): Promise<readonly [ProjectManifest, ResolvedProjectAuthority]> => {
-  const manifest = await loadValidatedProjectManifest(workItem.repositoryRoot);
+  const manifest = proposed ?? (await loadValidatedProjectManifest(workItem.repositoryRoot));
   if (manifest.projectId !== workItem.projectId) {
     throw new TypeError("WorkItem projectId no longer matches pontivus-order.toml");
   }
   const sources = await resolveAuthoritySources(workItem.repositoryRoot, manifest);
+  const admitted = catalog ?? (await readCurrentOrderAuthorityCatalog());
   return [
     manifest,
-    projectAuthorityForLayers(
-      resolveProjectAuthority(manifest, sources),
-      authorityLayersForStage(stage),
+    resolveProjectAuthority(
+      manifest,
+      sources,
+      admitted.entries.map((entry) => entry.orderSource.ref),
+      new Map(sources.p3.map((path) => [path, p3Material(readWorkingTreeFile(workItem.repositoryRoot, path))])),
     ),
   ];
 };
 
+// One typed daemon integration of the existing pure R2 grammar and selected
+// P3 authority.
+export const requireCurrentR2Material = (
+  schemaId: WorkItem["schemaId"],
+  material: string | Uint8Array,
+  authority: ResolvedProjectAuthority,
+  additions: Registration["additions"] = [],
+  gaps?: ReadinessGap[],
+): readonly AuthorityRef[] => {
+  try {
+    const raw = typeof material === "string" ? material : new TextDecoder("utf-8", { fatal: true }).decode(material);
+    const result = admitRequirements(authority, decodeLifecycleContent("R2", schemaId, raw).body, additions, !!gaps);
+    gaps?.push(...result.gaps);
+    return result.owners;
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : "current R2 material is invalid";
+    throw Object.assign(new TypeError(detail), { orderCode: "STAGE_AUTHORITY_PRECONDITION" as const });
+  }
+};
+
+export const stageArtifactAuthorityRefs = (
+  workItem: WorkItem,
+  manifest: ProjectManifest,
+  authority: ResolvedProjectAuthority,
+  artifact: ArtifactRef,
+  bytes: Uint8Array,
+  includeAllPlanTasks = true,
+  qualifyR2 = true,
+): StageAuthorityDeclarations => {
+  const role = artifact.role;
+  if (role !== "R1" && role !== "R2" && role !== "DESIGN" && role !== "PLAN" && role !== "R3")
+    throw new TypeError("authority declarations require a lifecycle output");
+  if (artifact.workItemId !== workItem.id || "repositoryPath" in artifact)
+    throw new TypeError("authority declarations require the exact canonical WorkItem output");
+  if (sha256(bytes) !== artifact.sha256) throw new TypeError("authority declaration output bytes are stale");
+  try {
+    const projectOnly = role === "R2" && qualifyR2 ? requireCurrentR2Material(workItem.schemaId, bytes, authority) : [];
+    const content = decodeLifecycleContent(
+      role,
+      workItem.schemaId,
+      new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+    );
+    const mandatory = mandatoryOrderRuntimeRefs(role);
+    const explicit = content.authorityRefs.filter((ref) => !mandatory.includes(ref));
+    const tasks = "taskBlock" in content.body && includeAllPlanTasks ? content.body.taskBlock.tasks : [];
+    return {
+      mandatory,
+      explicit: [...explicit, ...tasks.flatMap((task) => [...task.acceptanceRefs, ...task.authorityRefs])],
+      operationPatterns: operationMaterialPatterns(
+        manifest,
+        tasks.flatMap((task) => task.operationIds ?? []),
+      ),
+      projectOnly,
+    };
+  } catch (error) {
+    if (error instanceof Error) Object.assign(error, { rejectedDeclaration: true });
+    throw error;
+  }
+};
+
+const applicableAuthorityPaths = async (
+  runtime: CoordinatorRuntime,
+  workItem: WorkItem,
+  stage: PreSignoffStage,
+  manifest: ProjectManifest,
+  authority: ResolvedProjectAuthority,
+  catalog: OrderAuthorityCatalog,
+  upstreamArtifacts: readonly ArtifactRef[],
+  producingOutput: ArtifactRef | null,
+  qualifyProducingR2: boolean,
+  repairBytes?: ReadonlyMap<ArtifactRefId, Uint8Array>,
+): Promise<
+  Readonly<{
+    resolved: readonly Readonly<{
+      path: RepositoryPath;
+      authorityLayer: NonNullable<ExternalArtifactRef["authorityLayer"]>;
+    }>[];
+    concernOnly: readonly RepositoryPath[];
+    orderRefs: readonly AuthorityRef[];
+    operationPatterns: readonly RepositoryPattern[];
+  }>
+> => {
+  if (
+    producingOutput !== null &&
+    (producingOutput.workItemId !== workItem.id ||
+      producingOutput.role !== stage ||
+      "repositoryPath" in producingOutput)
+  ) {
+    throw new TypeError("producing output does not have the exact current-stage identity");
+  }
+  const declarations = [
+    ...upstreamArtifacts.map((artifact) =>
+      stageArtifactAuthorityRefs(
+        workItem,
+        manifest,
+        authority,
+        artifact,
+        repairBytes?.get(artifact.id) ?? readLifecycleBytes(runtime.database, artifact),
+      ),
+    ),
+    ...(producingOutput !== null
+      ? [
+          stageArtifactAuthorityRefs(
+            workItem,
+            manifest,
+            authority,
+            producingOutput,
+            repairBytes?.get(producingOutput.id) ?? readLifecycleBytes(runtime.database, producingOutput),
+            true,
+            qualifyProducingR2,
+          ),
+        ]
+      : []),
+  ];
+  const mandatory = [
+    ...mandatoryOrderRuntimeRefs(stage),
+    ...authority.inheritedDefaultRuleIds,
+    ...declarations.flatMap((value) => value.mandatory),
+  ];
+  const explicit = [...(manifest.stageAuthorityRefs[stage] ?? []), ...declarations.flatMap((value) => value.explicit)];
+  const projectOnly = [
+    ...authority.overrides.map((rule) => rule.authorityRef),
+    ...authority.extensions.map((rule) => rule.authorityRef),
+    ...declarations.flatMap((value) => value.projectOnly),
+  ];
+  const replaced = new Set<AuthorityRef>(authority.overrides.map((rule) => rule.defaultRuleId));
+  const refs = resolveSourceAwareAuthorityRefs(
+    authority,
+    catalog.entries.map((entry) => entry.orderSource.ref).filter((ref) => !replaced.has(ref)),
+    manifest.refDependencies,
+    mandatory,
+    explicit,
+    projectOnly,
+  );
+  const reachableRefs = new Map(authority.authorityRefs);
+  const applicablePaths = new Set<RepositoryPath>();
+  for (const ref of refs.projectRefs) {
+    const path = reachableRefs.get(ref);
+    if (path === undefined) throw new TypeError(`project authority is not reachable: ${ref}`);
+    applicablePaths.add(path);
+  }
+
+  const concernPaths = await resolveConcernAuthoritySources(workItem.repositoryRoot, manifest, workItem.concernIds);
+  concernPaths.forEach((path) => applicablePaths.add(path));
+  // A missing registry entry cannot select its own declaration for review.
+  if (isDeliverySchema(workItem.schemaId) && (stage === "R2" || stage === "R3")) {
+    for (const layer of authority.layers)
+      if (layer.layer === "p3") for (const path of layer.sources) applicablePaths.add(path);
+  }
+  // A declared project P1 instruction is mandatory provider material. An
+  // undeclared instruction remains inadmissible; never infer P1 from filename.
+  for (const layer of authority.layers) {
+    if (layer.layer === "p1")
+      for (const path of layer.sources) {
+        if (repositoryPathNamesAgentInstruction(path)) applicablePaths.add(path);
+      }
+  }
+  const resolved: Array<
+    Readonly<{
+      path: RepositoryPath;
+      authorityLayer: NonNullable<ExternalArtifactRef["authorityLayer"]>;
+    }>
+  > = [];
+  const resolvedPaths = new Set<RepositoryPath>();
+  for (const layer of authority.layers) {
+    for (const path of layer.sources) {
+      if (!applicablePaths.has(path)) continue;
+      resolved.push({
+        path,
+        authorityLayer: authorityLayerForManifestLayer(layer.layer),
+      });
+      resolvedPaths.add(path);
+    }
+  }
+
+  return {
+    resolved,
+    concernOnly: concernPaths.filter((path) => !resolvedPaths.has(path)),
+    orderRefs: refs.orderRefs,
+    operationPatterns: [...new Set(declarations.flatMap((declaration) => declaration.operationPatterns))],
+  };
+};
+
 export type StageContextResolution = Readonly<{
+  changedMaterial?: readonly ArtifactRef[];
+  revalidateIds?: readonly ArtifactRefId[];
   context: ResolvedContext;
   staleStage: PreSignoffStage | null;
 }>;
 
-export type StageConformanceResolution = Readonly<{
-  context: ResolvedContext;
-  outputs: readonly ArtifactRef[];
-  staleStage: PreSignoffStage | null;
-}>;
+export type StageConformanceResolution = StageContextResolution &
+  Readonly<{
+    outputs: readonly ArtifactRef[];
+    admission?: StageUpstreamConformance;
+  }>;
 
-const currentArtifactBytesMatch = (
+export const currentArtifactBytesMatch = (
+  runtime: CoordinatorRuntime,
   workItem: WorkItem,
   artifact: ArtifactRef,
 ): boolean => {
-  try {
-    return sha256(
-      readWorkingTreeFile(workItem.repositoryRoot, artifact.repositoryPath),
-    ) === artifact.sha256;
-  } catch {
-    return false;
+  if (artifact.workItemId !== workItem.id) return false;
+  if (!("repositoryPath" in artifact)) {
+    const selected = selectedLifecycleRevision(runtime.database, workItem.id, artifact.role);
+    return selected !== null && canonicalJson(selected.ref) === canonicalJson(artifact);
   }
-};
-
-const persistedCurrentArtifactSnapshot = (
-  runtime: CoordinatorRuntime,
-  workItem: WorkItem,
-  artifact: ArtifactRef,
-): ArtifactRef | null => {
-  try {
-    const currentSha256 = sha256(
-      readWorkingTreeFile(workItem.repositoryRoot, artifact.repositoryPath),
-    );
-    if (currentSha256 === artifact.sha256) return artifact;
-    return findArtifactSnapshot(runtime.database, {
-      workItemId: artifact.workItemId,
-      repositoryPath: artifact.repositoryPath,
-      role: artifact.role,
-      authorityLayer: artifact.authorityLayer,
-      sha256: currentSha256,
-      gitCommit: null,
-    });
-  } catch {
-    return null;
-  }
+  const bytes = readWorkingTreeFileIfPresent(workItem.repositoryRoot, artifact.repositoryPath);
+  return bytes !== null && sha256(bytes) === artifact.sha256;
 };
 
 const lifecycleRoleOrder = ["R1", "R2", "DESIGN", "PLAN", "R3"] as const;
-type LifecycleRole = (typeof lifecycleRoleOrder)[number];
 
-const artifactsForIds = (
+// A selected but unproved repair invalidates this owner. Falling through to
+// an older ACCEPT or provider completion would silently change authority.
+const repairCompletionForOwner = (
   runtime: CoordinatorRuntime,
-  ids: readonly ArtifactRefId[],
-  role: LifecycleRole,
-): readonly ArtifactRef[] =>
-  ids
-    .map((id) => getArtifact(runtime, id))
-    .filter((artifact) => artifact.role === role);
+  workItem: WorkItem,
+  owner: PreSignoffStage,
+  repairBytes?: ReadonlyMap<ArtifactRefId, Uint8Array>,
+) => {
+  const decisions = loadWorkItemDecisions(runtime.database, workItem.id);
+  const receipt = latestStageAuthorityDecision(workItem.id, owner, decisions);
+  if (receipt?.event.tag !== "READINESS_REPAIR_RECORDED") return null;
+  const artifacts = listArtifacts(runtime, workItem.id);
+  const selected = readinessRepairReceiptArtifact(workItem, owner, decisions, artifacts);
+  if (receipt.sourceRevisionId === workItem.sourceRevisionId && !selected)
+    throw new Error("repair receipt does not identify its persisted output");
+  if (!selected || (!repairBytes?.has(selected.id) && !currentArtifactBytesMatch(runtime, workItem, selected)))
+    throw staleAuthorityFailure(owner, "repair receipt no longer matches its source or output");
+  return repairReceiptProof(runtime, receipt, selected);
+};
 
-const latestRunCandidateArtifacts = (
+export const linkedR3OutputArtifact = (
   runtime: CoordinatorRuntime,
-  workItemId: WorkItemId,
-  role: LifecycleRole,
-): readonly ArtifactRef[] => {
-  const runs = listRuns(runtime, workItemId)
-    .filter((run) => run.role === "STAGE" && run.stage === role)
-    .reverse();
-  const latest = runs[0];
-  if (latest !== undefined) {
-    const events = listRunEvents(runtime, latest.id);
-
-    const conformance = events.findLast((event) =>
-      event.event.tag === "CONFORMANCE_PASSED" &&
-      event.event.stage === role
+  workItem: WorkItem,
+  run: Run,
+): ArtifactRef | null => {
+  if (run.workItemId !== workItem.id || run.stage !== "R3" || run.role !== "STAGE") {
+    throw new TypeError("R3 output selection has a foreign Run");
+  }
+  const chain = stageContinuationChain(runtime, run);
+  for (const member of [...chain].reverse()) {
+    const events = listRunEvents(runtime, member.id).filter(
+      (event) => member.endedAt === null || event.occurredAt <= member.endedAt,
     );
-    if (conformance?.event.tag === "CONFORMANCE_PASSED") {
-      const artifacts = artifactsForIds(
-        runtime,
-        conformance.event.outputArtifactRefIds,
-        role,
-      );
-      if (artifacts.length > 0) return artifacts;
-    }
-
-    const completion = events.findLast((event) =>
-      event.event.tag === "STAGE_COMPLETED" &&
-      event.event.completion.stage === role
-    );
-    if (completion?.event.tag === "STAGE_COMPLETED") {
-      const artifacts = artifactsForIds(
-        runtime,
-        completion.event.artifactRefIds,
-        role,
-      );
-      if (artifacts.length > 0) return artifacts;
-    }
-
-    const adopted = events
-      .filter((event) =>
-        event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
-        event.event.disposition === "ADOPTED" &&
-        event.event.adoptedArtifactRefId !== null
+    for (const event of [...events].reverse()) {
+      const disposition = event.event;
+      if (
+        disposition.tag !== "ARTIFACT_PROPOSAL_DISPOSITIONED" ||
+        disposition.disposition !== "ADOPTED" ||
+        disposition.adoptedArtifactRefId === null
       )
-      .flatMap((event) =>
-        event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
-        event.event.adoptedArtifactRefId !== null
-          ? [event.event.adoptedArtifactRefId]
-          : [])
-      .map((id) => getArtifact(runtime, id))
-      .filter((artifact) => artifact.role === role);
-    if (adopted.length > 0) return deduplicateArtifacts(adopted);
-  }
+        continue;
+      const artifact = getArtifact(runtime, disposition.adoptedArtifactRefId);
+      if (artifact.workItemId !== workItem.id) throw new TypeError("R3 adopted artifact belongs to another WorkItem");
 
-  for (const run of runs) {
-    const conformance = listRunEvents(runtime, run.id)
-      .findLast((event) =>
-        event.event.tag === "CONFORMANCE_PASSED" &&
-        event.event.stage === role
-      );
-    if (conformance?.event.tag !== "CONFORMANCE_PASSED") continue;
-    const artifacts = artifactsForIds(
-      runtime,
-      conformance.event.outputArtifactRefIds,
-      role,
-    );
-    if (artifacts.length > 0) return artifacts;
+      if (artifact.role !== "R3") continue;
+      const proposal = events.find((candidate) => candidate.id === disposition.proposalEventId);
+      if (
+        proposal?.event.tag !== "ARTIFACT_PROPOSAL_CREATED" ||
+        proposal.runId !== member.id ||
+        proposal.sequence >= event.sequence ||
+        proposal.event.role !== "R3" ||
+        proposal.event.target.kind !== "LIFECYCLE" ||
+        proposal.event.target.candidateRevisionId !== artifact.id
+      ) {
+        throw new TypeError("R3 adoption does not identify its exact proposed output");
+      }
+      return currentArtifactBytesMatch(runtime, workItem, artifact) ? artifact : null;
+    }
   }
-  return [];
+  return null;
 };
 
 export const currentStageCompletionArtifacts = (
@@ -446,19 +567,133 @@ export const currentStageCompletionArtifacts = (
   workItem: WorkItem,
   stage: PreSignoffStage,
 ): readonly ArtifactRef[] => {
-  const candidates = latestRunCandidateArtifacts(runtime, workItem.id, stage);
-  return deduplicateArtifacts(
-    candidates.flatMap((candidate) => {
-      if (!candidate.repositoryPath.endsWith(".md")) return [];
-      const current = persistedCurrentArtifactSnapshot(
-        runtime,
-        workItem,
-        candidate,
-      );
-      return current === null ? [] : [current];
-    }),
-  );
+  const stageRuns = listRuns(runtime, workItem.id).filter((run) => run.role === "STAGE" && run.stage === stage);
+  const active = stageRuns.findLast((run) => run.status === "RUNNING" || run.status === "WAITING_FOR_INPUT");
+  // Every accepted conformance, including R3, is bound to the exact ArtifactRef
+  // selected by the human decision, never an unrelated prior adoption.
+  const start =
+    active === undefined
+      ? null
+      : listRunEvents(runtime, active.id).find((event) => event.event.tag === "STAGE_STARTED");
+  if (
+    active !== undefined &&
+    start?.event.tag === "STAGE_STARTED" &&
+    "acceptedDecisionEventId" in start.event &&
+    typeof start.event.acceptedDecisionEventId === "string"
+  ) {
+    const artifactId = acceptedStageConformanceArtifactRefId(runtime, active);
+    const entitled = getArtifact(runtime, artifactId);
+    if (entitled.workItemId !== workItem.id || entitled.role !== stage || "repositoryPath" in entitled)
+      throw new TypeError("accepted conformance output has foreign or partial identity");
+    return currentArtifactBytesMatch(runtime, workItem, entitled) ? [entitled] : [];
+  }
+  if (stage === "R3") {
+    if (active === undefined) return [];
+    const predecessor = stageRuns.filter((run) => run.attempt === active.attempt - 1).at(-1) ?? null;
+    for (const candidate of [active, predecessor]) {
+      if (candidate === null) continue;
+      const artifact = linkedR3OutputArtifact(runtime, workItem, candidate);
+      if (artifact !== null) return [artifact];
+    }
+    return [];
+  }
+  const current = selectedLifecycleRevision(runtime.database, workItem.id, stage);
+  return current ? [current.ref] : [];
 };
+
+// An R2 registration seals the same R1 bytes against the prospective
+// manifest. Its accepted dependency, not the old R1 receipt alone, proves
+// the new immutable reference. No other input may change.
+export const registeredResearch = (
+  runtime: CoordinatorRuntime,
+  prior: ArtifactRef,
+  requirements: ArtifactRef,
+  registration: Registration,
+) => {
+  const dependencies = (id: ArtifactRefId) =>
+    readLifecycleRevision(runtime.database, id).dependencies.map((dependency) => getArtifact(runtime, dependency));
+  const next = dependencies(requirements.id).find((ref) => ref.role === "R1");
+  if (
+    prior.role !== "R1" ||
+    requirements.role !== "R2" ||
+    requirements.workItemId !== prior.workItemId ||
+    !next ||
+    "repositoryPath" in next ||
+    next.workItemId !== prior.workItemId ||
+    next.sha256 !== prior.sha256 ||
+    readLifecycleRevision(runtime.database, next.id).baseArtifactRefId !== prior.id
+  )
+    throw new TypeError("Registration does not bind the accepted research");
+  const before = dependencies(prior.id);
+  const changes = changedApprovalMaterial(before, dependencies(next.id));
+  if (
+    changes.length !== 1 ||
+    changes[0].role !== "PROJECT_MANIFEST" ||
+    before.find((ref) => ref.role === "PROJECT_MANIFEST")?.sha256 !== registration.baseSha256 ||
+    changes[0].sha256 !== registration.postimageSha256
+  )
+    throw new TypeError("Registration changed unrelated research inputs");
+  return next;
+};
+
+// A fresh review may inspect the unchanged published document against a new
+// request. Never carry forward the old decision as evidence for that request.
+const publishedDocument = (
+  runtime: CoordinatorRuntime,
+  workItem: WorkItem,
+  stage: PreSignoffStage,
+  selection: "CURRENT" | "REVIEW_PRIOR_SOURCE",
+  bases?: ReadonlyMap<ArtifactRefId, Uint8Array>,
+): ArtifactRef | null => {
+  const decisions = loadWorkItemDecisions(runtime.database, workItem.id);
+  const receipt = latestStageAuthorityDecision(workItem.id, stage, decisions);
+  if (!receipt) return null;
+  if (selection === "REVIEW_PRIOR_SOURCE") {
+    if (workItem.stage !== "R3" || stage === "R3" || receipt.sourceRevisionId === workItem.sourceRevisionId)
+      return null;
+  } else {
+    if (receipt.event.tag === "READINESS_REPAIR_RECORDED")
+      return repairCompletionForOwner(runtime, workItem, stage, bases)?.artifact ?? null;
+    if (receipt.sourceRevisionId !== workItem.sourceRevisionId) return null;
+  }
+  if (receipt.event.tag !== "STAGE_DECISION_RECORDED" || receipt.event.decision.tag !== "ACCEPT") return null;
+  const target = receipt.event.decision.target;
+  const events =
+    target.tag === "PROPOSAL" ? listRunEvents(runtime, getRunEvent(runtime, target.proposalEventId).runId) : [];
+  const artifacts = listArtifacts(runtime, workItem.id);
+  const output = publishedStageOutput(workItem.id, stage, receipt, events, artifacts);
+  if (!output) return null;
+  if (currentArtifactBytesMatch(runtime, workItem, output)) return output;
+  if (stage !== "R1") return null;
+  // A later Return to R2 reopens requirements, not the accepted R1.
+  // Follow settled registration receipts from this R1 decision only.
+  let research = output;
+  for (const accepted of decisions.slice(decisions.indexOf(receipt) + 1)) {
+    if (
+      accepted.sourceRevisionId !== receipt.sourceRevisionId ||
+      accepted.event.tag !== "STAGE_DECISION_RECORDED" ||
+      accepted.event.owningStage !== "R2"
+    )
+      continue;
+    const { decision } = accepted.event;
+    if (decision.tag !== "ACCEPT" || decision.target.tag !== "PROPOSAL") continue;
+    const proposal = getRunEvent(runtime, decision.target.proposalEventId);
+    if (proposal.event.tag !== "ARTIFACT_PROPOSAL_CREATED" || !proposal.event.registration) continue;
+    const history = listRunEvents(runtime, proposal.runId);
+    const requirements = publishedStageOutput(workItem.id, "R2", accepted, history, artifacts);
+    if (requirements) research = registeredResearch(runtime, research, requirements, proposal.event.registration);
+  }
+  return currentArtifactBytesMatch(runtime, workItem, research) ? research : null;
+};
+
+/** The human receipt selects the stage output; publication must have finished
+ * before that output can enter a downstream context or signed package. */
+export const humanAcceptedStageArtifact = (
+  runtime: CoordinatorRuntime,
+  workItem: WorkItem,
+  stage: PreSignoffStage,
+  repairBytes?: ReadonlyMap<ArtifactRefId, Uint8Array>,
+): ArtifactRef | null => publishedDocument(runtime, workItem, stage, "CURRENT", repairBytes);
 
 export const currentStageDraftArtifacts = async (
   runtime: CoordinatorRuntime,
@@ -466,38 +701,8 @@ export const currentStageDraftArtifacts = async (
   stage: PreSignoffStage,
 ): Promise<readonly ArtifactRef[]> => {
   if (stage === "R3") return [];
-  const candidates = latestRunCandidateArtifacts(runtime, workItem.id, stage);
-  const semantic = new Map<string, ArtifactRef>();
-  for (const candidate of candidates) {
-    if (
-      !candidate.repositoryPath.endsWith(".md") ||
-      currentArtifactBytesMatch(workItem, candidate)
-    ) {
-      continue;
-    }
-    const key = canonicalJson([
-      candidate.repositoryPath,
-      candidate.role,
-      candidate.authorityLayer,
-    ]);
-    semantic.set(key, candidate);
-  }
-
-  const drafts: ArtifactRef[] = [];
-  for (const candidate of semantic.values()) {
-    try {
-      drafts.push(await currentFileArtifact(
-        runtime,
-        workItem,
-        candidate.repositoryPath,
-        candidate.role,
-        candidate.authorityLayer,
-      ));
-    } catch {
-      // Missing/non-regular historical outputs have no current draft to review.
-    }
-  }
-  return deduplicateArtifacts(drafts);
+  const head = selectedLifecycleRevision(runtime.database, workItem.id, stage);
+  return head ? [head.ref] : [];
 };
 
 export const currentLifecycleArtifacts = async (
@@ -505,45 +710,212 @@ export const currentLifecycleArtifacts = async (
   workItemId: WorkItemId,
 ): Promise<readonly ArtifactRef[]> => {
   const workItem = getWorkItem(runtime, workItemId);
-  const current: ArtifactRef[] = [];
+  requireRepositorySourceAvailable(runtime, workItem.repositoryRoot);
+  return lifecycleRoleOrder.flatMap((role) => {
+    const head = selectedLifecycleRevision(runtime.database, workItemId, role);
+    return head ? [head.ref] : [];
+  });
+};
 
-  const persisted = listArtifacts(runtime, workItemId);
-  for (const role of lifecycleRoleOrder) {
-    const semantic = new Map<string, ArtifactRef>();
-    for (const candidate of persisted) {
-      if (
-        candidate.role !== role ||
-        !candidate.repositoryPath.endsWith(".md")
-      ) {
-        continue;
-      }
-      const key = canonicalJson([
-        candidate.repositoryPath,
-        candidate.role,
-        candidate.authorityLayer,
-      ]);
-      const snapshot = persistedCurrentArtifactSnapshot(
+export const currentProducingStageArtifact = async (
+  runtime: CoordinatorRuntime,
+  workItem: WorkItem,
+  stage: PreSignoffStage,
+): Promise<ArtifactRef | null> => selectedLifecycleRevision(runtime.database, workItem.id, stage)?.ref ?? null;
+
+// One evaluation-local memo and Order catalog eliminate repeated recursive
+// authority derivation. No fact, artifact or result is reused across commands.
+const resolveStageContextStateWithMemo = async (
+  runtime: CoordinatorRuntime,
+  workItem: WorkItem,
+  stage: PreSignoffStage,
+  materializeArtifacts: boolean,
+  memo: Map<PreSignoffStage, StageConformanceResolution>,
+  catalog: OrderAuthorityCatalog,
+  producingOutput?: ArtifactRef | null,
+  retainRepairSources = false,
+  repairBytes?: ReadonlyMap<ArtifactRefId, Uint8Array>,
+  committedReads = new Map<string, Uint8Array | null>(),
+  reviewing = false,
+  files?: ReadonlyMap<string, Uint8Array>,
+): Promise<StageContextResolution> => {
+  const validated = await revalidateWorkItemSource(runtime, workItem.id);
+  workItem = validated.workItem;
+  const source = validated.source;
+  const manifestBytes = files?.get("pontivus-order.toml");
+  const [manifest, authority] = await resolveCurrentStageAuthority(
+    workItem,
+    stage,
+    catalog,
+    manifestBytes
+      ? parseProjectManifestText(new TextDecoder("utf-8", { fatal: true }).decode(manifestBytes))
+      : undefined,
+  );
+  const currentProjectManifestSha256 = manifestBytes
+    ? sha256(manifestBytes)
+    : readProjectManifestSnapshot(workItem.repositoryRoot).sha256;
+  const priorOutputs: ArtifactRef[] = [];
+  const upstreamConformance: StageUpstreamConformance[] = [];
+  let changedMaterial: readonly ArtifactRef[] | undefined;
+  let staleStage: PreSignoffStage | null = null;
+  for (const priorStage of priorStagesForStage(stage)) {
+    const cached = memo.get(priorStage);
+    const conformance =
+      cached ??
+      (await resolveStageConformanceStateWithMemo(
         runtime,
         workItem,
-        candidate,
-      );
-      if (snapshot !== null) semantic.set(key, snapshot);
+        priorStage,
+        materializeArtifacts,
+        memo,
+        catalog,
+        repairBytes,
+        committedReads,
+        reviewing,
+        // An R2 registration is proposed against the accepted R1 context.
+        // It cannot retroactively become a dependency of that revision.
+        stage === "R2" && priorStage === "R1" && producingOutput && !reviewing ? undefined : files,
+      ));
+    if (cached === undefined) memo.set(priorStage, conformance);
+    if (conformance.staleStage !== null) {
+      changedMaterial = conformance.changedMaterial;
+      staleStage = conformance.staleStage;
+      break;
     }
-    current.push(...semantic.values());
+    priorOutputs.push(...conformance.outputs);
+    if (stage === "R3" && conformance.admission !== undefined) {
+      const run = getRun(runtime, conformance.admission.runId);
+      const selected = conformance.admission;
+      const event = listRunEvents(runtime, run.id).findLast(
+        ({ event }) =>
+          event.tag === "CONFORMANCE_PASSED" &&
+          event.stage === selected.stage &&
+          event.contextHash === selected.contextHash &&
+          canonicalJson(event.outputArtifactRefIds) === canonicalJson(selected.outputArtifactRefIds),
+      );
+      const feedback = event === undefined ? [] : readStageConformanceFeedback(runtime, run, event);
+      if (feedback === null) {
+        throw new TypeError("current upstream conformance lacks exact captured input and rationale evidence");
+      }
+      upstreamConformance.push({ ...conformance.admission, feedback });
+    }
   }
 
-  const roleRank = new Map(
-    lifecycleRoleOrder.map((role, index) => [role, index] as const),
+  const artifacts: ArtifactRef[] = [];
+  const applicable = await applicableAuthorityPaths(
+    runtime,
+    workItem,
+    stage,
+    manifest,
+    authority,
+    catalog,
+    priorOutputs,
+    producingOutput === undefined ? await currentProducingStageArtifact(runtime, workItem, stage) : producingOutput,
+    producingOutput !== undefined && producingOutput !== null,
+    repairBytes,
   );
-  return [...deduplicateArtifacts(current)].sort((left, right) => {
-    const leftRank = roleRank.get(left.role as LifecycleRole) ?? 99;
-    const rightRank = roleRank.get(right.role as LifecycleRole) ?? 99;
-    if (leftRank !== rightRank) return leftRank - rightRank;
-    if (left.repositoryPath !== right.repositoryPath) {
-      return left.repositoryPath < right.repositoryPath ? -1 : 1;
+  const materialAuthority = projectAuthorityForSources(
+    authority,
+    applicable.resolved.map((entry) => entry.path),
+  );
+  const baseline = await resolveHeadCommit(workItem.repositoryRoot);
+  const resolveCurrentArtifact = (
+    path: RepositoryPath,
+    role: ArtifactRef["role"],
+    authorityLayer: ExternalArtifactRef["authorityLayer"],
+  ): Promise<ArtifactRef> => {
+    const overlay = files?.get(path);
+    return overlay
+      ? inspectCurrentFileArtifact(workItem, path, role, authorityLayer, committedReads, baseline, overlay)
+      : currentFileArtifact(
+          runtime,
+          workItem,
+          path,
+          role,
+          authorityLayer,
+          materializeArtifacts,
+          committedReads,
+          baseline,
+        );
+  };
+  for (const entry of applicable.resolved) {
+    const artifact = await resolveCurrentArtifact(entry.path, "GOVERNANCE", entry.authorityLayer);
+    if (
+      entry.authorityLayer === "P3" &&
+      authority.p3Declarations.find(({ source }) => source === entry.path)?.sha256 !== artifact.sha256
+    )
+      throw new TypeError("Selected P3 source changed during resolution: " + entry.path);
+    artifacts.push(artifact);
+  }
+  for (const path of applicable.concernOnly) {
+    artifacts.push(await resolveCurrentArtifact(path, "GOVERNANCE", null));
+  }
+  const bytesByPath = new Map<RepositoryPath, Uint8Array>();
+  for (const ref of applicable.orderRefs) {
+    const entry = catalog.entries.find((value) => value.orderSource.ref === ref);
+    if (entry === undefined) throw new TypeError(`Order catalog reference is absent: ${ref}`);
+    let bytes = bytesByPath.get(entry.repositoryPath);
+    if (bytes === undefined) {
+      bytes = await readCurrentOrderAuthoritySource(catalog, entry.repositoryPath);
+      bytesByPath.set(entry.repositoryPath, bytes);
     }
-    return left.id < right.id ? -1 : left.id > right.id ? 1 : 0;
-  });
+    const artifact = ExternalArtifactRefSchema.parse({
+      id: newArtifactRefId(),
+      workItemId: workItem.id,
+      repositoryPath: entry.repositoryPath,
+      role: "GOVERNANCE",
+      authorityLayer: entry.authorityLayer,
+      sha256: entry.sha256,
+      gitCommit: catalog.gitCommit,
+      orderSource: applicableOrderSource(entry, authority.inheritedDefaultRuleIds),
+    });
+    if (materializeArtifacts || retainRepairSources)
+      retainOrderAuthority(runtime.stateRoot, runtime.config.repositoryRoots, artifact, bytes);
+    else verifyOrderAuthorityBytes(artifact, bytes);
+    if (materializeArtifacts) {
+      const { id: _, ...snapshot } = artifact;
+      const existing = findArtifactSnapshot(runtime.database, snapshot);
+      if (existing !== null) {
+        artifacts.push(existing);
+        continue;
+      }
+      storeArtifact(runtime.database, artifact);
+    }
+    artifacts.push(artifact);
+  }
+
+  artifacts.push(
+    await resolveCurrentArtifact(normalizeRepositoryPath("pontivus-order.toml"), "PROJECT_MANIFEST", null),
+  );
+
+  if (stage === "PLAN" || stage === "R3") {
+    const paths = new Set<RepositoryPath>();
+    for (const patterns of [
+      ...Object.values(manifest.verification).map((gate) => gate.materialRefs),
+      applicable.operationPatterns,
+    ]) {
+      for (const path of await expandRepositoryPatterns(workItem.repositoryRoot, patterns)) paths.add(path);
+    }
+    for (const path of paths) artifacts.push(await resolveCurrentArtifact(path, "VERIFICATION_MATERIAL", null));
+  }
+
+  if ((await resolveHeadCommit(workItem.repositoryRoot)) !== baseline)
+    throw new TypeError("repository HEAD changed during stage material observation");
+  artifacts.push(source.artifactRef, ...priorOutputs);
+  return {
+    context: resolvedContext(
+      workItem,
+      source,
+      stage,
+      materialAuthority,
+      artifacts,
+      stage === "R3" ? upstreamConformance : [],
+      currentProjectManifestSha256,
+    ),
+    staleStage,
+    revalidateIds: [...memo.values()].flatMap((x) => x.revalidateIds ?? []),
+    changedMaterial,
+  };
 };
 
 export const resolveStageContextState = async (
@@ -551,87 +923,431 @@ export const resolveStageContextState = async (
   workItem: WorkItem,
   stage: PreSignoffStage,
   materializeArtifacts = true,
+  producingOutput?: ArtifactRef | null,
 ): Promise<StageContextResolution> => {
-  const validated = await revalidateWorkItemSource(runtime, workItem.id);
-  workItem = validated.workItem;
-  const source = validated.source;
-  const [manifest, authority] = await resolveCurrentStageAuthority(workItem, stage);
-  const resolveCurrentArtifact = (
-    path: RepositoryPath,
-    role: ArtifactRef["role"],
-    authorityLayer: ArtifactRef["authorityLayer"],
-  ): Promise<ArtifactRef> =>
-    materializeArtifacts
-      ? currentFileArtifact(runtime, workItem, path, role, authorityLayer)
-      : inspectCurrentFileArtifact(workItem, path, role, authorityLayer);
-  const artifacts: ArtifactRef[] = [];
-  for (const layer of authority.layers) {
-    for (const path of layer.sources) {
-      artifacts.push(
-        await resolveCurrentArtifact(
-          path,
-          "GOVERNANCE",
-          authorityLayerForManifestLayer(layer.layer),
-        ),
-      );
-    }
-  }
-
-  artifacts.push(
-    await resolveCurrentArtifact(
-      normalizeRepositoryPath("pontivus-order.toml"),
-      "PROJECT_MANIFEST",
-      null,
-    ),
+  const catalog = await readCurrentOrderAuthorityCatalog();
+  return resolveStageContextStateWithMemo(
+    runtime,
+    workItem,
+    stage,
+    materializeArtifacts,
+    new Map(),
+    catalog,
+    producingOutput,
+    false,
+    undefined,
+    undefined,
+    stage === "R3" && workItem.stage === "R3",
   );
+};
 
-  for (const path of await resolveConcernAuthoritySources(
-    workItem.repositoryRoot,
-    manifest,
-    workItem.concernIds,
-  )) {
-    artifacts.push(
-      await resolveCurrentArtifact(path, "GOVERNANCE", null),
-    );
+// Resolve all downstream contexts over the same prospective snapshots, before
+// any file mutation and again at readback. No speculative SQL rows.
+export const repairContexts = async (
+  runtime: CoordinatorRuntime,
+  item: WorkItem,
+  run: Run,
+  edits: readonly ReadinessEdit[],
+  outputs: readonly ArtifactRef[],
+  bases: ReadonlyMap<ArtifactRefId, Uint8Array>,
+  retain: boolean,
+  registration?: import("../core/contracts").Registration,
+) => {
+  const previous = new Map<string, Uint8Array>();
+  const proposed = new Map<string, Uint8Array>();
+  if (registration) {
+    previous.set("pontivus-order.toml", new TextEncoder().encode(registration.baseContent));
+    proposed.set("pontivus-order.toml", new TextEncoder().encode(registration.content));
   }
+  const catalog = await readCurrentOrderAuthorityCatalog();
+  const previousStages = new Map<PreSignoffStage, StageConformanceResolution>();
+  const original = await resolveStageContextStateWithMemo(
+    runtime,
+    item,
+    "R3",
+    false,
+    previousStages,
+    catalog,
+    undefined,
+    false,
+    bases,
+    undefined,
+    true,
+    previous,
+  );
+  if (original.staleStage || original.context.contextHash !== run.contextHash)
+    throw new TypeError("reviewed authority changed");
 
-  if (stage === "PLAN" || stage === "R3") {
-    for (const gate of Object.values(manifest.verification)) {
-      for (const path of await expandRepositoryPatterns(
-        workItem.repositoryRoot,
-        gate.materialRefs,
-      )) {
-        artifacts.push(
-          await resolveCurrentArtifact(
-            path,
-            "VERIFICATION_MATERIAL",
-            null,
-          ),
-        );
+  const memo = new Map<PreSignoffStage, StageConformanceResolution>();
+  const bytes = new Map<ArtifactRefId, Uint8Array>();
+  const contexts = new Map<ArtifactRefId, ResolvedContext>();
+  for (const owner of ["R1", "R2", "DESIGN", "PLAN"] as const) {
+    const prior = original.context.artifacts.find((a) => a.role === owner && !("repositoryPath" in a));
+    if (!prior) throw new TypeError("missing upstream document " + owner);
+    const index = edits.findIndex((edit) => edit.owner === owner);
+    const edit = edits[index];
+    const output = edit ? outputs[index] : prior;
+    if (edit) {
+      if (
+        edit.baseArtifactRefId !== prior.id ||
+        edit.postimageArtifactRefId !== output.id ||
+        output.workItemId !== item.id ||
+        output.role !== owner ||
+        (output.sha256 === prior.sha256) !== !!edit.revalidate
+      )
+        throw new TypeError("reviewed base changed");
+      bytes.set(output.id, readLifecycleBytes(runtime.database, output));
+    } else if (!currentArtifactBytesMatch(runtime, item, prior)) throw new TypeError("unchanged dependent drifted");
+    const state = await resolveStageContextStateWithMemo(
+      runtime,
+      item,
+      owner,
+      false,
+      memo,
+      catalog,
+      output,
+      retain && !!edit,
+      bytes,
+      undefined,
+      false,
+      proposed,
+    );
+    if (state.staleStage) throw staleAuthorityFailure(state.staleStage, "stale findings material");
+    if (!edit || edit.revalidate) {
+      const before = previousStages.get(owner);
+      if (!before) throw new TypeError("missing prior dependency context for " + owner);
+      const changed =
+        before.context.contextHash !== state.context.contextHash || before.revalidateIds?.includes(prior.id) === true;
+      if (changed !== !!edit?.revalidate) {
+        throw new TypeError("dependent revalidation mismatch for " + owner);
       }
     }
+    const sealed = loadArtifactDependencyEdgesForOwners(runtime.database, [output.id]).map(([, id]) =>
+      getArtifact(runtime, id),
+    );
+    if (changedApprovalMaterial(sealed, state.context.artifacts).length)
+      throw new TypeError("Prospective correction dependencies changed for " + owner);
+    contexts.set(output.id, state.context);
+    memo.set(owner, { context: state.context, outputs: [output], staleStage: null });
   }
+  return { contexts, plan: memo.get("PLAN")!.outputs[0] };
+};
 
-  for (const priorStage of priorStagesForStage(stage)) {
-    const conformance = await resolveStageConformanceState(
+// Retain immutable sources before SQL. A reviewed proposal supplies its
+// verified postimage until publication. Settled outputs are read from disk.
+export const prepareOutputContext = async (
+  runtime: CoordinatorRuntime,
+  item: WorkItem,
+  owner: PreSignoffStage,
+  output: ArtifactRef,
+  postimage?: Uint8Array,
+  retainSources = true,
+  registration?: Registration,
+) => {
+  const resolve = async (retain: boolean) =>
+    resolveStageContextStateWithMemo(
+      runtime,
+      item,
+      owner,
+      false,
+      new Map(),
+      await readCurrentOrderAuthorityCatalog(),
+      output,
+      retain,
+      postimage && new Map([[output.id, postimage]]),
+      undefined,
+      false,
+      registration && new Map([["pontivus-order.toml", new TextEncoder().encode(registration.content)]]),
+    );
+  const prepared = await resolve(retainSources);
+  if (prepared.staleStage !== null) throw staleAuthorityFailure(prepared.staleStage, "output dependency is stale");
+  const current = await resolve(false);
+  const selected = (context: ResolvedContext) => context.artifacts.filter((ref) => !("repositoryPath" in ref));
+  if (
+    current.staleStage !== null ||
+    current.context.contextHash !== prepared.context.contextHash ||
+    canonicalJson(selected(current.context)) !== canonicalJson(selected(prepared.context))
+  )
+    throw new TypeError("output material changed during authority preparation");
+  return current.context;
+};
+
+export const storeOutputDependencies = (
+  runtime: CoordinatorRuntime,
+  item: WorkItem,
+  output: ArtifactRef,
+  context: ResolvedContext,
+  registration?: Registration,
+): ArtifactRefId[] => {
+  if (item.id !== output.workItemId) throw new TypeError("Foreign output");
+  return context.artifacts.map((ref) => {
+    if (!("repositoryPath" in ref)) {
+      if (!currentArtifactBytesMatch(runtime, item, ref)) throw new TypeError("Stale lifecycle input");
+      return ref.id;
+    }
+    if (ref.orderSource !== undefined) readRetainedOrderAuthority(runtime.stateRoot, ref);
+    else if (registration && ref.role === "PROJECT_MANIFEST") {
+      if (
+        ref.sha256 !== registration.postimageSha256 ||
+        sha256(readWorkingTreeFile(item.repositoryRoot, ref.repositoryPath)) !== registration.baseSha256
+      )
+        throw new TypeError("Manifest changed before registration");
+    } else if (sha256(readWorkingTreeFile(item.repositoryRoot, ref.repositoryPath)) !== ref.sha256)
+      throw new TypeError("output dependency bytes changed before settlement");
+    const { id: _, ...snapshot } = ref;
+    const existing = findArtifactSnapshot(runtime.database, snapshot);
+    if (existing === null) storeArtifact(runtime.database, ref);
+    return existing?.id ?? ref.id;
+  });
+};
+
+// Replay only immutable facts. Current selection and filesystem freshness are
+// separate checks, since a lost-response retry may follow another revision.
+export const repairReceiptProof = (runtime: CoordinatorRuntime, receipt: WorkItemDecision, artifact: ArtifactRef) => {
+  const event = receipt.event;
+  if (event.tag !== "READINESS_REPAIR_RECORDED") throw new TypeError("expected repair receipt");
+  const proposal = getRunEvent(runtime, event.proposalEventId);
+  const run = getRun(runtime, getRunEvent(runtime, event.consentEventId).runId);
+  const history = stageContinuationChain(runtime, run).flatMap((r) => listRunEvents(runtime, r.id));
+  const proof = repairReceiptHistory(receipt, artifact, run, history);
+  if (
+    !proof ||
+    proposal.event.tag !== "ARTIFACT_PROPOSAL_CREATED" ||
+    proposal.event.target.kind !== "LIFECYCLE" ||
+    sha256Text(canonicalJson(proposal.event)) !== event.revisionSha256 ||
+    proof.target.postimageArtifactRefId !== artifact.id ||
+    !proof.conformance.evidence[0]
+  )
+    throw new TypeError("repair receipt lacks its exact producing Run proof");
+  const bytes = readEvidenceRef(runtime, proposal.runId, proof.conformance.evidence[0]);
+  return { ...proof, bytes };
+};
+
+/** The selected Run owns the inspection link. A linked assessment can retain
+ * its member bytes on a different producer only through a proved receipt. */
+export const readReferencedEvidence = (runtime: CoordinatorRuntime, runId: RunId, relativePath: string): Uint8Array => {
+  const path = EvidencePathSchema.parse(relativePath);
+  const run = getRun(runtime, runId);
+  const decisions = loadWorkItemDecisions(runtime.database, run.workItemId);
+  let ref = evidenceRefAtPath(runtime, runId, path);
+  for (const { event } of decisions) {
+    if (event.tag !== "HISTORICAL_EVIDENCE" || event.runId !== runId) continue;
+    for (const candidate of event.evidence) {
+      if (candidate.relativePath !== path) continue;
+      if (ref && canonicalJson(ref) !== canonicalJson(candidate)) throw new TypeError("ambiguous historical evidence");
+      ref = candidate;
+    }
+  }
+  if (!ref) throw new TypeError("evidence path is not referenced by a persisted event or decision");
+  for (const { event } of listRunEvents(runtime, runId)) {
+    if (
+      event.tag !== "CONFORMANCE_PASSED" ||
+      !event.repairReceiptEventId ||
+      !event.evidence.some((member) => member.relativePath === path)
+    )
+      continue;
+    const receipt = decisions.find((decision) => decision.id === event.repairReceiptEventId);
+    const output = event.outputArtifactRefIds[0];
+    if (!receipt || !output) throw new TypeError("missing repair evidence owner");
+    const proof = repairReceiptProof(runtime, receipt, getArtifact(runtime, output));
+    if (proof.run.id !== runId || canonicalJson(proof.conformance) !== canonicalJson(event))
+      throw new TypeError("repair proof belongs to a different inspection");
+    return proof.bytes;
+  }
+  return readEvidenceRef(runtime, runId, ref);
+};
+
+const resolveStageConformanceStateWithMemo = async (
+  runtime: CoordinatorRuntime,
+  workItem: WorkItem,
+  stage: PreSignoffStage,
+  materializeArtifacts: boolean,
+  memo: Map<PreSignoffStage, StageConformanceResolution>,
+  catalog: OrderAuthorityCatalog,
+  repairBytes?: ReadonlyMap<ArtifactRefId, Uint8Array>,
+  committedReads = new Map<string, Uint8Array | null>(),
+  reviewing = false,
+  files?: ReadonlyMap<string, Uint8Array>,
+): Promise<StageConformanceResolution> => {
+  const repair = repairCompletionForOwner(runtime, workItem, stage, repairBytes);
+  const document = reviewing ? publishedDocument(runtime, workItem, stage, "REVIEW_PRIOR_SOURCE", repairBytes) : null;
+  const humanArtifact =
+    document ?? repair?.artifact ?? humanAcceptedStageArtifact(runtime, workItem, stage, repairBytes);
+  if (humanArtifact !== null) {
+    const state = await resolveStageContextStateWithMemo(
       runtime,
       workItem,
-      priorStage,
+      stage,
       materializeArtifacts,
+      memo,
+      catalog,
+      humanArtifact,
+      false,
+      repairBytes,
+      committedReads,
+      false,
+      files,
     );
-    if (conformance.staleStage !== null) {
+    if (state.staleStage !== null) return { ...state, outputs: [] };
+    if (document) return { context: state.context, outputs: [document], staleStage: null };
+    if (repair !== null) {
+      const stored = loadArtifactDependencyEdgesForOwners(runtime.database, [humanArtifact.id]).map(([, dependency]) =>
+        getArtifact(runtime, dependency),
+      );
+      if (stored.some((ref) => ref.workItemId !== workItem.id))
+        throw new Error("repair dependency belongs to another WorkItem");
+      const changedMaterial = changedApprovalMaterial(stored, state.context.artifacts);
+      if (
+        repair.conformance.contextHash !== state.context.contextHash ||
+        changedMaterial.length !== 0 ||
+        state.context.artifacts.some(
+          (ref) =>
+            lifecycleRoleOrder.some((role) => role === ref.role) && !stored.some((member) => member.id === ref.id),
+        )
+      ) {
+        // A fresh review may inspect the retained document, never inherit
+        // its stale conformance for sign-off or another workflow step.
+        if (reviewing && workItem.stage === "R3")
+          return {
+            context: state.context,
+            outputs: [humanArtifact],
+            staleStage: null,
+            revalidateIds: [humanArtifact.id],
+          };
+        return { context: state.context, outputs: [], staleStage: stage, changedMaterial };
+      }
+      for (const ref of stored)
+        if ("repositoryPath" in ref && ref.orderSource) readRetainedOrderAuthority(runtime.stateRoot, ref);
       return {
-        context: resolvedContext(workItem, source, stage, authority, artifacts),
-        staleStage: conformance.staleStage,
+        context: state.context,
+        outputs: [humanArtifact],
+        staleStage: null,
+        admission: {
+          stage,
+          runId: repair.run.id,
+          contextHash: repair.conformance.contextHash,
+          outputArtifactRefIds: [humanArtifact.id],
+          evidence: repair.conformance.evidence,
+          feedback: null,
+        },
       };
     }
-    artifacts.push(...conformance.outputs);
+    const sealed = loadArtifactDependencyEdgesForOwners(runtime.database, [humanArtifact.id]).map(([, dependency]) =>
+      getArtifact(runtime, dependency),
+    );
+    const changedMaterial = changedApprovalMaterial(sealed, state.context.artifacts);
+    if (changedMaterial.length) return { context: state.context, outputs: [], staleStage: stage, changedMaterial };
+    const run = listRuns(runtime, workItem.id)
+      .filter((candidate) => candidate.role === "STAGE" && candidate.stage === stage)
+      .at(-1);
+    return {
+      context: state.context,
+      outputs: [humanArtifact],
+      staleStage: null,
+      ...(run === undefined
+        ? {}
+        : {
+            admission: {
+              stage,
+              runId: run.id,
+              contextHash: run.contextHash,
+              outputArtifactRefIds: [humanArtifact.id],
+              evidence: [],
+              feedback: [],
+            },
+          }),
+    };
   }
+  const runs = listRuns(runtime, workItem.id);
+  const latestRun = currentStageConformanceRun(
+    workItem,
+    stage,
+    runs,
+    runs.flatMap((run) => listRunEvents(runtime, run.id)),
+  );
+  const latestEvents = latestRun === null ? [] : listRunEvents(runtime, latestRun.id);
+  const completion = latestRun === null ? null : admittedStageCompletion(workItem.id, latestRun, latestEvents);
+  const conformanceEvent =
+    latestRun === null
+      ? null
+      : (latestEvents.findLast((event) => event.event.tag === "CONFORMANCE_PASSED" && event.event.stage === stage) ??
+        null);
+  const admission =
+    completion !== null && conformanceEvent?.event.tag === "CONFORMANCE_PASSED"
+      ? {
+          stage,
+          runId: conformanceEvent.runId,
+          contextHash: conformanceEvent.event.contextHash,
+          outputArtifactRefIds: conformanceEvent.event.outputArtifactRefIds,
+          evidence: conformanceEvent.event.evidence,
+          feedback: null,
+        }
+      : undefined;
+  // A bare CONFORMANCE_PASSED event is not admitted lifecycle authority.
+  const outputs = completion === null ? [] : completion.artifactRefIds.map((id) => getArtifact(runtime, id));
 
-  return {
-    context: resolvedContext(workItem, source, stage, authority, artifacts),
-    staleStage: null,
-  };
+  const outputBytesCurrent = outputs.every(
+    (artifact) =>
+      artifact.workItemId === workItem.id &&
+      artifact.role === artifactRoleForStage(stage) &&
+      (repairBytes?.has(artifact.id) || currentArtifactBytesMatch(runtime, workItem, artifact)),
+  );
+  const exactOutput =
+    latestRun?.status === "COMPLETED" && outputs.length === 1 && outputBytesCurrent ? (outputs[0] ?? null) : null;
+
+  let state: StageContextResolution;
+  try {
+    state = await resolveStageContextStateWithMemo(
+      runtime,
+      workItem,
+      stage,
+      materializeArtifacts,
+      memo,
+      catalog,
+      exactOutput,
+      false,
+      repairBytes,
+      committedReads,
+    );
+  } catch (error) {
+    if (exactOutput === null || !(error instanceof Error && "rejectedDeclaration" in error)) throw error;
+    // Invalid declarations cannot seed a downstream stage. Re-resolve only
+    // the governing context without the rejected output and return its owner.
+    const withoutOutput = await resolveStageContextStateWithMemo(
+      runtime,
+      workItem,
+      stage,
+      materializeArtifacts,
+      memo,
+      catalog,
+      null,
+      false,
+      repairBytes,
+      committedReads,
+    );
+    return {
+      context: withoutOutput.context,
+      outputs: [],
+      staleStage: withoutOutput.staleStage ?? stage,
+      admission: undefined,
+    };
+  }
+  if (state.staleStage !== null) {
+    return { ...state, outputs: [], admission: undefined };
+  }
+  if (
+    completion === null ||
+    latestRun === null ||
+    latestRun.contextHash !== state.context.contextHash ||
+    (stage === "R1" &&
+      completion.completion.stage === "R1" &&
+      !allowedR1CompletionsForSchema(workItem.schemaId).includes(completion.completion.outcome)) ||
+    !outputBytesCurrent ||
+    exactOutput === null
+  ) {
+    return { context: state.context, outputs: [], staleStage: stage, admission: undefined };
+  }
+  return { context: state.context, outputs, staleStage: null, admission };
 };
 
 export const resolveStageConformanceState = async (
@@ -640,50 +1356,8 @@ export const resolveStageConformanceState = async (
   stage: PreSignoffStage,
   materializeArtifacts = true,
 ): Promise<StageConformanceResolution> => {
-  const state = await resolveStageContextState(
-    runtime,
-    workItem,
-    stage,
-    materializeArtifacts,
-  );
-  if (state.staleStage !== null) {
-    return { context: state.context, outputs: [], staleStage: state.staleStage };
-  }
-
-  const latestRun = [...listRuns(runtime, workItem.id)]
-    .reverse()
-    .find((run) => run.role === "STAGE" && run.stage === stage);
-  if (latestRun === undefined) {
-    return { context: state.context, outputs: [], staleStage: stage };
-  }
-
-  const conformance = listRunEvents(runtime, latestRun.id)
-    .findLast((event) =>
-      event.event.tag === "CONFORMANCE_PASSED" &&
-      event.event.stage === stage
-    );
-  if (
-    conformance === undefined ||
-    conformance.event.tag !== "CONFORMANCE_PASSED" ||
-    conformance.event.contextHash !== state.context.contextHash
-  ) {
-    return { context: state.context, outputs: [], staleStage: stage };
-  }
-
-  const outputs = conformance.event.outputArtifactRefIds.map((id) =>
-    getArtifact(runtime, id)
-  );
-  if (
-    outputs.some((artifact) =>
-      artifact.workItemId !== workItem.id ||
-      artifact.role !== artifactRoleForStage(stage) ||
-      !currentArtifactBytesMatch(workItem, artifact)
-    )
-  ) {
-    return { context: state.context, outputs: [], staleStage: stage };
-  }
-
-  return { context: state.context, outputs, staleStage: null };
+  const catalog = await readCurrentOrderAuthorityCatalog();
+  return resolveStageConformanceStateWithMemo(runtime, workItem, stage, materializeArtifacts, new Map(), catalog);
 };
 
 export const resolveStageContext = async (
@@ -693,813 +1367,7 @@ export const resolveStageContext = async (
 ): Promise<ResolvedContext> => {
   const state = await resolveStageContextState(runtime, workItem, stage);
   if (state.staleStage !== null) {
-    throw new TypeError(
-      `current upstream conformance is missing or stale: ${state.staleStage}`,
-    );
+    throw new TypeError(`current upstream conformance is missing or stale: ${state.staleStage}`);
   }
   return state.context;
 };
-
-export const dependencyClosure = (
-  runtime: CoordinatorRuntime,
-  rootId: ArtifactRefId,
-): readonly ArtifactRefId[] => {
-  const rows = loadArtifactDependencyEdges(runtime.database);
-  const dependencies = new Map<ArtifactRefId, ArtifactRefId[]>();
-  for (const [artifactRefId, dependsOnArtifactRefId] of rows) {
-    dependencies.set(artifactRefId, [
-      ...(dependencies.get(artifactRefId) ?? []),
-      dependsOnArtifactRefId,
-    ]);
-  }
-
-  const result = new Set<ArtifactRefId>();
-  const visit = (id: ArtifactRefId): void => {
-    for (const dependency of dependencies.get(id) ?? []) {
-      if (result.has(dependency)) continue;
-      result.add(dependency);
-      visit(dependency);
-    }
-  };
-  visit(rootId);
-  return [...result].sort();
-};
-
-export const approvalClosure = (
-  runtime: CoordinatorRuntime,
-  approval: Approval,
-): Readonly<{
-  plan: ArtifactRef;
-  r3: ArtifactRef;
-  material: readonly ArtifactRef[];
-}> => {
-  const plan = getArtifact(runtime, approval.planArtifactRefId);
-  const r3 = getArtifact(runtime, approval.r3ArtifactRefId);
-  const ids = dependencyClosure(runtime, r3.id);
-  if (!ids.includes(plan.id)) {
-    throw new TypeError("R3 dependency closure does not contain the signed PLAN");
-  }
-  const material = ids
-    .filter((id) => id !== plan.id && id !== r3.id)
-    .map((id) => getArtifact(runtime, id));
-  return { plan, r3, material };
-};
-
-export const verifyApprovalClosureBytes = async (
-  runtime: CoordinatorRuntime,
-  approval: Approval,
-): Promise<Readonly<{
-  plan: ArtifactRef;
-  r3: ArtifactRef;
-  material: readonly ArtifactRef[];
-}>> => {
-  const workItem = getWorkItem(runtime, approval.workItemId);
-  const closure = approvalClosure(runtime, approval);
-  for (const artifact of [closure.plan, closure.r3, ...closure.material]) {
-    if (
-      artifact.workItemId !== workItem.id ||
-      artifact.gitCommit !== approval.baselineCommit
-    ) {
-      throw new TypeError("approval closure contains artifact outside its baseline");
-    }
-    const bytes = await readCommittedFile(
-      workItem.repositoryRoot,
-      approval.baselineCommit,
-      artifact.repositoryPath,
-    );
-    if (sha256(bytes) !== artifact.sha256) {
-      throw new TypeError("approval closure bytes do not match ArtifactRef");
-    }
-  }
-  return closure;
-};
-
-export const validateTaskDefinitions = async (
-  workItem: WorkItem,
-  manifest: ProjectManifest,
-  closureArtifacts: readonly ArtifactRef[],
-  planBytes: Uint8Array,
-): Promise<ReturnType<typeof parseSignedTaskBlockFromPlan>> => {
-  await validateProjectManifestResolution(workItem.repositoryRoot, manifest);
-  const block = admitSignedTaskBlockForSchema(
-    workItem.schemaId,
-    parseSignedTaskBlockFromPlan(planBytes),
-  );
-  const materialPaths = new Set(
-    closureArtifacts.map((artifact) => artifact.repositoryPath),
-  );
-
-  for (const task of block.tasks) {
-    for (const gateId of task.gateIds) {
-      if (manifest.verification[gateId] === undefined) {
-        throw new TypeError(`signed task references unresolved gate: ${gateId}`);
-      }
-    }
-    for (const concernId of task.concernIds) {
-      if (manifest.concerns[concernId] === undefined) {
-        throw new TypeError(`signed task references unresolved concern: ${concernId}`);
-      }
-    }
-    const signedGateIds = new Set(task.gateIds);
-    for (const gateId of resolveConcernGateIds(manifest, task.concernIds)) {
-      if (!signedGateIds.has(gateId)) {
-        throw new TypeError(`signed task omits concern-required gate: ${gateId}`);
-      }
-    }
-    for (const authorityRef of [...task.acceptanceRefs, ...task.authorityRefs]) {
-      resolveAuthorityRef(manifest, authorityRef);
-    }
-    for (const path of task.changeSurface) {
-      if (!task.scope.some((pattern) => repositoryPatternMatches(pattern, path))) {
-        throw new TypeError(`changeSurface path is outside signed scope: ${path}`);
-      }
-      if (task.exclusions.some((pattern) => repositoryPatternMatches(pattern, path))) {
-        throw new TypeError(`changeSurface path is excluded: ${path}`);
-      }
-      if (materialPaths.has(path)) {
-        throw new TypeError(`changeSurface mutates signed material authority: ${path}`);
-      }
-    }
-  }
-  return block;
-};
-
-export const approvalContext = async (
-  runtime: CoordinatorRuntime,
-  approval: Approval,
-  task: ExecutionTask,
-  role: Exclude<RunRole, "STAGE">,
-): Promise<ResolvedContext> => {
-  const validated = await revalidateWorkItemSource(runtime, approval.workItemId);
-  if (validated.workItem.sourceSha256 !== approval.sourceSha256) {
-    throw new TypeError("current WorkItem source no longer matches Approval");
-  }
-  const closure = approvalClosure(runtime, approval);
-  const material = deduplicateArtifacts([closure.plan, ...closure.material]);
-  const [, authority] = await resolveCurrentStageAuthority(
-    validated.workItem,
-    "R3",
-  );
-  const contextHash = sha256Text(
-    canonicalJson({
-      stage: "EXECUTION",
-      role,
-      workItemId: approval.workItemId,
-      sourceSha256: approval.sourceSha256,
-      task,
-      resolvedAuthority: authority,
-      materialArtifacts: sortedMaterialProjection(material),
-    }),
-  );
-  return {
-    source: validated.source,
-    authority,
-    artifacts: material,
-    p1Paths: material
-      .filter((artifact) => artifact.authorityLayer === "P1")
-      .map((artifact) => artifact.repositoryPath),
-    contextHash,
-  };
-};
-
-const currentApprovalMaterialSet = async (
-  runtime: CoordinatorRuntime,
-  approval: Approval,
-): Promise<readonly ArtifactRef[]> => {
-  const workItem = getWorkItem(runtime, approval.workItemId);
-  const closure = approvalClosure(runtime, approval);
-  const signed = deduplicateArtifacts([closure.plan, closure.r3, ...closure.material]);
-  const signedManifest = signed.find(
-    (artifact) => artifact.role === "PROJECT_MANIFEST",
-  );
-  if (signedManifest === undefined) {
-    throw new TypeError("Approval closure does not contain the project manifest");
-  }
-
-  const currentManifestBytes = readWorkingTreeFile(
-    workItem.repositoryRoot,
-    signedManifest.repositoryPath,
-  );
-  if (sha256(currentManifestBytes) !== signedManifest.sha256) {
-    return [
-      await inspectCurrentFileArtifact(
-        workItem,
-        signedManifest.repositoryPath,
-        "PROJECT_MANIFEST",
-        null,
-      ),
-    ];
-  }
-
-  const [manifest, authority] = await resolveCurrentStageAuthority(workItem, "R3");
-
-  const current: ArtifactRef[] = [];
-  for (const layer of authority.layers) {
-    for (const path of layer.sources) {
-      current.push(
-        await inspectCurrentFileArtifact(
-          workItem,
-          path,
-          "GOVERNANCE",
-          authorityLayerForManifestLayer(layer.layer),
-        ),
-      );
-    }
-  }
-  current.push(
-    await inspectCurrentFileArtifact(
-      workItem,
-      normalizeRepositoryPath("pontivus-order.toml"),
-      "PROJECT_MANIFEST",
-      null,
-    ),
-  );
-  for (const path of await resolveConcernAuthoritySources(
-    workItem.repositoryRoot,
-    manifest,
-    workItem.concernIds,
-  )) {
-    current.push(
-      await inspectCurrentFileArtifact(workItem, path, "GOVERNANCE", null),
-    );
-  }
-  for (const gate of Object.values(manifest.verification)) {
-    for (const path of await expandRepositoryPatterns(
-      workItem.repositoryRoot,
-      gate.materialRefs,
-    )) {
-      current.push(
-        await inspectCurrentFileArtifact(
-          workItem,
-          path,
-          "VERIFICATION_MATERIAL",
-          null,
-        ),
-      );
-    }
-  }
-
-  for (const artifact of signed) {
-    if (
-      artifact.role === "R1" ||
-      artifact.role === "R2" ||
-      artifact.role === "DESIGN" ||
-      artifact.role === "PLAN" ||
-      artifact.role === "R3"
-    ) {
-      current.push(
-        await inspectCurrentFileArtifact(
-          workItem,
-          artifact.repositoryPath,
-          artifact.role,
-          artifact.authorityLayer,
-        ),
-      );
-    }
-  }
-
-  return deduplicateArtifacts(current);
-};
-
-const changedMaterialOwners = (
-  signed: readonly ArtifactRef[],
-  current: readonly ArtifactRef[],
-): readonly UpstreamReturnStage[] => {
-  const signedByIdentity = new Map(
-    signed.map((artifact) => [artifactSemanticIdentityKey(artifact), artifact] as const),
-  );
-  const currentByIdentity = new Map(
-    current.map((artifact) => [artifactSemanticIdentityKey(artifact), artifact] as const),
-  );
-  const identities = new Set([
-    ...signedByIdentity.keys(),
-    ...currentByIdentity.keys(),
-  ]);
-  const changedOwners: UpstreamReturnStage[] = [];
-
-  for (const identity of identities) {
-    const signedArtifact = signedByIdentity.get(identity);
-    const currentArtifact = currentByIdentity.get(identity);
-    if (
-      signedArtifact !== undefined &&
-      currentArtifact !== undefined &&
-      signedArtifact.sha256 === currentArtifact.sha256
-    ) {
-      continue;
-    }
-    const changedArtifact = currentArtifact ?? signedArtifact;
-    if (changedArtifact !== undefined) {
-      changedOwners.push(artifactReturnOwner(changedArtifact));
-    }
-  }
-
-  return [...new Set(changedOwners)];
-};
-
-export const approvalFreshness = async (
-  runtime: CoordinatorRuntime,
-  approval: Approval,
-): Promise<Readonly<{
-  fresh: boolean;
-  changedOwners: readonly UpstreamReturnStage[];
-}>> => {
-  try {
-    const source = await currentWorkItemSource(runtime, approval.workItemId);
-    if (source.sha256 !== approval.sourceSha256) {
-      return { fresh: false, changedOwners: ["R1"] };
-    }
-  } catch (error) {
-    if (isSourceBoundaryFailure(error)) {
-      return { fresh: false, changedOwners: ["R1"] };
-    }
-    throw error;
-  }
-
-  const closure = approvalClosure(runtime, approval);
-  const signed = deduplicateArtifacts([closure.plan, closure.r3, ...closure.material]);
-  const current = await currentApprovalMaterialSet(runtime, approval);
-
-  if (approvalMaterialIsFresh(signed, current)) {
-    return { fresh: true, changedOwners: [] };
-  }
-
-  return {
-    fresh: false,
-    changedOwners: changedMaterialOwners(signed, current),
-  };
-};
-
-export const approvalChangedOwners = async (
-  runtime: CoordinatorRuntime,
-  approval: Approval,
-): Promise<readonly UpstreamReturnStage[]> =>
-  (await approvalFreshness(runtime, approval)).changedOwners;
-
-export const currentMaterialFresh = async (
-  runtime: CoordinatorRuntime,
-  approval: Approval,
-): Promise<boolean> => (await approvalFreshness(runtime, approval)).fresh;
-
-export const latestR3Root = (
-  runtime: CoordinatorRuntime,
-  workItemId: WorkItemId,
-): ArtifactRef => {
-  const runs = listRuns(runtime, workItemId)
-    .filter((run) => run.stage === "R3" && run.role === "STAGE")
-    .reverse();
-  for (const run of runs) {
-    const conformance = listRunEvents(runtime, run.id)
-      .findLast((event) =>
-        event.event.tag === "CONFORMANCE_PASSED" &&
-        event.event.stage === "R3"
-      );
-    if (
-      conformance !== undefined &&
-      conformance.event.tag === "CONFORMANCE_PASSED"
-    ) {
-      const roots = conformance.event.outputArtifactRefIds
-        .map((id) => getArtifact(runtime, id))
-        .filter((artifact) => artifact.role === "R3");
-      if (roots.length !== 1) {
-        throw new TypeError("R3 conformance must own exactly one R3 root ArtifactRef");
-      }
-      const root = roots[0];
-      if (root === undefined) throw new TypeError("R3 conformance root is missing");
-      return root;
-    }
-  }
-  throw new TypeError("no conformed R3 root exists for sign-off");
-};
-
-export const rematerializeCommittedApprovalClosure = async (
-  runtime: CoordinatorRuntime,
-  workItem: WorkItem,
-  baselineCommit: GitCommit,
-  priorR3: ArtifactRef,
-): Promise<Readonly<{
-  plan: ArtifactRef;
-  r3: ArtifactRef;
-  material: readonly ArtifactRef[];
-}>> => {
-  const priorIds = [priorR3.id, ...dependencyClosure(runtime, priorR3.id)];
-  const priorArtifacts = priorIds.map((id) => getArtifact(runtime, id));
-  const priorPlans = priorArtifacts.filter((artifact) => artifact.role === "PLAN");
-  if (priorPlans.length !== 1) {
-    throw new TypeError("R3 closure must contain exactly one PLAN root");
-  }
-  const priorPlan = priorPlans[0];
-  if (priorPlan === undefined) throw new TypeError("R3 closure PLAN root is missing");
-  const idMap = new Map<ArtifactRefId, ArtifactRef>();
-
-  for (const prior of priorArtifacts) {
-    const bytes = await readCommittedFile(
-      workItem.repositoryRoot,
-      baselineCommit,
-      prior.repositoryPath,
-    );
-    const digest = sha256(bytes);
-    if (digest !== prior.sha256) {
-      throw new TypeError(
-        `committed sign-off bytes differ from conformed ArtifactRef: ${prior.repositoryPath}`,
-      );
-    }
-
-    const existing = findArtifactSnapshot(runtime.database, {
-      workItemId: workItem.id,
-      repositoryPath: prior.repositoryPath,
-      role: prior.role,
-      authorityLayer: prior.authorityLayer,
-      sha256: digest,
-      gitCommit: baselineCommit,
-    });
-    const committed = existing === null
-      ? ArtifactRefSchema.parse({
-          id: newArtifactRefId(),
-          workItemId: workItem.id,
-          repositoryPath: prior.repositoryPath,
-          role: prior.role,
-          authorityLayer: prior.authorityLayer,
-          sha256: digest,
-          gitCommit: baselineCommit,
-        })
-      : existing;
-
-    idMap.set(prior.id, committed);
-  }
-
-  const r3 = idMap.get(priorR3.id);
-  const plan = idMap.get(priorPlan.id);
-  if (r3 === undefined || plan === undefined) {
-    throw new TypeError("committed sign-off closure rematerialization failed");
-  }
-  const material = priorIds
-    .filter((id) => id !== priorPlan.id && id !== priorR3.id)
-    .map((id) => idMap.get(id))
-    .filter((artifact): artifact is ArtifactRef => artifact !== undefined);
-  return { plan, r3, material };
-};
-
-export const computeSignoffPackage = async (
-  runtime: CoordinatorRuntime,
-  workItemId: WorkItemId,
-): Promise<Readonly<{
-  baselineCommit: GitCommit;
-  packageHash: Sha256;
-  sourceSha256: Sha256;
-  plan: ArtifactRef;
-  r3: ArtifactRef;
-  material: readonly ArtifactRef[];
-  taskBlock: ReturnType<typeof parseSignedTaskBlockFromPlan>;
-  conformedR3: ArtifactRef;
-}>> => {
-  const validatedSource = await revalidateWorkItemSource(runtime, workItemId);
-  const workItem = validatedSource.workItem;
-  if (workItem.stage !== "AWAITING_SIGNOFF" || workItem.status !== "ACTIVE") {
-    throw new TypeError("WorkItem is not awaiting sign-off");
-  }
-  const currentR3 = await resolveStageConformanceState(
-    runtime,
-    workItem,
-    "R3",
-    false,
-  );
-  if (currentR3.staleStage !== null || currentR3.outputs.length !== 1) {
-    const returnTo = UpstreamReturnStageSchema.parse(
-      currentR3.staleStage ?? "R3",
-    );
-    throw staleAuthorityFailure(
-      returnTo,
-      `current R3 conformance is missing or stale: ${returnTo}`,
-    );
-  }
-  const r3Root = currentR3.outputs[0];
-  if (r3Root === undefined) throw new TypeError("current R3 root is missing");
-  const conformedClosure = deduplicateArtifacts([
-    r3Root,
-    ...dependencyClosure(runtime, r3Root.id).map((id) => getArtifact(runtime, id)),
-  ]);
-  const currentMaterial = deduplicateArtifacts([
-    ...currentR3.context.artifacts,
-    r3Root,
-  ]);
-  if (!approvalMaterialIsFresh(conformedClosure, currentMaterial)) {
-    const owner = routeApprovalStale(
-      changedMaterialOwners(conformedClosure, currentMaterial),
-    );
-    throw staleAuthorityFailure(
-      owner,
-      "R3 dependency closure does not match the current resolved material set",
-    );
-  }
-
-  const baselineCommit = await resolveHeadCommit(workItem.repositoryRoot);
-  let committedSource: Uint8Array;
-  try {
-    committedSource = await readCommittedFile(
-      workItem.repositoryRoot,
-      baselineCommit,
-      workItem.sourcePath,
-    );
-  } catch (error) {
-    throw new TypeError(
-      "WorkItem source is not committed at the selected sign-off baseline",
-      { cause: error },
-    );
-  }
-  if (sha256(committedSource) !== workItem.sourceSha256) {
-    throw new TypeError(
-      "WorkItem source bytes do not match the selected sign-off baseline",
-    );
-  }
-
-  const committedClosure = await rematerializeCommittedApprovalClosure(
-    runtime,
-    workItem,
-    baselineCommit,
-    r3Root,
-  );
-  const { plan, r3, material } = committedClosure;
-
-  for (const artifact of [plan, r3, ...material]) {
-    if (artifact.gitCommit !== baselineCommit) {
-      throw new TypeError("sign-off material is not committed at the selected baseline");
-    }
-    const bytes = await readCommittedFile(
-      workItem.repositoryRoot,
-      baselineCommit,
-      artifact.repositoryPath,
-    );
-    if (sha256(bytes) !== artifact.sha256) {
-      throw new TypeError("sign-off material bytes do not match their ArtifactRef");
-    }
-    const workingBytes = readWorkingTreeFile(
-      workItem.repositoryRoot,
-      artifact.repositoryPath,
-    );
-    if (sha256(workingBytes) !== artifact.sha256) {
-      throw new TypeError(
-        `sign-off material has uncommitted or stale working-tree bytes: ${artifact.repositoryPath}`,
-      );
-    }
-  }
-
-  const planBytes = await readCommittedFile(
-    workItem.repositoryRoot,
-    baselineCommit,
-    plan.repositoryPath,
-  );
-  const manifest = await loadValidatedProjectManifest(workItem.repositoryRoot);
-  const taskBlock = await validateTaskDefinitions(
-    workItem,
-    manifest,
-    [plan, r3, ...material],
-    planBytes,
-  );
-  const packageHash = sha256Text(
-    canonicalApprovalPackageJson({
-      workItemId: workItem.id,
-      baselineCommit,
-      sourceSha256: workItem.sourceSha256,
-      plan,
-      r3,
-      materialArtifacts: material,
-    }),
-  );
-  return {
-    baselineCommit,
-    packageHash,
-    sourceSha256: workItem.sourceSha256,
-    plan,
-    r3,
-    material,
-    taskBlock,
-    conformedR3: r3Root,
-  };
-};
-
-const persistCommittedApprovalClosure = (
-  runtime: CoordinatorRuntime,
-  priorR3: ArtifactRef,
-  committed: Readonly<{
-    plan: ArtifactRef;
-    r3: ArtifactRef;
-    material: readonly ArtifactRef[];
-  }>,
-): void => {
-  const priorIds = [priorR3.id, ...dependencyClosure(runtime, priorR3.id)];
-  const priorArtifacts = priorIds.map((id) => getArtifact(runtime, id));
-  const committedArtifacts = [
-    committed.plan,
-    committed.r3,
-    ...committed.material,
-  ];
-
-  const committedForPrior = (prior: ArtifactRef): ArtifactRef => {
-    const matches = committedArtifacts.filter((artifact) =>
-      artifact.repositoryPath === prior.repositoryPath &&
-      artifact.role === prior.role &&
-      artifact.authorityLayer === prior.authorityLayer &&
-      artifact.sha256 === prior.sha256
-    );
-    if (matches.length !== 1 || matches[0] === undefined) {
-      throw new TypeError(
-        "committed sign-off closure does not map one-to-one to conformed material",
-      );
-    }
-    return matches[0];
-  };
-
-  for (const artifact of committedArtifacts) {
-    const existing = findArtifactSnapshot(runtime.database, {
-      workItemId: artifact.workItemId,
-      repositoryPath: artifact.repositoryPath,
-      role: artifact.role,
-      authorityLayer: artifact.authorityLayer,
-      sha256: artifact.sha256,
-      gitCommit: artifact.gitCommit,
-    });
-    if (existing === null) storeArtifact(runtime.database, artifact);
-  }
-
-  for (const [ownerId, dependencyId] of loadArtifactDependencyEdgesForOwners(
-    runtime.database,
-    priorIds,
-  )) {
-    const priorOwner = priorArtifacts.find((artifact) => artifact.id === ownerId);
-    const priorDependency = priorArtifacts.find(
-      (artifact) => artifact.id === dependencyId,
-    );
-    if (priorOwner === undefined || priorDependency === undefined) {
-      throw new TypeError("conformed dependency edge references missing material");
-    }
-    storeArtifactDependency(
-      runtime.database,
-      committedForPrior(priorOwner).id,
-      committedForPrior(priorDependency).id,
-    );
-  }
-};
-
-export const signoffPackageForWorkItem = async (
-  runtime: CoordinatorRuntime,
-  workItemId: WorkItemId,
-): Promise<SignoffPackage> => {
-  const prepared = await computeSignoffPackage(runtime, workItemId);
-  return SignoffPackageSchema.parse({
-    baselineCommit: prepared.baselineCommit,
-    packageHash: prepared.packageHash,
-    sourceSha256: prepared.sourceSha256,
-    taskBlock: prepared.taskBlock,
-  });
-};
-
-const inspectStaleSignoffAuthorityOwner = async (
-  runtime: CoordinatorRuntime,
-  workItemId: WorkItemId,
-): Promise<UpstreamReturnStage | null> => {
-  try {
-    await computeSignoffPackage(runtime, workItemId);
-    return null;
-  } catch (error) {
-    const owner = staleAuthorityOwnerForFailure(error);
-    if (owner !== null) return owner;
-    throw error;
-  }
-};
-
-const reconcileWorkItemAuthorityUnlocked = async (
-  runtime: CoordinatorRuntime,
-  workItemId: WorkItemId,
-  expectedOwner: UpstreamReturnStage,
-): Promise<WorkItem> => {
-  const expected = UpstreamReturnStageSchema.parse(expectedOwner);
-  const inspectedOwner = await inspectStaleSignoffAuthorityOwner(runtime, workItemId);
-  if (inspectedOwner === null) {
-    throw new TypeError("approval authority is current; reconciliation is not required");
-  }
-  if (inspectedOwner !== expected) {
-    throw new TypeError("stale authority owner changed before reconciliation");
-  }
-
-  const recheckedOwner = await inspectStaleSignoffAuthorityOwner(runtime, workItemId);
-  if (recheckedOwner === null) {
-    throw new TypeError("approval authority became current before reconciliation");
-  }
-  if (recheckedOwner !== expected) {
-    throw new TypeError("stale authority owner changed before reconciliation commit");
-  }
-
-  return withTransaction(runtime.database, () => {
-    const current = getWorkItem(runtime, workItemId);
-    const transition = transitionWorkItem(current, {
-      tag: "RECONCILE_AUTHORITY",
-      owner: expected,
-    });
-    updateWorkItemLifecycle(runtime.database, workItemId, transition);
-    return getWorkItem(runtime, workItemId);
-  });
-};
-
-export const reconcileWorkItemAuthority = (
-  runtime: CoordinatorRuntime,
-  workItemId: WorkItemId,
-  expectedOwner: UpstreamReturnStage,
-): Promise<WorkItem> =>
-  withWorkItemOperatorMutation(
-    runtime,
-    workItemId,
-    () => reconcileWorkItemAuthorityUnlocked(runtime, workItemId, expectedOwner),
-  );
-
-const signOffWorkItemUnlocked = async (
-  runtime: CoordinatorRuntime,
-  workItemId: WorkItemId,
-  expectedPackageHash: Sha256,
-  approvedBy: string,
-): Promise<Approval> => {
-  const prepared = await computeSignoffPackage(runtime, workItemId);
-  if (prepared.packageHash !== expectedPackageHash) {
-    throw new TypeError("expectedPackageHash does not match the current sign-off package");
-  }
-  const finalBaseline = await resolveHeadCommit(
-    getWorkItem(runtime, workItemId).repositoryRoot,
-  );
-  if (finalBaseline !== prepared.baselineCommit) {
-    throw new TypeError("sign-off baseline changed before commit");
-  }
-  const block = prepared.taskBlock;
-  const approval = ApprovalSchema.parse({
-    id: newApprovalId(),
-    workItemId,
-    baselineCommit: prepared.baselineCommit,
-    packageHash: prepared.packageHash,
-    planArtifactRefId: prepared.plan.id,
-    r3ArtifactRefId: prepared.r3.id,
-    sourceSha256: prepared.sourceSha256,
-    approvedBy,
-    approvedAt: nowIsoDateTime(),
-  });
-  const taskIds = block.tasks.map(() => newExecutionTaskId());
-  const tasks = materializeExecutionTasks(approval.id, block, taskIds);
-
-  withTransaction(runtime.database, () => {
-    const current = getWorkItem(runtime, workItemId);
-    if (current.sourceSha256 !== prepared.sourceSha256) {
-      throw new TypeError("WorkItem source authority changed before sign-off commit");
-    }
-    if (
-      sha256(
-        readWorkingTreeFile(current.repositoryRoot, current.sourcePath),
-      ) !== prepared.sourceSha256
-    ) {
-      throw new TypeError("WorkItem source bytes changed before sign-off commit");
-    }
-    for (const artifact of [
-      prepared.plan,
-      prepared.r3,
-      ...prepared.material,
-    ]) {
-      if (
-        sha256(
-          readWorkingTreeFile(
-            current.repositoryRoot,
-            artifact.repositoryPath,
-          ),
-        ) !== artifact.sha256
-      ) {
-        throw new TypeError(
-          `sign-off material changed before commit: ${artifact.repositoryPath}`,
-        );
-      }
-    }
-    const transition = transitionWorkItem(current, { tag: "SIGN_OFF" });
-    persistCommittedApprovalClosure(
-      runtime,
-      prepared.conformedR3,
-      prepared,
-    );
-    storeApproval(runtime.database, approval);
-    for (const task of tasks) {
-      storeExecutionTask(runtime.database, task);
-    }
-    updateWorkItemLifecycle(runtime.database, workItemId, transition);
-  });
-  return approval;
-};
-
-export const signOffWorkItem = (
-  runtime: CoordinatorRuntime,
-  workItemId: WorkItemId,
-  expectedPackageHash: Sha256,
-  approvedBy: string,
-): Promise<Approval> =>
-  withWorkItemOperatorMutation(
-    runtime,
-    workItemId,
-    () => signOffWorkItemUnlocked(
-      runtime,
-      workItemId,
-      expectedPackageHash,
-      approvedBy,
-    ),
-  );

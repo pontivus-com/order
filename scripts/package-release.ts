@@ -1,20 +1,13 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import {
-  cpSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { installerToolsEntry } from "../src/installer/layout.ts";
+import { buildApplication } from "./build-application.ts";
 
-const git = (...args: readonly string[]): string =>
-  execFileSync("git", args, { encoding: "utf8" }).trim();
+const git = (...args: readonly string[]): string => execFileSync("git", args, { encoding: "utf8" }).trim();
 
 const packageJson = JSON.parse(readFileSync("package.json", "utf8")) as {
   version?: unknown;
@@ -49,30 +42,17 @@ const orderRoot = join(staging, "order");
 mkdirSync(orderRoot, { recursive: true });
 
 try {
-  const tracked = execFileSync("git", ["ls-files", "-z"], { encoding: "utf8" })
-    .split("\0")
-    .filter((path) => path !== "")
-    .filter((path) => !path.startsWith(".github/"))
-    .filter((path) => !path.startsWith("tests/"))
-    .filter((path) => path !== "playwright.config.ts")
-    .filter((path) => path !== "vitest.config.ts");
-
-  for (const path of tracked) {
-    const destination = join(orderRoot, path);
-    mkdirSync(dirname(destination), { recursive: true });
-    cpSync(path, destination);
-  }
-
-  cpSync("dist", join(orderRoot, "dist"), { recursive: true });
-  writeFileSync(
-    join(orderRoot, "RELEASE.json"),
-    JSON.stringify({ version, gitCommit }, null, 2) + "\n",
-  );
+  await buildApplication(resolve("."), orderRoot, gitCommit);
+  const tools = (await import(
+    pathToFileURL(join(orderRoot, installerToolsEntry)).href
+  )) as typeof import("./installer-tools.ts");
+  await tools.stageApplication(orderRoot, join(staging, "app"), gitCommit, process.execPath);
+  writeFileSync(join(orderRoot, "RELEASE.json"), `${JSON.stringify({ version, gitCommit }, null, 2)}\n`);
 
   const tarPath = join(outputRoot, "pontivus-order.tar");
   execFileSync("tar", [
     "--sort=name",
-    "--mtime=@" + commitEpoch,
+    `--mtime=@${commitEpoch}`,
     "--owner=0",
     "--group=0",
     "--numeric-owner",
@@ -84,39 +64,26 @@ try {
   ]);
   execFileSync("gzip", ["-n", "-f", tarPath]);
 
-  const generatedArchive = tarPath + ".gz";
+  const generatedArchive = `${tarPath}.gz`;
   const archive = join(outputRoot, "pontivus-order.tar.gz");
   renameSync(generatedArchive, archive);
 
-  const digest = createHash("sha256")
-    .update(readFileSync(archive))
-    .digest("hex");
-  writeFileSync(
-    join(outputRoot, "pontivus-order.tar.gz.sha256"),
-    digest + "  pontivus-order.tar.gz\n",
-  );
+  const digest = createHash("sha256").update(readFileSync(archive)).digest("hex");
+  writeFileSync(join(outputRoot, "pontivus-order.tar.gz.sha256"), `${digest}  pontivus-order.tar.gz\n`);
 
   const changelog = readFileSync("CHANGELOG.md", "utf8");
   const escapedVersion = version.replaceAll(".", "\\.");
-  const headingPattern = new RegExp(
-    "^## \\[" + escapedVersion + "\\] - [0-9]{4}-[0-9]{2}-[0-9]{2}$",
-    "m",
-  );
+  const headingPattern = new RegExp(`^## \\[${escapedVersion}\\] - [0-9]{4}-[0-9]{2}-[0-9]{2}$`, "m");
   const heading = headingPattern.exec(changelog);
   if (heading !== null && heading.index !== undefined) {
     const headingEnd = changelog.indexOf("\n", heading.index);
     const bodyStart = headingEnd === -1 ? changelog.length : headingEnd + 1;
     const nextHeading = changelog.indexOf("\n## [", bodyStart);
-    const body = changelog
-      .slice(bodyStart, nextHeading === -1 ? changelog.length : nextHeading)
-      .trim();
-    writeFileSync(
-      join(outputRoot, "release-notes.md"),
-      "# Order " + version + "\n\n" + body + "\n",
-    );
+    const body = changelog.slice(bodyStart, nextHeading === -1 ? changelog.length : nextHeading).trim();
+    writeFileSync(join(outputRoot, "release-notes.md"), `# Order ${version}\n\n${body}\n`);
   }
 
-  process.stdout.write(archive + "\n");
+  process.stdout.write(`${archive}\n`);
 } finally {
   rmSync(staging, { recursive: true, force: true });
 }

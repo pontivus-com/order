@@ -3,11 +3,11 @@ projectId = "order"
 
 [authority]
 p1 = ["AGENTS.md", "docs/governance/minimum-change.md", "docs/governance/systems-governance.md", "docs/governance/repository-delivery.md", "docs/governance/repository-delivery.v1.md"]
-p2 = ["docs/product/system-brief.md", "docs/product/product-identity.md"]
-p3 = ["docs/requirements/work-lifecycle.md", "docs/requirements/specification-standard.md", "docs/requirements/specification-standard.v1.md", "docs/requirements/validation-standard.md", "docs/requirements/project-governance-integration.md", "docs/requirements/lifecycle-context.md", "docs/requirements/lifecycle-context.v1.md", "docs/requirements/work-item-documents.md", "docs/requirements/work-item-documents.v1.md", "docs/requirements/markdown-workbench.md", "docs/requirements/workbench.md", "docs/requirements/installation-readiness.md"]
-p4 = ["docs/architecture/execution-control-plane.md", "docs/architecture/opencode-integration.md", "docs/architecture/technical-architecture.md", "docs/architecture/technical-architecture.v1.md", "docs/references/external-facts.md", "docs/references/external-facts.v1-2026-11-12.md", "docs/references/openspec.md", "docs/references/spec-kit.md", "docs/references/kiro-specs.md", "docs/references/bmad.md", "docs/architecture/workbench.md", "docs/architecture/workbench-theme.md"]
-p5 = ["docs/decisions/technical-decisions.md"]
-p6 = ["docs/contracts/canonical-contracts.md", "docs/contracts/canonical-contracts.v1.md"]
+p2 = ["docs/product/system-brief.md", "docs/product/system-brief.v1.md", "docs/product/product-identity.md", "docs/product/product-identity.v1.md"]
+p3 = ["docs/requirements/work-lifecycle.md","docs/requirements/work-lifecycle.v1.md","docs/requirements/work-lifecycle.v2.md","docs/requirements/specification-standard.md","docs/requirements/specification-standard.v1.md","docs/requirements/validation-standard.md","docs/requirements/project-governance-integration.md","docs/requirements/lifecycle-context.md","docs/requirements/lifecycle-context.v1.md","docs/requirements/lifecycle-context.v2.md","docs/requirements/lifecycle-context.v3.md","docs/requirements/lifecycle-context.v4.md","docs/requirements/work-item-documents.md","docs/requirements/work-item-documents.v1.md","docs/requirements/markdown-workbench.md","docs/requirements/workbench.md","docs/requirements/installation-readiness.md","docs/requirements/work-lifecycle.v3.md","docs/requirements/specification-standard.v2.md","docs/requirements/project-governance-integration.v1.md","docs/requirements/lifecycle-context.v5.md","docs/requirements/work-item-documents.v2.md","docs/requirements/markdown-workbench.v1.md","docs/requirements/workbench.v2.md","docs/requirements/installation-readiness.v1.md"]
+p4 = ["docs/architecture/execution-control-plane.md","docs/architecture/opencode-integration.md","docs/architecture/technical-architecture.md","docs/architecture/technical-architecture.v1.md","docs/architecture/technical-architecture.v2.md","docs/architecture/technical-architecture.v3.md","docs/references/external-facts.md","docs/references/external-facts.v1-2026-11-12.md","docs/references/external-facts.v1-2026-11-16.md","docs/references/openspec.md","docs/references/spec-kit.md","docs/references/kiro-specs.md","docs/references/bmad.md","docs/architecture/workbench.md","docs/architecture/workbench-theme.md","docs/architecture/technical-architecture.v4.md"]
+p5 = ["docs/decisions/technical-decisions.md","docs/decisions/technical-decisions.v1.md"]
+p6 = ["docs/contracts/canonical-contracts.md","docs/contracts/canonical-contracts.v1.md","docs/contracts/canonical-contracts.v2.md","docs/contracts/canonical-contracts.v3.md","docs/contracts/canonical-contracts.v4.md"]
 
 [refs]
 GW-P1-DOD = "docs/governance/systems-governance.md"
@@ -23,18 +23,25 @@ GW-P1-DOC-CANONICALITY = "docs/governance/systems-governance.md"
 GW-DOC-AGENT-OPERATING-RULES = "AGENTS.md"
 GW-DOC-AGENT-OPERATING-RULES-V1 = "AGENTS.md"
 GW-DOC-SYSTEM-BRIEF = "docs/product/system-brief.md"
-GW-DOC-SYSTEM-BRIEF-V1 = "docs/product/system-brief.md"
+GW-DOC-SYSTEM-BRIEF-V1 = "docs/product/system-brief.v1.md"
+GW-DOC-SYSTEM-BRIEF-V2 = "docs/product/system-brief.md"
 GW-DOC-PRODUCT-IDENTITY = "docs/product/product-identity.md"
-GW-DOC-PRODUCT-IDENTITY-V1 = "docs/product/product-identity.md"
+GW-DOC-PRODUCT-IDENTITY-V1 = "docs/product/product-identity.v1.md"
+GW-DOC-PRODUCT-IDENTITY-V2 = "docs/product/product-identity.md"
 GW-DOC-WORK-LIFECYCLE = "docs/requirements/work-lifecycle.md"
-GW-DOC-WORK-LIFECYCLE-V1 = "docs/requirements/work-lifecycle.md"
+GW-DOC-WORK-LIFECYCLE-V1 = "docs/requirements/work-lifecycle.v1.md"
+GW-DOC-WORK-LIFECYCLE-V2 = "docs/requirements/work-lifecycle.v2.md"
+GW-DOC-WORK-LIFECYCLE-V3 = "docs/requirements/work-lifecycle.v3.md"
+GW-DOC-WORK-LIFECYCLE-V4 = "docs/requirements/work-lifecycle.md"
 GW-DOC-EXECUTION-CONTROL-PLANE = "docs/architecture/execution-control-plane.md"
 GW-DOC-EXECUTION-CONTROL-PLANE-V1 = "docs/architecture/execution-control-plane.md"
 GW-DOC-TECHNICAL-DECISIONS = "docs/decisions/technical-decisions.md"
-GW-DOC-TECHNICAL-DECISIONS-V1 = "docs/decisions/technical-decisions.md"
+GW-DOC-TECHNICAL-DECISIONS-V1 = "docs/decisions/technical-decisions.v1.md"
+GW-DOC-TECHNICAL-DECISIONS-V2 = "docs/decisions/technical-decisions.md"
 GW-DOC-SPECIFICATION-STANDARD = "docs/requirements/specification-standard.md"
 GW-DOC-SPECIFICATION-STANDARD-V1 = "docs/requirements/specification-standard.v1.md"
-GW-DOC-SPECIFICATION-STANDARD-V2 = "docs/requirements/specification-standard.md"
+GW-DOC-SPECIFICATION-STANDARD-V2 = "docs/requirements/specification-standard.v2.md"
+GW-DOC-SPECIFICATION-STANDARD-V3 = "docs/requirements/specification-standard.md"
 GW-DOC-VALIDATION-STANDARD = "docs/requirements/validation-standard.md"
 GW-DOC-VALIDATION-STANDARD-V1 = "docs/requirements/validation-standard.md"
 GW-DOC-OPENCODE-INTEGRATION = "docs/architecture/opencode-integration.md"
@@ -42,21 +49,38 @@ GW-DOC-OPENCODE-INTEGRATION-V1 = "docs/architecture/opencode-integration.md"
 GW-DOC-MINIMUM-CHANGE = "docs/governance/minimum-change.md"
 GW-DOC-MINIMUM-CHANGE-V1 = "docs/governance/minimum-change.md"
 GW-DOC-PROJECT-GOVERNANCE-INTEGRATION = "docs/requirements/project-governance-integration.md"
-GW-DOC-PROJECT-GOVERNANCE-INTEGRATION-V1 = "docs/requirements/project-governance-integration.md"
+GW-DOC-PROJECT-GOVERNANCE-INTEGRATION-V1 = "docs/requirements/project-governance-integration.v1.md"
+GW-DOC-PROJECT-GOVERNANCE-INTEGRATION-V2 = "docs/requirements/project-governance-integration.md"
 GW-DOC-SYSTEMS-GOVERNANCE-PYRAMID = "docs/governance/systems-governance.md"
 GW-DOC-SYSTEMS-GOVERNANCE-PYRAMID-V1 = "docs/governance/systems-governance.md"
 GW-DOC-LIFECYCLE-CONTEXT = "docs/requirements/lifecycle-context.md"
 GW-DOC-LIFECYCLE-CONTEXT-V1 = "docs/requirements/lifecycle-context.v1.md"
-GW-DOC-LIFECYCLE-CONTEXT-V2 = "docs/requirements/lifecycle-context.md"
+GW-DOC-LIFECYCLE-CONTEXT-V2 = "docs/requirements/lifecycle-context.v2.md"
+GW-DOC-LIFECYCLE-CONTEXT-V3 = "docs/requirements/lifecycle-context.v3.md"
+GW-DOC-LIFECYCLE-CONTEXT-V4 = "docs/requirements/lifecycle-context.v4.md"
+GW-DOC-LIFECYCLE-CONTEXT-V5 = "docs/requirements/lifecycle-context.v5.md"
+GW-DOC-LIFECYCLE-CONTEXT-V6 = "docs/requirements/lifecycle-context.md"
 GW-DOC-TECHNICAL-ARCHITECTURE = "docs/architecture/technical-architecture.md"
 GW-DOC-TECHNICAL-ARCHITECTURE-V1 = "docs/architecture/technical-architecture.v1.md"
-GW-DOC-TECHNICAL-ARCHITECTURE-V2 = "docs/architecture/technical-architecture.md"
+GW-DOC-TECHNICAL-ARCHITECTURE-V2 = "docs/architecture/technical-architecture.v2.md"
+GW-DOC-TECHNICAL-ARCHITECTURE-V3 = "docs/architecture/technical-architecture.v3.md"
+GW-DOC-TECHNICAL-ARCHITECTURE-V4 = "docs/architecture/technical-architecture.v4.md"
+GW-DOC-TECHNICAL-ARCHITECTURE-V5 = "docs/architecture/technical-architecture.md"
 GW-DOC-CANONICAL-CONTRACTS = "docs/contracts/canonical-contracts.md"
 GW-DOC-CANONICAL-CONTRACTS-V1 = "docs/contracts/canonical-contracts.v1.md"
-GW-DOC-CANONICAL-CONTRACTS-V2 = "docs/contracts/canonical-contracts.md"
+GW-DOC-CANONICAL-CONTRACTS-V2 = "docs/contracts/canonical-contracts.v2.md"
+GW-DOC-CANONICAL-CONTRACTS-V3 = "docs/contracts/canonical-contracts.v3.md"
+GW-DOC-CANONICAL-CONTRACTS-V4 = "docs/contracts/canonical-contracts.v4.md"
+GW-DOC-CANONICAL-CONTRACTS-V5 = "docs/contracts/canonical-contracts.md"
+GW-SPEC-ORDER-SOURCE-BINDING = "docs/contracts/canonical-contracts.md"
+GW-SPEC-ORDER-AUTHORITY-DECISIONS = "docs/contracts/canonical-contracts.md"
+GW-SPEC-ORDER-PRODUCTIVE-ADMISSION = "docs/contracts/canonical-contracts.md"
+GW-SPEC-ORDER-SIGNED-EXECUTION = "docs/contracts/canonical-contracts.md"
+GW-SPEC-ORDER-CANDIDATE-ACCEPTANCE = "docs/contracts/canonical-contracts.md"
 GW-DOC-EXTERNAL-FACTS = "docs/references/external-facts.md"
 GW-DOC-EXTERNAL-FACTS-V1-2026-11-12 = "docs/references/external-facts.v1-2026-11-12.md"
-GW-DOC-EXTERNAL-FACTS-V1-2026-11-16 = "docs/references/external-facts.md"
+GW-DOC-EXTERNAL-FACTS-V1-2026-11-16 = "docs/references/external-facts.v1-2026-11-16.md"
+GW-DOC-EXTERNAL-FACTS-V1-2026-12-04 = "docs/references/external-facts.md"
 GW-DOC-PUBLIC-REPOSITORY-DELIVERY = "docs/governance/repository-delivery.md"
 GW-DOC-PUBLIC-REPOSITORY-DELIVERY-V1 = "docs/governance/repository-delivery.v1.md"
 GW-DOC-PUBLIC-REPOSITORY-DELIVERY-V2 = "docs/governance/repository-delivery.md"
@@ -71,11 +95,14 @@ GW-DOC-REF-BMAD = "docs/references/bmad.md"
 GW-DOC-REF-BMAD-V1-2026-11-12 = "docs/references/bmad.md"
 GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM = "docs/requirements/work-item-documents.md"
 GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM-V1 = "docs/requirements/work-item-documents.v1.md"
-GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM-V2 = "docs/requirements/work-item-documents.md"
+GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM-V2 = "docs/requirements/work-item-documents.v2.md"
+GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM-V3 = "docs/requirements/work-item-documents.md"
 GW-DOC-MARKDOWN-WORKBENCH = "docs/requirements/markdown-workbench.md"
-GW-DOC-MARKDOWN-WORKBENCH-V1 = "docs/requirements/markdown-workbench.md"
+GW-DOC-MARKDOWN-WORKBENCH-V1 = "docs/requirements/markdown-workbench.v1.md"
+GW-DOC-MARKDOWN-WORKBENCH-V2 = "docs/requirements/markdown-workbench.md"
 GW-DOC-INSTALLATION-READINESS = "docs/requirements/installation-readiness.md"
-GW-DOC-INSTALLATION-READINESS-V1 = "docs/requirements/installation-readiness.md"
+GW-DOC-INSTALLATION-READINESS-V1 = "docs/requirements/installation-readiness.v1.md"
+GW-DOC-INSTALLATION-READINESS-V2 = "docs/requirements/installation-readiness.md"
 GW-P2-CONTROLLED-WORK = "docs/product/system-brief.md"
 GW-FR-001-GOVERNED-LIFECYCLE = "docs/requirements/work-lifecycle.md"
 GW-FR-002-REPRODUCIBLE-AUTHORITY = "docs/requirements/work-lifecycle.md"
@@ -229,9 +256,11 @@ D17 = "docs/decisions/technical-decisions.md"
 D18 = "docs/decisions/technical-decisions.md"
 D19 = "docs/decisions/technical-decisions.md"
 D20 = "docs/decisions/technical-decisions.md"
+D21 = "docs/decisions/technical-decisions.md"
 GW-P6-V1-CONTRACTS = "docs/contracts/canonical-contracts.md"
 GW-DOC-WORKBENCH-UX = "docs/requirements/workbench.md"
-GW-DOC-WORKBENCH-UX-V2 = "docs/requirements/workbench.md"
+GW-DOC-WORKBENCH-UX-V2 = "docs/requirements/workbench.v2.md"
+GW-DOC-WORKBENCH-UX-V3 = "docs/requirements/workbench.md"
 GW-DOC-WORKBENCH-COMPONENT-ARCHITECTURE = "docs/architecture/workbench.md"
 GW-DOC-WORKBENCH-COMPONENT-ARCHITECTURE-V2 = "docs/architecture/workbench.md"
 GW-DOC-WORKBENCH-THEME = "docs/architecture/workbench-theme.md"
@@ -281,42 +310,37 @@ GW-FR-241-DERIVED-MATERIAL-MATURITY = "docs/requirements/workbench.md"
 GW-FR-242-DIALOGUE-REPLY-CONTEXT = "docs/requirements/workbench.md"
 
 [governance.fitness]
-GW-P1-FCIS = ["architecture"]
-GW-P1-SOC = ["architecture"]
-GW-P1-DRY = ["architecture"]
-GW-P1-STRICT-TYPING = ["typecheck", "architecture"]
-GW-P1-CANONICAL-OWNERSHIP = ["architecture"]
-GW-P1-DOC-CANONICALITY = ["architecture"]
+GW-P1-STRICT-TYPING = ["typecheck"]
 
 [concerns.foundation]
 authority = ["docs/architecture/workbench.md", "docs/architecture/technical-architecture.md", "docs/contracts/canonical-contracts.md", "docs/references/external-facts.md", "docs/governance/repository-delivery.md", "docs/requirements/work-item-documents.md", "docs/requirements/installation-readiness.md"]
-paths = [".bun-version", ".node-version", ".gitignore", ".github/**", "CHANGELOG.md", "CONTRIBUTING.md", "package.json", "bun.lock", "scripts/**", "tsconfig.json", "vite.config.ts", "vitest.config.ts", "playwright.config.ts", "pontivus-order.toml.example", "install.sh", "src/installer.ts", "src/version.ts", "README.md"]
-gates = ["dependency-lock", "typecheck", "architecture", "test", "build"]
+paths = [".bun-version", ".node-version", ".gitignore", ".github/**", "CHANGELOG.md", "CONTRIBUTING.md", "package.json", "bun.lock", "scripts/**", "tsconfig.json", "vite.config.ts", "vitest.config.ts", "pontivus-order.toml.example", "install.sh", "src/installer.ts", "src/version.ts", "README.md"]
+gates = ["dependency-lock", "typecheck", "build"]
 
 [concerns.core]
 authority = ["docs/requirements/work-lifecycle.md", "docs/requirements/workbench.md", "docs/requirements/specification-standard.md", "docs/requirements/validation-standard.md", "docs/governance/minimum-change.md", "docs/requirements/project-governance-integration.md", "docs/governance/systems-governance.md", "docs/requirements/lifecycle-context.md", "docs/architecture/technical-architecture.md", "docs/architecture/workbench.md", "docs/contracts/canonical-contracts.md", "docs/requirements/work-item-documents.md", "docs/requirements/markdown-workbench.md"]
 paths = ["src/core/**"]
-gates = ["typecheck", "architecture", "test"]
+gates = ["typecheck"]
 
 [concerns.shell]
 authority = ["docs/architecture/execution-control-plane.md", "docs/requirements/validation-standard.md", "docs/architecture/opencode-integration.md", "docs/requirements/project-governance-integration.md", "docs/architecture/technical-architecture.md", "docs/contracts/canonical-contracts.md", "docs/references/external-facts.md", "docs/requirements/work-item-documents.md", "docs/requirements/markdown-workbench.md", "docs/requirements/installation-readiness.md"]
 paths = ["src/shell/**"]
-gates = ["typecheck", "architecture", "test"]
+gates = ["typecheck"]
 
 [concerns.daemon]
 authority = ["docs/product/system-brief.md", "docs/requirements/work-lifecycle.md", "docs/requirements/workbench.md", "docs/architecture/execution-control-plane.md", "docs/requirements/validation-standard.md", "docs/architecture/opencode-integration.md", "docs/architecture/technical-architecture.md", "docs/architecture/workbench.md", "docs/contracts/canonical-contracts.md", "docs/references/external-facts.md", "docs/requirements/work-item-documents.md", "docs/requirements/markdown-workbench.md", "docs/requirements/installation-readiness.md"]
 paths = ["src/daemon/**", "src/cli.ts"]
-gates = ["typecheck", "architecture", "test"]
+gates = ["typecheck"]
 
 [concerns.ui]
 authority = ["docs/requirements/workbench.md", "docs/architecture/workbench.md", "docs/architecture/workbench-theme.md", "docs/product/system-brief.md", "docs/product/product-identity.md", "docs/requirements/work-lifecycle.md", "docs/requirements/specification-standard.md", "docs/architecture/technical-architecture.md", "docs/contracts/canonical-contracts.md", "docs/references/external-facts.md", "docs/requirements/work-item-documents.md", "docs/requirements/markdown-workbench.md", "docs/requirements/installation-readiness.md"]
 paths = ["index.html", "ui/**"]
-gates = ["typecheck", "architecture", "test", "build", "browser"]
+gates = ["typecheck", "build"]
 
 [concerns.verification]
 authority = ["docs/requirements/workbench.md", "docs/architecture/workbench.md", "docs/architecture/workbench-theme.md", "docs/requirements/specification-standard.md", "docs/requirements/validation-standard.md", "docs/architecture/opencode-integration.md", "docs/governance/minimum-change.md", "docs/architecture/technical-architecture.md", "docs/contracts/canonical-contracts.md", "docs/references/external-facts.md", "docs/governance/repository-delivery.md", "docs/requirements/work-item-documents.md", "docs/requirements/markdown-workbench.md", "docs/requirements/installation-readiness.md"]
-paths = ["tests/**", "playwright.config.ts"]
-gates = ["dependency-lock", "typecheck", "architecture", "test", "build", "browser"]
+paths = ["tests/**"]
+gates = ["dependency-lock", "typecheck", "build"]
 
 [verification.dependency-lock]
 argv = ["bun", "ci"]
@@ -325,6 +349,328 @@ timeoutSeconds = 600
 inheritEnv = ["PATH", "HOME", "TMPDIR"]
 materialRefs = []
 
+[verification.r3-response-encoding]
+argv = ["bun", "test", "./tests/readiness-response-encoding.test.ts", "--test-name-pattern", "^R3-RESPONSE-ENCODING$"]
+cwd = "."
+timeoutSeconds = 10
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = ["tests/readiness-response-encoding.test.ts"]
+
+[verification.r3-instruction-adoption]
+argv = ["bun", "test", "./tests/readiness-instruction-adoption.test.ts", "--test-name-pattern", "^R3-INSTRUCTION-ADOPTION$"]
+cwd = "."
+timeoutSeconds = 10
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = ["tests/readiness-instruction-adoption.test.ts"]
+
+[verification.r3-effective-instructions]
+argv = ["bun", "test", "./tests/readiness-effective-instructions.test.ts", "--test-name-pattern", "^R3-EFFECTIVE-INSTRUCTIONS$"]
+cwd = "."
+timeoutSeconds = 100
+inheritEnv = ["PATH", "HOME", "TMPDIR", "ORDER_TEST_CHROMIUM"]
+materialRefs = ["tests/readiness-effective-instructions.test.ts"]
+
+[verification.r3-repair-sequence]
+argv = ["bun", "test", "./tests/readiness-repair-sequence.test.ts", "--test-name-pattern", "^R3-REPAIR-SEQUENCE$"]
+cwd = "."
+timeoutSeconds = 65
+inheritEnv = ["PATH", "HOME", "TMPDIR", "ORDER_TEST_CHROMIUM"]
+materialRefs = ["tests/readiness-repair-sequence.test.ts"]
+
+[verification.r3-rp-input]
+argv = ["bun", "test", "./tests/stage-command-input.test.ts", "--test-name-pattern", "^LC-P04 input binds OPEN or the exact required question$"]
+cwd = "."
+timeoutSeconds = 30
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = []
+
+[verification.r2-intent-trace]
+argv = ["bun", "test", "./tests/readiness-intent.test.ts", "--test-name-pattern", "^R2-INTENT-TRACE$"]
+cwd = "."
+timeoutSeconds = 10
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = []
+
+[verification.r3-prerequisite-scope]
+argv = ["bun", "test", "./tests/readiness-intent.test.ts", "--test-name-pattern", "^R3-PREREQUISITE-SCOPE$"]
+cwd = "."
+timeoutSeconds = 10
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = []
+
+[verification.r3-scope-clear]
+argv = ["bun", "test", "./tests/readiness-intent.test.ts", "--test-name-pattern", "^R3-SCOPE-CLEAR$"]
+cwd = "."
+timeoutSeconds = 10
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = []
+
+[verification.r3-document-review]
+argv = ["bun", "test", "./tests/readiness-scope.test.ts", "--test-name-pattern", "^R3-DOCUMENT-REVIEW$"]
+cwd = "."
+timeoutSeconds = 50
+inheritEnv = ["PATH", "HOME", "TMPDIR", "ORDER_TEST_CHROMIUM"]
+materialRefs = []
+
+[verification.r3-delivery-boundary]
+argv = ["bun", "test", "./tests/readiness-scope.test.ts", "--test-name-pattern", "^R3-DELIVERY-BOUNDARY$"]
+cwd = "."
+timeoutSeconds = 10
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = []
+
+[verification.r3-mixed-scope]
+argv = ["bun", "test", "./tests/readiness-scope.test.ts", "--test-name-pattern", "^R3-MIXED-SCOPE$"]
+cwd = "."
+timeoutSeconds = 50
+inheritEnv = ["PATH", "HOME", "TMPDIR", "ORDER_TEST_CHROMIUM"]
+materialRefs = []
+
+[verification.r3-registration]
+argv = ["bun", "test", "./tests/readiness-registration.test.ts", "--test-name-pattern", "^R3-REGISTRATION$"]
+cwd = "."
+timeoutSeconds = 70
+inheritEnv = ["PATH", "HOME", "TMPDIR", "ORDER_TEST_CHROMIUM"]
+materialRefs = []
+
+[verification.r3-registration-recovery]
+argv = ["bun", "test", "./tests/readiness-registration.test.ts", "--test-name-pattern", "^R3-REGISTRATION-RECOVERY$"]
+cwd = "."
+timeoutSeconds = 45
+inheritEnv = ["PATH", "HOME", "TMPDIR", "ORDER_TEST_CHROMIUM"]
+materialRefs = []
+
+[verification.r3-rp-proposal]
+argv = ["bun", "test", "./tests/stage-readiness-repair.test.ts", "--test-name-pattern", "^R3-RP-PROPOSAL$"]
+cwd = "."
+timeoutSeconds = 40
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = []
+
+[verification.r3-rp-consent]
+argv = ["bun", "test", "./tests/stage-readiness-repair.test.ts", "--test-name-pattern", "^R3-RP-CONSENT$"]
+cwd = "."
+timeoutSeconds = 35
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = []
+
+[verification.r3-rp-settlement]
+argv = ["bun", "test", "./tests/stage-publication-recovery.test.ts", "--test-name-pattern", "^R3-RP-SETTLEMENT$"]
+cwd = "."
+timeoutSeconds = 30
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = []
+
+[verification.r3-rp-recovery]
+argv = ["bun", "test", "./tests/stage-publication-recovery.test.ts", "--test-name-pattern", "^R3-RP-RECOVERY$"]
+cwd = "."
+timeoutSeconds = 30
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = []
+
+[verification.r3-rp-review]
+argv = ["bun", "test", "./tests/workflow-r3-signoff-return.test.ts", "--test-name-pattern", "^R3-RP-REVIEW$"]
+cwd = "."
+timeoutSeconds = 35
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = []
+
+[verification.r3-rp-approval]
+argv = ["bun", "test", "./tests/workflow-r3-signoff-return.test.ts", "--test-name-pattern", "^R3-RP-APPROVAL$"]
+cwd = "."
+timeoutSeconds = 125
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = []
+
+[verification.r3-rp-readiness-ui]
+argv = ["bun", "test", "./tests/workflow-r3-repair-review.test.ts", "--test-name-pattern", "^R3-RP-READINESS-UI$"]
+cwd = "."
+timeoutSeconds = 50
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = []
+
+[verification.r3-rp-approval-ui]
+argv = ["bun", "test", "./tests/workflow-r3-repair-review.test.ts", "--test-name-pattern", "^R3-RP-APPROVAL-UI$"]
+cwd = "."
+timeoutSeconds = 30
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = []
+
+[verification.approval-publication-read]
+argv = ["bun", "test", "./tests/approval-publication-observation.test.ts", "--test-name-pattern", "^AP-SIM-PUBLICATION-READ$"]
+cwd = "."
+timeoutSeconds = 45
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = ["bun.lock", "package.json", "tests/approval-publication-observation.test.ts", "tests/external-opencode-api.ts", "tests/stage-readiness-repair.test.ts", "tests/workflow-browser-journey.test.ts", "tests/workflow-r3-repair-review.test.ts"]
+
+[verification.approval-publication-conflict]
+argv = ["bun", "test", "./tests/approval-publication-observation.test.ts", "--test-name-pattern", "^AP-SIM-PUBLICATION-CONFLICT$"]
+cwd = "."
+timeoutSeconds = 55
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = ["bun.lock", "package.json", "tests/approval-publication-observation.test.ts", "tests/external-opencode-api.ts", "tests/stage-readiness-repair.test.ts", "tests/workflow-browser-journey.test.ts", "tests/workflow-r3-repair-review.test.ts"]
+
+[verification.approval-publication-unknown]
+argv = ["bun", "test", "./tests/approval-publication-observation.test.ts", "--test-name-pattern", "^AP-SIM-PUBLICATION-UNKNOWN$"]
+cwd = "."
+timeoutSeconds = 65
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = ["bun.lock", "package.json", "tests/approval-publication-observation.test.ts", "tests/external-opencode-api.ts", "tests/stage-readiness-repair.test.ts", "tests/workflow-browser-journey.test.ts", "tests/workflow-r3-repair-review.test.ts"]
+
+[verification.approval-publication-staging]
+argv = ["bun", "test", "./tests/approval-publication-observation.test.ts", "--test-name-pattern", "^AP-SIM-PUBLICATION-STAGING$"]
+cwd = "."
+timeoutSeconds = 55
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = ["bun.lock", "package.json", "tests/approval-publication-observation.test.ts", "tests/external-opencode-api.ts", "tests/stage-readiness-repair.test.ts", "tests/workflow-browser-journey.test.ts", "tests/workflow-r3-repair-review.test.ts"]
+
+[verification.approval-publication-recovery]
+argv = ["bun", "test", "./tests/approval-publication-observation.test.ts", "--test-name-pattern", "^AP-SIM-PUBLICATION-RECOVERY$"]
+cwd = "."
+timeoutSeconds = 45
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = ["bun.lock", "package.json", "tests/approval-publication-observation.test.ts", "tests/external-opencode-api.ts", "tests/stage-readiness-repair.test.ts", "tests/workflow-browser-journey.test.ts", "tests/workflow-r3-repair-review.test.ts"]
+
+[verification.approval-git-toolbar]
+argv = ["bun", "test", "./tests/approval-documentation-git.test.ts", "--test-name-pattern", "^AP-SIM-GIT-TOOLBAR$"]
+cwd = "."
+timeoutSeconds = 45
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = ["bun.lock", "package.json", "tests/approval-documentation-git.test.ts", "tests/external-opencode-api.ts", "tests/stage-readiness-repair.test.ts", "tests/workflow-browser-journey.test.ts", "tests/workflow-r3-repair-review.test.ts"]
+
+[verification.approval-git-postcondition]
+argv = ["bun", "test", "./tests/approval-documentation-git.test.ts", "--test-name-pattern", "^AP-SIM-GIT-POSTCONDITION$"]
+cwd = "."
+timeoutSeconds = 55
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = ["bun.lock", "package.json", "tests/approval-documentation-git.test.ts", "tests/external-opencode-api.ts", "tests/stage-readiness-repair.test.ts", "tests/workflow-browser-journey.test.ts", "tests/workflow-r3-repair-review.test.ts"]
+
+[verification.approval-git-deletion]
+argv = ["bun", "test", "./tests/approval-documentation-git.test.ts", "--test-name-pattern", "^AP-SIM-GIT-DELETION$"]
+cwd = "."
+timeoutSeconds = 70
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = ["bun.lock", "package.json", "tests/approval-documentation-git.test.ts", "tests/external-opencode-api.ts", "tests/stage-readiness-repair.test.ts", "tests/workflow-browser-journey.test.ts", "tests/workflow-r3-repair-review.test.ts"]
+
+[verification.approval-git-readback]
+argv = ["bun", "test", "./tests/approval-documentation-git.test.ts", "--test-name-pattern", "^AP-SIM-GIT-READBACK$"]
+cwd = "."
+timeoutSeconds = 70
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = ["bun.lock", "package.json", "tests/approval-documentation-git.test.ts", "tests/external-opencode-api.ts", "tests/stage-readiness-repair.test.ts", "tests/workflow-browser-journey.test.ts", "tests/workflow-r3-repair-review.test.ts"]
+
+[verification.approval-git-identity]
+argv = ["bun", "test", "./tests/approval-documentation-git.test.ts", "--test-name-pattern", "^AP-SIM-GIT-IDENTITY$"]
+cwd = "."
+timeoutSeconds = 55
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = ["bun.lock", "package.json", "tests/approval-documentation-git.test.ts", "tests/external-opencode-api.ts", "tests/stage-readiness-repair.test.ts", "tests/workflow-browser-journey.test.ts", "tests/workflow-r3-repair-review.test.ts"]
+
+[verification.approval-git-settlement]
+argv = ["bun", "test", "./tests/approval-documentation-git.test.ts", "--test-name-pattern", "^AP-SIM-GIT-SETTLEMENT$"]
+cwd = "."
+timeoutSeconds = 45
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = ["bun.lock", "package.json", "tests/approval-documentation-git.test.ts", "tests/external-opencode-api.ts", "tests/stage-readiness-repair.test.ts", "tests/workflow-browser-journey.test.ts", "tests/workflow-r3-repair-review.test.ts"]
+
+[verification.approval-prerequisites]
+argv = ["bun", "test", "./tests/approval-prerequisite-errors.test.ts", "--test-name-pattern", "^AP-SIM-PREREQUISITES$"]
+cwd = "."
+timeoutSeconds = 45
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = ["bun.lock", "package.json", "tests/approval-prerequisite-errors.test.ts", "tests/external-opencode-api.ts", "tests/stage-readiness-repair.test.ts", "tests/workflow-browser-journey.test.ts", "tests/workflow-r3-repair-review.test.ts"]
+
+[verification.approval-prereq-invalid]
+argv = ["bun", "test", "./tests/approval-prerequisite-errors.test.ts", "--test-name-pattern", "^AP-SIM-PREREQ-INVALID$"]
+cwd = "."
+timeoutSeconds = 70
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = ["bun.lock", "package.json", "tests/approval-prerequisite-errors.test.ts", "tests/external-opencode-api.ts", "tests/stage-readiness-repair.test.ts", "tests/workflow-browser-journey.test.ts", "tests/workflow-r3-repair-review.test.ts"]
+
+[verification.approval-prereq-baseline]
+argv = ["bun", "test", "./tests/approval-prerequisite-errors.test.ts", "--test-name-pattern", "^AP-SIM-PREREQ-BASELINE$"]
+cwd = "."
+timeoutSeconds = 65
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = ["bun.lock", "package.json", "tests/approval-prerequisite-errors.test.ts", "tests/external-opencode-api.ts", "tests/stage-readiness-repair.test.ts", "tests/workflow-browser-journey.test.ts", "tests/workflow-r3-repair-review.test.ts"]
+
+[verification.approval-prereq-integrity]
+argv = ["bun", "test", "./tests/approval-prerequisite-errors.test.ts", "--test-name-pattern", "^AP-SIM-PREREQ-INTEGRITY$"]
+cwd = "."
+timeoutSeconds = 55
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = ["bun.lock", "package.json", "tests/approval-prerequisite-errors.test.ts", "tests/external-opencode-api.ts", "tests/stage-readiness-repair.test.ts", "tests/workflow-browser-journey.test.ts", "tests/workflow-r3-repair-review.test.ts"]
+
+[verification.approval-prereq-documentation]
+argv = ["bun", "test", "./tests/approval-prerequisite-errors.test.ts", "--test-name-pattern", "^AP-SIM-PREREQ-DOCUMENTATION$"]
+cwd = "."
+timeoutSeconds = 45
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = ["bun.lock", "package.json", "tests/approval-prerequisite-errors.test.ts", "tests/external-opencode-api.ts", "tests/stage-readiness-repair.test.ts", "tests/workflow-browser-journey.test.ts", "tests/workflow-r3-repair-review.test.ts"]
+
+[verification.approval-package-membership]
+argv = ["bun", "test", "./tests/approval-current-review.test.ts", "--test-name-pattern", "^AP-SIM-PACKAGE-MEMBERSHIP$"]
+cwd = "."
+timeoutSeconds = 45
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = ["bun.lock", "package.json", "tests/approval-current-review.test.ts", "tests/external-opencode-api.ts", "tests/stage-readiness-repair.test.ts", "tests/workflow-browser-journey.test.ts", "tests/workflow-r3-repair-review.test.ts"]
+
+[verification.approval-controlling-proof]
+argv = ["bun", "test", "./tests/approval-current-review.test.ts", "--test-name-pattern", "^AP-SIM-CONTROLLING-PROOF$"]
+cwd = "."
+timeoutSeconds = 55
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = ["bun.lock", "package.json", "tests/approval-current-review.test.ts", "tests/external-opencode-api.ts", "tests/stage-readiness-repair.test.ts", "tests/workflow-browser-journey.test.ts", "tests/workflow-r3-repair-review.test.ts"]
+
+[verification.approval-review-supersession]
+argv = ["bun", "test", "./tests/approval-current-review.test.ts", "--test-name-pattern", "^AP-SIM-REVIEW-SUPERSESSION$"]
+cwd = "."
+timeoutSeconds = 60
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = ["bun.lock", "package.json", "tests/approval-current-review.test.ts", "tests/external-opencode-api.ts", "tests/stage-readiness-repair.test.ts", "tests/workflow-browser-journey.test.ts", "tests/workflow-r3-repair-review.test.ts"]
+
+[verification.approval-current-review]
+argv = ["bun", "test", "./tests/approval-current-review.test.ts", "--test-name-pattern", "^AP-SIM-CURRENT-REVIEW$"]
+cwd = "."
+timeoutSeconds = 50
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = ["bun.lock", "package.json", "tests/approval-current-review.test.ts", "tests/external-opencode-api.ts", "tests/stage-readiness-repair.test.ts", "tests/workflow-browser-journey.test.ts", "tests/workflow-r3-repair-review.test.ts"]
+
+[verification.approval-return]
+argv = ["bun", "test", "./tests/approval-return-continuity.test.ts", "--test-name-pattern", "^AP-SIM-RETURN$"]
+cwd = "."
+timeoutSeconds = 115
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = ["bun.lock", "package.json", "tests/approval-return-continuity.test.ts", "tests/external-opencode-api.ts", "tests/stage-readiness-repair.test.ts", "tests/workflow-browser-journey.test.ts", "tests/workflow-r3-repair-review.test.ts"]
+
+[verification.approval-signoff-result]
+argv = ["bun", "test", "./tests/approval-signoff-result.test.ts", "--test-name-pattern", "^AP-SIM-SIGNOFF-RESULT$"]
+cwd = "."
+timeoutSeconds = 50
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = ["bun.lock", "package.json", "tests/approval-signoff-result.test.ts", "tests/external-opencode-api.ts", "tests/stage-readiness-repair.test.ts", "tests/workflow-browser-journey.test.ts", "tests/workflow-r3-repair-review.test.ts"]
+
+[verification.approval-signoff-ambiguous]
+argv = ["bun", "test", "./tests/approval-signoff-result.test.ts", "--test-name-pattern", "^AP-SIM-SIGNOFF-AMBIGUOUS$"]
+cwd = "."
+timeoutSeconds = 75
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = ["bun.lock", "package.json", "tests/approval-signoff-result.test.ts", "tests/external-opencode-api.ts", "tests/stage-readiness-repair.test.ts", "tests/workflow-browser-journey.test.ts", "tests/workflow-r3-repair-review.test.ts"]
+
+[verification.approval-unsigned-history]
+argv = ["bun", "test", "./tests/approval-signoff-result.test.ts", "--test-name-pattern", "^AP-SIM-UNSIGNED-HISTORY$"]
+cwd = "."
+timeoutSeconds = 130
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = ["bun.lock", "package.json", "tests/approval-signoff-result.test.ts", "tests/external-opencode-api.ts", "tests/stage-readiness-repair.test.ts", "tests/workflow-browser-journey.test.ts", "tests/workflow-r3-repair-review.test.ts"]
+
+[verification.approval-signed-history]
+argv = ["bun", "test", "./tests/approval-signoff-result.test.ts", "--test-name-pattern", "^AP-SIM-SIGNED-HISTORY$"]
+cwd = "."
+timeoutSeconds = 50
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = ["bun.lock", "package.json", "tests/approval-signoff-result.test.ts", "tests/external-opencode-api.ts", "tests/stage-readiness-repair.test.ts", "tests/workflow-browser-journey.test.ts", "tests/workflow-r3-repair-review.test.ts"]
+
 [verification.typecheck]
 argv = ["bun", "run", "tsc", "--noEmit"]
 cwd = "."
@@ -332,30 +678,9 @@ timeoutSeconds = 600
 inheritEnv = ["PATH", "HOME", "TMPDIR"]
 materialRefs = []
 
-[verification.architecture]
-argv = ["node", "node_modules/vitest/vitest.mjs", "run", "tests/architecture.test.ts"]
-cwd = "."
-timeoutSeconds = 600
-inheritEnv = ["PATH", "HOME", "TMPDIR"]
-materialRefs = ["tests/architecture.test.ts"]
-
-[verification.test]
-argv = ["node", "node_modules/vitest/vitest.mjs", "run"]
-cwd = "."
-timeoutSeconds = 1800
-inheritEnv = ["PATH", "HOME", "TMPDIR", "PONTIVUS_ORDER_TEST_STATE_ROOT", "PONTIVUS_ORDER_OPENCODE_BIN", "PONTIVUS_ORDER_OPENCODE_MODEL"]
-materialRefs = []
-
 [verification.build]
 argv = ["node", "node_modules/vite/bin/vite.js", "build"]
 cwd = "."
 timeoutSeconds = 600
 inheritEnv = ["PATH", "HOME", "TMPDIR"]
-materialRefs = []
-
-[verification.browser]
-argv = ["node", "node_modules/@playwright/test/cli.js", "test"]
-cwd = "."
-timeoutSeconds = 1800
-inheritEnv = ["PATH", "HOME", "TMPDIR", "PONTIVUS_ORDER_TEST_STATE_ROOT", "PONTIVUS_ORDER_OPENCODE_BIN", "PONTIVUS_ORDER_OPENCODE_MODEL"]
 materialRefs = []

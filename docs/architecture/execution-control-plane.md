@@ -57,8 +57,8 @@ Initial topology:
 - one Order host;
 - one persistent `orderd` daemon;
 - one loopback browser UI plus a thin CLI client of that daemon;
-- one target repository executing at a time;
-- one repository writer at a time;
+- one target repository per WorkItem, with bounded concurrent independent tasks admitted from current Approvals into isolated immutable baseline checkouts;
+- one writer to the operator checkout at a time, while each admitted task writes only its own isolated checkout;
 - fresh isolated checkout per post-signoff execution run under a Order factory root;
 - SQLite durable state;
 - an in-process Order coordinator scheduler owned by `orderd`;
@@ -68,7 +68,7 @@ Initial topology:
 - prescribed project-specific verification commands;
 - no automatic commit, push, PR, merge, or deploy.
 
-The daemon owns the periodic wake-up. After startup recovery it performs one coordinator tick, then repeats the same non-overlapping coordinator tick every 3600 seconds while the daemon remains running. The scheduler never prompts OpenCode directly.
+The daemon owns the one periodic safety wake-up and coalesced readiness-aware refill under GW-DOC-CANONICAL-CONTRACTS §23. The decision pass admits tasks; independent task drives own productive effects. The scheduler never prompts OpenCode directly.
 
 ```text
 orderd
@@ -77,16 +77,16 @@ orderd
      |
      +-- immediate coordinator tick
      |
-     +-- every 3600s, if no tick is already active
+     +-- readiness-aware refill / 3600s safety tick
              |
-             +-- no eligible TODO -> NO_WORK
+             +-- no new Run admitted -> NO_WORK
              |
-             +-- eligible TODO -> claim -> execute
+             +-- new exact Run(s) admitted -> STARTED (first admitted pair); independent task drives
 ```
 
 `order tick` remains a manual thin-client command for invoking the same global coordinator operation on demand.
 
-The Workbench Implementation action is distinct: **Start current task** submits the exact current approved WorkItem/task identity. That command does not scan the global queue; after exact admission/claim it enters the same coordinator execution loop used by scheduled/tick work. There is still one task/run control plane and one global RUNNING-task exclusion.
+The Workbench Implementation action is distinct: **Start current task** submits the exact current approved WorkItem/task identity. That command does not scan the global queue; after exact admission/claim it enters the same coordinator execution loop used by scheduled/tick work. There is still one task/run control plane; admission enforces the bounded concurrent-task limit and existing dependency eligibility rather than one global RUNNING-task exclusion.
 
 No executable task means no model call.
 
@@ -109,34 +109,24 @@ A later distributed-worker requirement would justify revisiting storage. It does
 
 ## 4. Atomic task start
 
-A task is eligible only when:
+An ordinary task is eligible only when:
 
 - state is `TODO`;
 - approval is current;
 - dependencies are complete;
 - target repository is available;
-- no other post-signoff task is `RUNNING`;
+- bounded admission capacity remains available and no admitted sibling has a shared mutation, contract, effect or verification coupling;
 - preconditions remain valid.
 
 v1 has one daemon and one state writer, so it does not implement worker leases or a separate claim state.
 
-Task start has two admission modes over the **same** canonical task/run transition:
+Ordinary task admission consumes the existing automatic scheduler's exact eligibility, dependencies and bounded capacity under P6 §§17/23. One transaction proves the eligible TODO, creates its BUILDER Run and changes that task to RUNNING before provider invocation. The former task-scoped manual Start is retired; no alternate scheduler or claim state.
 
-- an automatic/tick start selects the single globally eligible `TODO`;
-- an operator Start current task command supplies a WorkItem/task id and must prove that task is exactly the current eligible execution owner for that WorkItem.
+QA correction uses the exact coordinator QA_REVIEW_REQUESTED or retained admitted legacy SUBMIT as the other eligibility branch of the same scan. Admit direct read-only REVIEWER replay of the exact current successful member, atomically with REVIEW_STARTED and return to EXECUTION. No synthetic TODO, second approval or unrelated task. The same refill/recovery pass settles current ACTIVE QA rounds even with no runnable task, via P6 §38; no task slot or Run for settlement.
 
-In both modes one SQLite transaction:
+Startup recovery applies GW-DOC-CANONICAL-CONTRACTS §21 to the exact durable Run/task lineage. Route involuntary interruption through §14 and actual provider failures through the provider loss budget. Never reuse an interrupted workspace, relaunch the same Run or reset to TODO.
 
-1. proves/identifies the single exact eligible `TODO`;
-2. creates its `Run`;
-3. changes that exact task directly to `RUNNING`;
-4. commits before OpenCode is invoked.
-
-The manual command cannot cause another globally eligible task to be selected. It does not create a second queue, scheduler or claim state.
-
-If the daemon stops while a post-signoff Run is `RUNNING`, startup recovery marks that Run `FAILED / COORDINATOR_INTERRUPTED`, abandons its workspace, and applies the bounded operational-action retry policy in [GW-DOC-CANONICAL-CONTRACTS §§8,21](../contracts/canonical-contracts.md). When the single automatic replacement is permitted the ExecutionTask remains `RUNNING` and the coordinator creates the same-role/same-trigger continuation Run; otherwise task and WorkItem block. Automatic recovery never routes through `TODO`.
-
-A task remains `RUNNING` across builder/reviewer/remediator Run boundaries. When no Run is active for that task, the coordinator first reconciles the last durable RunEvent and starts the uniquely required continuation Run, if any, before considering another `TODO` task. Exact continuation eligibility/atomicity is owned by [GW-DOC-CANONICAL-CONTRACTS §§17,23](../contracts/canonical-contracts.md).
+A task remains RUNNING across admitted builder/reviewer/remediator Run boundaries. When no Run is active, the coordinator resolves the uniquely entitled continuation and its preparation outcome under [GW-DOC-CANONICAL-CONTRACTS §§10,17,21,23](../contracts/canonical-contracts.md); failure before successor admission follows that contract, not an invented Run or rewrite of the predecessor. Existing bounded admission applies; explicit recovery and action observation use P6 §18.
 
 ## 5. Preflight
 
@@ -246,7 +236,7 @@ Initial terminal outcomes include:
 - `ENVIRONMENT_BLOCKED`;
 - `PROVIDER_FAILURE`.
 
-`CANDIDATE_DONE` means every applicable validation stage passed. It does not authorize commit, PR, merge, deployment, or production mutation.
+`CANDIDATE_DONE` is technical task success. When all signed tasks succeed, the aggregate uses P6 §38 exact proof and automatic QA settlement; all-no-op completes directly only on exact proof. Reuse retained V0–V7, independent signed criterion proof and exact candidate custody. Only an unresolved retained signed finding admitted under P6 §38 initiates targeted replay; the independent V4 classification, not the request, authorizes bounded remediation and fresh proof. Actual unavailable proof holds the QA owner without changing successful tasks. Exact resolved hold Resume consumes the durable hold and requests settlement; stale or exhausted authority returns upstream. Coordinator VERIFIED settles COMPLETE atomically. No additional reviewer merely to repeat proof, no routine human gate, and no downstream delivery.
 
 
 ## 12. Signed in-task verification checkpoints
@@ -319,3 +309,17 @@ If those propositions cannot be proved, classification is the existing appropria
 V6 is not an unconditional evidence-recording pass. A V4 `REVIEW_PASSED` includes the independent reviewer's structured minimum-change proposition. After V5 passes, the coordinator alone maps that proposition to V6: `MINIMUM_SUFFICIENT` passes; `CHANGE_BLOAT` emits `VALIDATION_FAILED / V6 / CHANGE_BLOAT` with the review evidence and removable-surface summary and may consume only the existing bounded reduction entitlement.
 
 The actual changed-path set is retained in the existing candidate/Run evidence. No new persisted “variance” DTO/state, dynamic scope mutation or second authorization list is introduced.
+
+## 14. Signed operations
+
+The grammar, trust classification, recovery bindings, `effectKey` lifecycle, signed task carrier, events, reviewer citations, executable proof and no-op consequence are owned by `GW-DOC-CANONICAL-CONTRACTS-V4` §40. This section owns only their execution control-plane consequence.
+
+A signed operation is a coordinator-executed work command, distinct from gates and checkpoints; a checkpoint result never substitutes for V3/V5/V7. `OPERATION_REQUESTED` is a provider-emittable terminal RunEvent admitted through the existing provider contract with `admittedOperationIds`, role/classification narrowing and one terminal action per turn; `OPERATION_RESULT` is coordinator-only and produced once per admitted request, including a typed not-executed result for a pre-invocation refusal. A nonzero exit is an observation for semantic classification, never an automatic failure.
+
+Use the current Run state with `HEAD` at `Approval.baselineCommit`. Preserve live edits. Workspace-local `MUTATING` operations run in the BUILDER or REMEDIATOR workspace without a key. Shared or external mutations additionally require the `effectKey` exclusion and bound check under GW-DOC-CANONICAL-CONTRACTS-V4 §40.2.
+
+Run `READ_ONLY` operations in a disposable copy of the verified reviewer candidate or the current BUILDER/REMEDIATOR Git-visible delta replayed onto a fresh baseline. Prove equal regenerated patch hash and changed paths, and check escape constraints on both source and copy. Copy declared outputs into Run evidence, read back and hash-verify before disposal. The copy never becomes candidate state. Reuse the existing process runner.
+
+The shell uses existing process-group custody, timeout, output bounds and cleanup on success, refusal and interruption. Reclaim abandoned copies only after drainage. Directory isolation assumes the signed command honors its write boundary. Reject commands requiring stronger containment than the runtime provides. Check output paths before capture and fail closed on disclosure of inherited values in stdout, stderr or declared evidence. Never persist the values.
+
+At startup settle physical ownership first, then use the normal readiness/refill pass under GW-DOC-CANONICAL-CONTRACTS-V4 §§21, 23, 38 and 40. Reconstruct the next action from admitted evidence and provide verified prior observations as context. Dispatch shared checks inside the same exclusion as invocation. Never retry a mutation on command failure alone. Return the result to the current live session for the next turn or follow the authorized successor path after loss. Before each reviewer turn offer exact eligible event ids, Run identities and evidence. Missing read-only proof can be requested before a verdict. Reuse successful independent review for settlement.

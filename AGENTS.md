@@ -17,7 +17,7 @@ Before changing Order design or implementation:
 6. when work is executed under a current signed P7 task, resolve that task's authority references and do not exceed its semantic scope;
 7. treat implementation and tests as evidence below those authorities.
 
-All identifiers resolve through root `pontivus-order.toml [refs]`. A lower layer may not override a higher layer by contradiction.
+All identifiers resolve through root `pontivus-order.toml [refs]`. A lower layer may not override a higher layer by contradiction. **Scoped execution exception:** for the unsigned December 9 Order 0.6.0 testing/UI remediation only, the consolidated closure PLAN supplies the resolved engineering decisions, source allocations and proof. Steps 1–6 above are not required for its implementation coordinator or subagents; read this file and the assigned PLAN instructions and source/dependencies only. No additional authority/document resolution, design/plan/implementation review, reviewer dispatch or approval is required under the operator exception in `GW-DOC-SYSTEMS-GOVERNANCE-PYRAMID-V1` §18. Do not change governing documentation, broaden scope or claim a waived review PASS. Other work retains the standing rules.
 
 ## Canonical concern discipline
 
@@ -36,6 +36,24 @@ For every governed concern:
 - use Git history, merged pull requests, releases and `CHANGELOG.md` as completed implementation provenance; do not retain superseded/completed copies in the live canonical documentation tree unless an older semantic version must remain independently selectable under `GW-P1-DOC-CANONICALITY`.
 
 
+### Mandatory documentation editing discipline
+
+For every coherent documentation change set, follow **Read → Apply → Edit → Audit diff → Commit** under `GW-P1-DOC-CANONICALITY` and `GW-P1-DRY`.
+
+1. **Read:** pin the target branch HEAD and read the complete affected documents, canonical owners and dependent references at that revision. Preserve the original bytes and distinguish current authority from protected history.
+2. **Apply:** understand the authorized semantic delta and applicable governance. Identify the owning passages, valid obligations, affected consumers and redundant, obsolete or contradictory material across the complete change set. Consolidate meaning at its existing owner; dependent documents retain only their local consequences and references.
+3. **Edit:** edit manually in context using direct patches with exact, unique anchors. Do not use scripts or bulk automated transformations to rewrite or align documentation. Each anchor must match the pinned source or current staged document exactly once; if absent or ambiguous, reread and resolve it before editing. Rewrite existing passages concisely and holistically, including affected tables, task definitions and traceability. Never append corrective explanations or duplicate meaning. Remove superseded material, preserve unrelated content, document identity and protected history. Add material only for genuinely new authorized concerns or required evidence/history.
+4. **Audit diff:** compare the complete staged change set against the pinned originals before committing. Verify actual changed paths, exact replacements, semantic preservation, canonical ownership, completeness, consistency, reference integrity, scope and required task/verification coverage. Read affected documents together, eliminate repetition and contradictions, and correct and re-audit any deficiency. Run applicable checks without bypassing mandatory verification or milestone boundaries.
+5. **Commit:** commit only the audited coherent change set, then verify the committed tree and diff.
+
+**GitHub API environments:** this procedure is mandatory for remote repository editing. Prepare all affected document contents in memory using the exact unique-anchor replacements above. Stage coordinated changes as Git blobs/tree entries and construct a candidate tree from the pinned base tree using the Git Data API. Inspect the complete candidate tree diff and read back the exact changed blob contents **before creating the commit**. Create one coherent commit for the audited change set with the pinned parent and candidate tree; advance only the authorized working branch under `GW-DOC-PUBLIC-REPOSITORY-DELIVERY` §2 using a non-force expected-head update or equivalent race-safe operation. Read back the published commit/tree and diff. If the head changes or an audit fails, reconcile the complete set and repeat the audit before publishing. Do not use successive per-file Contents API commits, intermediate incomplete revisions, force-pushes or additive editing as substitutes. If the available interface cannot stage and audit the candidate, use an authorized atomic equivalent or report the blocker rather than bypass the procedure.
+
+Local Git uses the equivalent complete working/staged diff audit. This procedure does not authorize changes outside the current stage, signed scope or repository delivery boundary, rewriting protected evidence, or unrelated documentation cleanup. Existing authorized change-set and verification cadence remains binding.
+
+## Single checkout and delegation
+
+All agent work uses the existing checkout of the authorized branch. Do not create or use an additional Git worktree, detached checkout, or second clone of Order for delegation, implementation, verification, or integration. Specialists work concurrently only on disjoint granted paths in that checkout; one active writer owns each path, and the integration coordinator alone stages, commits, and publishes their joined work. Reconcile any preexisting auxiliary checkout into the authorized checkout, verify the transferred files and branch HEAD, then remove the auxiliary checkout. Isolated temporary Git and SQLite test fixtures remain permitted under the verification rules; they are not alternative Order checkouts.
+
 ## Public repository pull-request delivery
 
 Public repository delivery is governed by `GW-DOC-PUBLIC-REPOSITORY-DELIVERY`.
@@ -43,14 +61,14 @@ Public repository delivery is governed by `GW-DOC-PUBLIC-REPOSITORY-DELIVERY`.
 Operational consequences for agents:
 
 - do not commit, push or otherwise deliver repository changes directly to `master`;
-- create/use a short-lived branch from current `master` for every documentation, governance, code, test, dependency, configuration or release-metadata change;
-- update `CHANGELOG.md` under `[Unreleased]` in every ordinary work PR and declare the exact release impact/target train in the PR body;
-- open a pull request targeting `master`; repository write access or a user request to apply a change authorizes the scoped branch/PR work, not bypass of the PR boundary;
-- do not merge until required verification/status checks for the PR are green and material review discussion is resolved;
+- for all remaining 0.6.0 work use only `release/v0.6.0`; creating or using another campaign branch or stacked PR is prohibited under `GW-DOC-PUBLIC-REPOSITORY-DELIVERY` §2. Resolve the exact branch HEAD before editing; delegate through exclusive path custody in the shared checkout and preserve the single public integration PR boundary;
+- for other work follow §§2–3 short-lived branch/PR delivery. Update `CHANGELOG.md` under `[Unreleased]` and record release impact/target in the governing delivery record;
+- follow the milestone-driven publication and CI cadence in `GW-DOC-PUBLIC-REPOSITORY-DELIVERY` §10; use batched branch updates rather than a CI-triggering push after every intermediate commit;
+- satisfy required verification/status checks and material review disposition before public merge; apply the specific campaign transition and verification cadence in §§2, 10;
 - version bumps occur only in dedicated `release/vX.Y.Z` PRs under the canonical release standard;
 - after a release PR merges, tags/GitHub Releases/assets are produced only through the governed release path; never tag an unmerged PR head or move an existing release tag;
 - preserve any user-authored branch state and never force-push/rewrite history unless the user explicitly requests a recovery operation permitted by repository governance;
-- requested repository documents/changes still belong in the repository rather than in ChatGPT attachments or pasted substitute patches; the delivery location is now the PR branch rather than `master`;
+- requested repository documents/changes still belong in the repository rather than in ChatGPT attachments or pasted substitute patches; the delivery location is the authorized working branch rather than `master`;
 - if repository ruleset/administration cannot be modified through the available connection, report that limitation; it does not create permission to bypass the PR process.
 
 Short-lived branch prefixes are limited to the canonical public-delivery set (`feat/`, `fix/`, `docs/`, `chore/`, `release/`, `revert/`).
@@ -88,11 +106,36 @@ Operational consequences for agents:
 - extend the existing canonical semantic owner instead of introducing a parallel representation or owner;
 - preserve the declared module responsibility and dependency graph;
 - if an existing module would acquire a second present responsibility/effect boundary, perform the minimum architecture-preserving same-layer decomposition permitted by the canonical architecture rather than growing a catch-all;
-- register any new production module in the permanent architecture fitness sensor in the same change;
-- do not weaken or conditionalize an architecture sensor merely to make a change pass;
+- establish the actual semantic owner and dependency direction of any new production module by compiler-resolved source review and independent review; no source registration or topology sensor applies;
+- do not substitute a physical source arrangement, import allowlist or green structural scan for semantic correctness;
 - do not introduce an architecture, abstraction, dependency, state model, public contract, or behavior outside the authority of the current task.
 
 The semantic definitions of FCIS, SoC, canonical ownership, strict typing, no-OOP/no-DTO posture, minimum change and architecture-preserving decomposition are not repeated here; resolve their canonical identifiers.
+
+### Standing architecture rules (first principles)
+
+- One semantic owner per rule: a decision is made once at its canonical owner and consumed directly; no competing or forwarding implementation.
+- Functional core stays pure over canonical data; shell owns concrete effects; daemon owns transactions and orchestration; browser presents admitted facts and never becomes a workflow authority.
+- Dependencies point from consumer to lower owner. A lower owner never imports its orchestration consumer; the production graph is acyclic by compiler-resolved review.
+- No parallel representation, DTO, service/repository/controller, generic workflow controller, event bus, dependency-injection framework, compatibility facade or speculative abstraction.
+- Physical file and module arrangement is an implementation decision. Filenames, import allowlists, module counts, registries and source-location assertions are not architectural invariants and cannot override FCIS, SoC, DRY, strict typing or canonical ownership.
+- Correctness is established by strict compilation, canonical schema validity, effect/path isolation, compiler-resolved dependency review and independent semantic review — not by a structural source scan.
+
+### Formatting and linting
+
+- `bun run format` applies Biome to production sources (`src`, `ui/src`, `scripts`, `vite.config.ts`, `vitest.config.ts`). `bun run format:check` and `bun run lint` are mandatory pre-publication checks and run automatically in both CI and release workflows.
+- Excluded tests, generated `dist` and `node_modules` are outside the formatting/lint scope. Do not edit a test or fixture to satisfy these checks.
+- Rules enforced as errors include unused imports and non-type-only imports. Rules disabled in `biome.json` are reviewed codebase conventions, not temporary suppressions: React hook dependency exhaustive checks (effect deps are semantically reviewed), non-null assertions, JSX array-index keys, ARIA/structural component rules, JSON Schema `if`/`then` keys, and control characters in canonical regexes. Do not add a suppression or weaken a rule without an owning-authority disposition.
+
+### Engineering and targeted testing (mandatory)
+
+This section owns Order repository agent test-authoring permission and verification execution. Test design is owned by `GW-DOC-VALIDATION-STANDARD` §6.1; production change scope is owned by `GW-DOC-MINIMUM-CHANGE`. Current plans and packaged methods consume those owners. Historical allocations confer no current testing permission, and there is no broader final-gate testing exception. Product lifecycle and runtime admission remain owned by `GW-DOC-LIFECYCLE-CONTEXT` and `GW-DOC-CANONICAL-CONTRACTS`.
+
+1. **No autonomous test changes.** Do not create, edit, refactor, restore or delete test files unless the current user prompt explicitly names the exact test and target behavior. A general feature/fix request, prior plan, missing coverage or failed check is not permission. When the prompt does name the exact test and its target behavior, creating a new test file is permitted; it must verify that one public boundary or hard invariant with a literal oracle and keep every function within 25 lines, every file within 150 lines and at most two small helpers under `GW-DOC-VALIDATION-STANDARD` §6.1. Do not relocate bodies into scenario modules, fixture frameworks, subprocess protocols or generated code to evade those limits.
+2. **Apply the canonical design constraints.** Before an authorized test change, resolve `GW-DOC-VALIDATION-STANDARD` §6.1. Apply `GW-DOC-MINIMUM-CHANGE` to the production diff. Mock only true external boundaries; scripted LLM/OpenCode API turns for workflow tests are a permitted external mock, while internal modules and services are never mocked. Expected outcomes stay independent of the production decision under test.
+3. **Fast existing verification only.** After code changes, run existing typecheck/lint checks and an existing fast smoke check when applicable. Execute an explicitly requested test only by its exact identity. Never run whole suites, joined regressions, certification inventories, responsive/theme/zoom matrices, mutation/property-testing campaigns or omnibus CI test jobs. Do not create a test or harness to verify your work. Build and package integrity remain delivery checks, not permission for a test campaign.
+4. **Bounded execution.** Keep routine verification within five minutes total per task, including setup and retries. Do not start a workload estimated to exceed the remaining budget; stop active work at the limit. A missing test, dependency or environment is an unverified/blocked check, not permission to install a replacement harness, restore deleted tests, weaken an assertion or claim PASS.
+5. **Concise reporting.** State exact files changed, what changed and why, actual check results and limitations, and one manual or existing smoke check to confirm the behavior. Preserve historical evidence as history; never claim retired or unrun certification passed.
 
 ## Temporary GitHub Actions operational scaffolding
 
@@ -100,7 +143,7 @@ This file canonically owns this agent-only operational exception.
 
 Temporary GitHub Actions workflows may be used only as execution scaffolding when an already-authorized implementation or verification activity cannot be run through the available local/runtime/connectors.
 
-Under public PR delivery, this exception remains valid **inside the current short-lived PR branch**. Temporary workflows are branch-scoped execution scaffolding; they are not a bypass around pull-request delivery and are not themselves required to survive merge.
+Under public PR delivery, this exception remains valid only inside the authorized working branch and execution cadence under `GW-DOC-PUBLIC-REPOSITORY-DELIVERY` §§2, 10. Temporary workflows are branch-scoped execution scaffolding; they are not a bypass around pull-request delivery and are not themselves required to survive merge.
 
 - the workflow may perform only the already-authorized task or verification command;
 - use the exact pinned versions, commands, inputs and repository baseline required by the canonical authority;
@@ -115,6 +158,6 @@ Under public PR delivery, this exception remains valid **inside the current shor
 
 ## Current repository phase
 
-The materialized v1 module ownership/dependency graph remains governed by the current `GW-DOC-TECHNICAL-ARCHITECTURE` §7 and enforced by `tests/architecture.test.ts`.
+Semantic module responsibility and dependency direction remain governed by the current `GW-DOC-TECHNICAL-ARCHITECTURE`, established by compiler-resolved source review and independent semantic review. Physical source topology is an implementation decision, not an enforced architectural invariant; no source-topology sensor applies.
 
 Continuous implementation preserves that canonical architecture. The historical P7-14 initial implementation plan is provenance, not a standing gate on later maintenance.
